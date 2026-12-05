@@ -16,6 +16,8 @@ import type {
 import { createApp } from "./app";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
 import { SimulationRepository } from "./infrastructure/repositories/simulation-repository";
+import { JsonStore } from "./infrastructure/store/json-store";
+import { SessionStore } from "./modules/auth/sessions";
 import { answerKeyOf, quizAnswerKeyOf } from "./modules/training/engine";
 import { TrainingRepository } from "./modules/training/repository";
 
@@ -28,6 +30,7 @@ beforeEach(async () => {
     simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
     identity: new IdentityRepository(join(tempDir, "identity-state.json")),
     training: new TrainingRepository(join(tempDir, "training-state.json")),
+    sessions: new SessionStore(join(tempDir, "sessions.json")),
   });
   app.log.level = "silent";
   await app.ready();
@@ -84,7 +87,7 @@ describe("health and authentication", () => {
       payload: { username: "2023010101", password: "bad-password" },
     });
     expect(wrongPassword.statusCode).toBe(401);
-    expect(wrongPassword.json()).toMatchObject({ message: "密码错误" });
+    expect(wrongPassword.json()).toMatchObject({ message: "账号或密码不正确" });
 
     const session = await login("student");
     expect(session.token).toMatch(/^[a-f0-9]{48}$/);
@@ -117,6 +120,116 @@ describe("health and authentication", () => {
 
     const expired = await app.inject({ method: "GET", url: "/api/auth/me", headers: authorization(session.token) });
     expect(expired.statusCode).toBe(401);
+  });
+});
+
+describe("store concurrency and versioning", () => {
+  it("serializes concurrent mutations so no write is lost", async () => {
+    const store = new JsonStore(join(tempDir, "counter.json"), () => ({ version: 1, value: 0 }));
+    await store.load();
+    await Promise.all(
+      Array.from({ length: 25 }, () =>
+        store.mutate((state) => {
+          state.value += 1;
+        }),
+      ),
+    );
+    expect(store.get().value).toBe(25);
+  });
+
+  it("refuses to load a state file that is newer than the program", async () => {
+    const file = join(tempDir, "future.json");
+    const store = new JsonStore(file, () => ({ version: 1, value: 0 }));
+    await store.load();
+    await store.mutate((state) => {
+      state.version = 99;
+    });
+    const reopened = new JsonStore(file, () => ({ version: 1, value: 0 }));
+    await expect(reopened.load()).rejects.toThrow(/高于程序支持的/);
+  });
+
+  it("migrates an older state file when a migration is provided", async () => {
+    const file = join(tempDir, "legacy.json");
+    const seed = new JsonStore(file, () => ({ version: 1, value: 0 }));
+    await seed.load();
+    await seed.mutate((state) => {
+      state.version = 1;
+    });
+    const migrated = new JsonStore<{ version: number; value: number }>(file, () => ({ version: 2, value: 0 }), {
+      version: 2,
+      migrate: (state, from) => ({ version: 2, value: state.value + from }),
+    });
+    await migrated.load();
+    expect(migrated.get()).toEqual({ version: 2, value: 1 });
+  });
+});
+
+describe("login hardening", () => {
+  it("returns the same message for an unknown account and a wrong password", async () => {
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { username: "no-such-user", password: "888888" },
+    });
+    const wrong = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { username: "2023010101", password: "bad-password" },
+    });
+    expect(unknown.statusCode).toBe(401);
+    expect(wrong.statusCode).toBe(401);
+    expect(unknown.json().message).toBe(wrong.json().message);
+  });
+
+  it("upgrades the legacy password hash to scrypt after a successful login", async () => {
+    const identity = new IdentityRepository(join(tempDir, "identity-state.json"));
+    await identity.load();
+    expect(identity.findByUsername("2023010101")?.passwordHash).not.toMatch(/^scrypt\$/);
+    await login("student");
+    const upgraded = new IdentityRepository(join(tempDir, "identity-state.json"));
+    await upgraded.load();
+    expect(upgraded.findByUsername("2023010101")?.passwordHash).toMatch(/^scrypt\$/);
+    // 升级后仍能用原密码登录。
+    const again = await login("student");
+    expect(again.token).toMatch(/^[a-f0-9]{48}$/);
+  });
+
+  it("rate limits repeated failed logins", async () => {
+    let last = 0;
+    for (let attempt = 0; attempt < 9; attempt += 1) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username: "2023010101", password: "bad-password" },
+      });
+      last = response.statusCode;
+    }
+    expect(last).toBe(429);
+  });
+});
+
+describe("session persistence", () => {
+  it("keeps a session across restarts and renews it on use", async () => {
+    const session = await login("student");
+    const restarted = await createApp({
+      simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
+      identity: new IdentityRepository(join(tempDir, "identity-state.json")),
+      training: new TrainingRepository(join(tempDir, "training-state.json")),
+      sessions: new SessionStore(join(tempDir, "sessions.json")),
+    });
+    restarted.log.level = "silent";
+    await restarted.ready();
+    const me = await restarted.inject({ method: "GET", url: "/api/auth/me", headers: authorization(session.token) });
+    expect(me.statusCode).toBe(200);
+    // 剩余有效期超过一半时不会写盘，避免每个请求都落一次盘。
+    const before = new SessionStore(join(tempDir, "sessions.json"));
+    await before.load();
+    const expiresBefore = before.find(session.token)!.expiresAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const after = new SessionStore(join(tempDir, "sessions.json"));
+    await after.load();
+    expect(after.find(session.token)!.expiresAt).toBe(expiresBefore);
+    await restarted.close();
   });
 });
 

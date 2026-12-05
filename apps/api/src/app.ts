@@ -6,7 +6,8 @@ import { resolve } from "node:path";
 import { ZodError } from "zod";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
 import { SimulationRepository } from "./infrastructure/repositories/simulation-repository";
-import { authRoutes, getSessionUser } from "./modules/auth/routes";
+import { authRoutes, SESSION_TTL_MS } from "./modules/auth/routes";
+import { SessionStore } from "./modules/auth/sessions";
 import { dashboardRoutes } from "./modules/dashboard/routes";
 import { scenarioRoutes } from "./modules/scenarios/routes";
 import { journeyRoutes } from "./modules/journeys/routes";
@@ -24,20 +25,29 @@ export interface AppDependencies {
   simulation?: SimulationRepository;
   identity?: IdentityRepository;
   training?: TrainingRepository;
+  sessions?: SessionStore;
+}
+
+/** 允许跨域的来源：生产用 CORS_ORIGIN 指定（逗号分隔），默认只放行本机开发端口。 */
+function corsOrigins(): Array<string | RegExp> {
+  const configured = process.env.CORS_ORIGIN?.split(",").map((item) => item.trim()).filter(Boolean);
+  if (configured?.length) return configured;
+  return [/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 }
 
 export async function createApp(dependencies: AppDependencies = {}): Promise<FastifyInstance> {
   const simulation = dependencies.simulation ?? new SimulationRepository();
   const identity = dependencies.identity ?? new IdentityRepository();
   const training = dependencies.training ?? new TrainingRepository();
-  await Promise.all([simulation.load(), identity.load(), training.load()]);
+  const sessions = dependencies.sessions ?? new SessionStore();
+  await Promise.all([simulation.load(), identity.load(), training.load(), sessions.load()]);
 
   const app = Fastify({ logger: true });
   app.decorate("simulation", simulation);
   app.decorate("identity", identity);
 
   await app.register(cors, {
-    origin: true,
+    origin: corsOrigins(),
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   });
@@ -49,26 +59,32 @@ export async function createApp(dependencies: AppDependencies = {}): Promise<Fas
     if (!token) {
       return reply.code(401).send({ message: "请先登录" });
     }
-    const user = getSessionUser(token);
-    if (!user) {
+    const record = sessions.find(token);
+    if (!record) {
       return reply.code(401).send({ message: "登录已失效，请重新登录" });
     }
-    request.user = user;
+    request.user = record.session.user;
+    // 滑动续期：只在剩余有效期不足一半时才写盘，失败不影响本次请求。
+    void sessions.touch(token, SESSION_TTL_MS).catch((error) => {
+      request.log.warn({ err: error }, "会话续期失败");
+    });
   });
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof ZodError) {
       return reply.code(400).send({ message: "请求参数无效", issues: error.issues });
     }
     if (error.validation) {
       return reply.code(400).send({ message: error.message, issues: error.validation });
     }
-    return reply.code(500).send({ message: "服务暂时不可用", detail: error.message });
+    // 内部错误细节只写日志，不回给前端。
+    request.log.error({ err: error }, "未处理的接口异常");
+    return reply.code(500).send({ message: "服务暂时不可用" });
   });
 
   app.get("/health", async () => ({ status: "ok", service: "smartbank-api", timestamp: new Date().toISOString() }));
 
-  await authRoutes(app, identity);
+  await authRoutes(app, identity, sessions);
   await app.register(dashboardRoutes);
   await app.register(scenarioRoutes);
   await app.register(journeyRoutes);
