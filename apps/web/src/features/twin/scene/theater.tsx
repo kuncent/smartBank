@@ -69,10 +69,10 @@ const TRAY_SPOT: Record<TwinModuleKey, [number, number, number]> = {
 
 /** 剧场客户形象：与场景里常驻的客户（fa05 / ma03 / fa07 / ma08）错开，避免出现克隆人。 */
 const queueLooks: RiggedLook[] = [
-  { model: "bf02", stand: "idleF", sit: "sitChairF" },
-  { model: "bm04", stand: "idleM", sit: "sitChairM" },
-  { model: "bf03", stand: "idleF", sit: "sitChairF" },
-  { model: "fa11", stand: "idleF", sit: "sitChairF" },
+  { model: "bf02", stand: "idleF", sit: "sitChairF", walk: "walkF" },
+  { model: "bm04", stand: "idleM", sit: "sitChairM", walk: "walkM" },
+  { model: "bf03", stand: "idleF", sit: "sitChairF", walk: "walkF" },
+  { model: "fa11", stand: "idleF", sit: "sitChairF", walk: "walkF" },
 ];
 
 /** 柜台前坐姿用「坐在桌前」的动作（端正），洽谈室沙发保持「坐椅子」动作。 */
@@ -195,15 +195,14 @@ function WalkingCustomer({
     [from, to, mid],
   );
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_state, delta) => {
     if (arrived || !group.current) return;
     progress.current = Math.min(1, progress.current + delta / WALK_SECONDS);
     const eased = progress.current * progress.current * (3 - 2 * progress.current);
     const point = curve.getPoint(eased);
     const tangent = curve.getTangent(eased);
-    const bob = Math.abs(Math.sin(clock.getElapsedTime() * 7.5)) * 0.035;
-    group.current.position.set(point.x, bob, point.z);
-    group.current.rotation.set(0.07, Math.atan2(tangent.x, tangent.z), 0);
+    group.current.position.set(point.x, 0, point.z);
+    group.current.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
     invalidate();
     if (progress.current >= 1) setArrived(true);
   });
@@ -218,7 +217,7 @@ function WalkingCustomer({
   return (
     <group ref={group} position={from}>
       <PersonBoundary fallback={null}>
-        <RiggedPerson pose="standing" position={[0, 0, 0]} look={look} animate />
+        <RiggedPerson pose="standing" position={[0, 0, 0]} look={look} animate moving />
       </PersonBoundary>
     </group>
   );

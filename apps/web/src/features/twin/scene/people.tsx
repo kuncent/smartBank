@@ -39,6 +39,8 @@ export const npcAnims = {
   sitTableF: `${animBase}/sit_table_f.glb`,
   sitChairM: `${animBase}/sit_chair_m.glb`,
   sitChairF: `${animBase}/sit_chair_f.glb`,
+  walkM: `${animBase}/walk_m.glb`,
+  walkF: `${animBase}/walk_f.glb`,
 } as const;
 
 export type RiggedLook = {
@@ -47,6 +49,8 @@ export type RiggedLook = {
   stand: keyof typeof npcAnims;
   /** 坐姿用的动画片段；缺省时坐姿回退到站姿。 */
   sit?: keyof typeof npcAnims;
+  /** 走路用的动画片段（原地走）；缺省时走动仍用待机动画。 */
+  walk?: keyof typeof npcAnims;
   /** 头像缩略图，用于角色卡片。 */
   avatar?: string;
   /** 目标身高（米）。不填则保留模型原始身高。 */
@@ -125,6 +129,32 @@ function levelSeatedLegs(model: THREE.Object3D, lateral: THREE.Vector3) {
   }
 }
 
+/**
+ * 把腿部修正后的姿态写回动画轨道，返回四条腿的轨道是否都找得到。
+ * 插值器直接引用轨道的 values 数组，原地改写即可生效。
+ */
+function bakeLegTracks(clip: THREE.AnimationClip, model: THREE.Object3D) {
+  let complete = true;
+  for (const [thighName, calfName] of LEG_BONES) {
+    for (const boneName of [thighName, calfName]) {
+      const bone = model.getObjectByName(boneName);
+      const track = clip.tracks.find((item) => item.name === `${boneName}.quaternion`);
+      if (!bone || !track) {
+        complete = false;
+        continue;
+      }
+      const values = track.values;
+      for (let index = 0; index + 3 < values.length; index += 4) {
+        values[index] = bone.quaternion.x;
+        values[index + 1] = bone.quaternion.y;
+        values[index + 2] = bone.quaternion.z;
+        values[index + 3] = bone.quaternion.w;
+      }
+    }
+  }
+  return complete;
+}
+
 /** 岗位形象：每个岗位一套写实人物，站立与坐姿各配一段动作。 */
 const staffRoster = {
   tellerA: {
@@ -197,10 +227,10 @@ export const staffLooks = Object.fromEntries(
 ) as unknown as Record<StaffKey, RiggedLook>;
 
 export const customerRigLooks = {
-  desk: { model: "fa05", stand: "idleF", sit: "sitTableF" },
-  lounge: { model: "ma03", stand: "idleM", sit: "sitChairM" },
-  advisory: { model: "fa07", stand: "idleF", sit: "sitChairF" },
-  kiosk: { model: "ma08", stand: "idleM" },
+  desk: { model: "fa05", stand: "idleF", sit: "sitTableF", walk: "walkF" },
+  lounge: { model: "ma03", stand: "idleM", sit: "sitChairM", walk: "walkM" },
+  advisory: { model: "fa07", stand: "idleF", sit: "sitChairF", walk: "walkF" },
+  kiosk: { model: "ma08", stand: "idleM", walk: "walkM" },
 } satisfies Record<string, RiggedLook>;
 
 export function RiggedPerson({
@@ -209,6 +239,7 @@ export function RiggedPerson({
   rotation = [0, 0, 0],
   look,
   animate = false,
+  moving = false,
   seatHeight = SEAT_HIPS_Y,
 }: {
   pose: "seated" | "standing";
@@ -217,6 +248,8 @@ export function RiggedPerson({
   look: RiggedLook;
   /** 持续播放待机动画（仅在持续渲染的场景里使用）。 */
   animate?: boolean;
+  /** 正在走动：改播走路动画（形象配了 walk 时才生效）。 */
+  moving?: boolean;
   /** 坐姿骨盆高度：不同座椅（柜台椅 / 沙发 / 扶手椅）座面高度不同。 */
   seatHeight?: number;
 }) {
@@ -224,7 +257,8 @@ export function RiggedPerson({
   const fit = useRef<THREE.Group>(null);
   const { invalidate } = useThree();
   const { scene } = useGLTF(npcModels[look.model]);
-  const animKey = pose === "seated" && look.sit ? look.sit : look.stand;
+  const walking = pose === "standing" && moving && Boolean(look.walk);
+  const animKey = pose === "seated" && look.sit ? look.sit : walking && look.walk ? look.walk : look.stand;
   const { animations } = useGLTF(npcAnims[animKey]);
 
   const model = useMemo(() => {
@@ -242,23 +276,28 @@ export function RiggedPerson({
 
   // 动作重定向：只保留当前人物存在的骨骼；位移轨道仅保留根节点（骨盆高度），
   // 其余骨骼位移会按动画作者的比例拉伸，破坏不同体型人物的身材。
+  // 走路动画是「原地走」：根位移由场景负责，这里只留骨盆位移（上下起伏）。
+  // 轨道要克隆一份：坐姿腿部修正会把结果写回轨道，源动画是全局共享的。
   const clip = useMemo(() => {
     const source = animations[0];
     if (!source) return null;
-    const tracks = source.tracks.filter((track) => {
-      const dot = track.name.lastIndexOf(".");
-      const name = track.name.slice(0, dot);
-      const property = track.name.slice(dot + 1);
-      if (!model.getObjectByName(name)) return false;
-      if (property === "scale") return false;
-      if (property === "position") return name === ROOT;
-      return true;
-    });
+    const tracks = source.tracks
+      .filter((track) => {
+        const dot = track.name.lastIndexOf(".");
+        const name = track.name.slice(0, dot);
+        const property = track.name.slice(dot + 1);
+        if (!model.getObjectByName(name)) return false;
+        if (property === "scale") return false;
+        if (property === "position") return walking ? name === PELVIS : name === ROOT;
+        return true;
+      })
+      .map((track) => track.clone());
     return new THREE.AnimationClip(source.name, source.duration, tracks);
-  }, [animations, model]);
+  }, [animations, model, walking]);
 
   const { actions, mixer } = useAnimations(clip ? [clip] : [], group);
   const aligned = useRef(false);
+  const bakedLegs = useRef(false);
 
   // 身高归一化：模型本身以米为单位，默认保留原始身高；需要统一时按骨骼高度换算。
   const factor = useMemo(() => {
@@ -312,10 +351,20 @@ export function RiggedPerson({
         }
       }
       aligned.current = true;
+      if (pose === "seated") {
+        const lateral = scratchLateral
+          .set(1, 0, 0)
+          .applyQuaternion(group.current.getWorldQuaternion(scratchQuat));
+        levelSeatedLegs(model, lateral);
+        // 把修正结果烘进动画轨道：mixer 每帧都会重新套用动作，
+        // 烘进轨道后就不用每帧再解一遍，动画动起来时腿部也不会抖。
+        bakedLegs.current = clip ? bakeLegTracks(clip, model) : false;
+      }
       invalidate();
+      return;
     }
-    // mixer 每帧都会把动作重新套到骨骼上，所以坐姿的腿部修正也要每帧做一次。
-    if (pose === "seated") {
+    // 轨道里缺腿部旋转轨道时的兜底：仍然每帧修正一次。
+    if (pose === "seated" && !bakedLegs.current) {
       const lateral = scratchLateral
         .set(1, 0, 0)
         .applyQuaternion(group.current.getWorldQuaternion(scratchQuat));
