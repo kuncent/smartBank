@@ -1,0 +1,23 @@
+{
+  "name": "smartbank-training-platform",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.6",
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"pnpm --filter @smartbank/api dev\" \"pnpm --filter @smartbank/web dev\"",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:domain": "pnpm --filter @smartbank/domain test",
+    "test:api": "pnpm --filter @smartbank/api test",
+    "seed": "pnpm --filter @smartbank/api seed"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=18.12"
+  }
+}

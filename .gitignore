@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.pnpm-store/
+*.log
+.env
+apps/api/data/*.json
+apps/api/data/*.tmp
+.DS_Store
+.trae/
+.screenshots/
+tmp/

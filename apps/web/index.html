@@ -1,0 +1,1146 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f9fd" />
+    <meta name="description" content="天择教育数字银行实训平台：面向数字孪生网点的银行综合业务实训" />
+    <title>天择教育数字银行实训平台</title>
+    <style>
+      html { background: #f7f9fd; color-scheme: light; }
+      body { margin: 0; }
+      /* ============================================================
+       * 开屏遮挡页：白底 + 中央「六节点装配」动画 + 圆形扩散揭开
+       * ------------------------------------------------------------
+       * 为什么写在 index.html 内联而不是 React 组件：它要盖住的正是
+       * 「入口 JS、字体、3D chunk 都还没到」那一段 —— 挂在 React 里
+       * 等于让遮罩等自己。零依赖、零请求，进 HTML 就已在屏上。
+       * 视觉：白色画布 + 极淡品牌蓝光晕与网格；中央六边形是品牌徽标轮廓，
+       * 节点依次点亮，Z 字标最后落笔；外圈刻度与两段弧缓慢
+       * 反向旋转，读作「系统在接入」。收口时中央内容先缩小淡出，再让
+       * 孔径从六边形自身的轮廓起跳，保持六边形形状向外扩散到盖住四角 ——
+       * 页面从中心动画的轮廓里长出来，而不是从一个小圆点捅开。
+       * 只在首页演；后台/内页/预览/减弱动效由 data-intro-off 直接隐藏。
+       * ============================================================ */
+      html[data-intro-off] #intro {
+        display: none !important;
+      }
+
+      #intro {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483001;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        /* 白幕本身交给下面那层内联 SVG 的 rect：只有它带 mask，孔径才能是六边形。
+           这里留透明底，不然自己的白底会把孔径挡住 */
+        background: transparent;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        font-family: Inter, 'HarmonyOS Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      }
+
+      /* ―― 白幕 + 孔径：一块 100% 白 rect，被 mask 里一枚可缩放的黑六边形挖空 ――
+         六边形在这里就是“中心动画的轮廓”：收口时孔径从标记本身的六边形尺寸起跳，
+         保持轮廓形状放大到盖住四角，页面从六边形里面长出来。
+         描边两条：1.4px 的渐变轮廓 + 14px 的低透明度青光，跟随孔径一起走，
+         用 non-scaling-stroke 让线宽在放大时不跟着变粗。 */
+      #intro .it-wipe {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      #intro .it-curtain {
+        fill: #fff;
+      }
+      #intro .it-hole {
+        will-change: transform;
+      }
+      #intro .it-outline,
+      #intro .it-outline-glow {
+        fill: none;
+        opacity: 0;
+        will-change: transform, opacity;
+      }
+      #intro .it-outline {
+        stroke: url(#itEdge);
+        stroke-width: 1.2;
+        vector-effect: non-scaling-stroke;
+      }
+      #intro .it-outline-glow {
+        stroke: rgba(37, 212, 255, 0.24);
+        stroke-width: 12;
+        vector-effect: non-scaling-stroke;
+      }
+
+      /* ―― 背景：中心一团很淡的品牌蓝，四周收白；一层几乎看不见的网格给技术感 ――
+         这两层都是近乎白色的柔光/网纹，收口时先淡掉，
+         否则会盖在六边形孔径上，把下面露出的页面糊住 */
+      #intro .it-bg {
+        position: absolute;
+        transition: opacity 0.21s ease;
+        inset: 0;
+        background:
+          radial-gradient(52% 42% at 50% 44%, rgba(22, 119, 255, 0.075), rgba(22, 119, 255, 0.022) 42%, transparent 72%),
+          linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #fbfcff 100%);
+      }
+      #intro .it-grid {
+        position: absolute;
+        inset: 0;
+        opacity: 0.7;
+        transition: opacity 0.28s ease;
+        background-image:
+          linear-gradient(to right, rgba(11, 15, 23, 0.028) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(11, 15, 23, 0.028) 1px, transparent 1px);
+        background-size: 58px 58px;
+        -webkit-mask-image: radial-gradient(58% 54% at 50% 45%, #000 0%, transparent 78%);
+        mask-image: radial-gradient(58% 54% at 50% 45%, #000 0%, transparent 78%);
+      }
+
+      /* ―― 中央组：舞台 + 字标 + 进度线；收口时整组缩小淡出 ―― */
+      #intro .it-center {
+        position: relative;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        will-change: transform, opacity;
+      }
+      /* 舞台放大了一档：它是访客看到的第一件东西，此前 300px 的盘面里
+         六边形字标只有 100px 宽。现在取 min(68vw, 45vh) —— 桌面 1440×900
+         约 405px、移动端贴着 68vw 走，短屏由下面的 max-height 媒体查询兜底 */
+      #intro .it-stage {
+        position: relative;
+        width: clamp(272px, min(68vw, 45vh), 480px);
+        aspect-ratio: 1;
+        display: grid;
+        place-items: center;
+      }
+
+      /* 旋转刻度环（半径 0.5W，inset 0）：40 枚短齿，只留最外侧 6px 环带 */
+      #intro .it-ticks {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: repeating-conic-gradient(
+          from 0deg,
+          rgba(22, 119, 255, 0.24) 0deg 0.8deg,
+          transparent 0.8deg 9deg
+        );
+        -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+        mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+        will-change: transform;
+        animation: it-spin 44s linear infinite;
+      }
+      /* 最外层那圈静态发丝圆（半径 0.535W，inset -7%，1px solid @6%）已整圈删除：
+         它只负责压白底边界，去掉后构图正好收在旋转刻度环上，不再为它留环带 */
+      #intro .it-arc {
+        position: absolute;
+        inset: 11%;
+        border-radius: 50%;
+        background: conic-gradient(
+          from 0deg,
+          rgba(34, 211, 238, 0),
+          rgba(34, 211, 238, 0.5) 20%,
+          rgba(22, 119, 255, 0.14) 38%,
+          rgba(22, 119, 255, 0) 52%,
+          rgba(22, 119, 255, 0) 100%
+        );
+        -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+        mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+        will-change: transform;
+        animation: it-spin 5.6s linear infinite;
+      }
+      #intro .it-arc.b {
+        inset: 22%;
+        opacity: 0.55;
+        animation-duration: 8.2s;
+        animation-direction: reverse;
+      }
+      /* 两颗卫星：在弧外慢慢绕，给静止的圆盘一点「活物」 */
+      #intro .it-sat {
+        position: absolute;
+        inset: 3%;
+        border-radius: 50%;
+        will-change: transform;
+        animation: it-spin 13s linear infinite;
+      }
+      #intro .it-sat::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 0;
+        width: 4px;
+        height: 4px;
+        margin-left: -2px;
+        border-radius: 50%;
+        background: #1677ff;
+        box-shadow: 0 0 12px rgba(22, 119, 255, 0.8);
+      }
+      #intro .it-sat.b {
+        inset: 15%;
+        animation-duration: 9s;
+        animation-direction: reverse;
+      }
+      #intro .it-sat.b::before {
+        background: #25d4ff;
+        box-shadow: 0 0 12px rgba(37, 212, 255, 0.75);
+      }
+
+      /* ―― 中央标记：六边形 / 六节点 / Z 字标 ―― */
+      #intro .it-glow {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 46%;
+        aspect-ratio: 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        /* 这里不要再挂 filter: blur()：.it-glow 在 .it-center 里，收口时整组
+           会 transform 缩放，带 filter 的元素每帧都要重算一次高斯模糊，
+           而它本身已经是一条 stops 到 transparent 的径向渐变，模糊在视觉上
+           完全看不出来（实测 blur(6px) 峰值差 <0.5/255） */
+        background: radial-gradient(closest-side, rgba(22, 119, 255, 0.14), rgba(22, 119, 255, 0.035) 55%, transparent);
+      }
+      #intro .it-spokes {
+        opacity: 0;
+        animation: it-in 0.52s ease 0.37s forwards;
+      }
+      #intro .it-spokes line {
+        stroke: rgba(22, 119, 255, 0.16);
+        stroke-width: 1;
+      }
+      /* 字标占舞台的比例从 74% 提到 86%：整枚标记（六边形 + Z + 六节点）
+         放大一档，仍完整落在旋转刻度环之内；文字与进度线在舞台方框之下，
+         不跟着变，也不会被挤到 */
+      #intro .it-mark {
+        position: relative;
+        z-index: 2;
+        width: 86%;
+        height: 86%;
+        overflow: visible;
+      }
+      /* 落笔之后（脚本挂 .it-turn）：只让 Z 字标自身绕 Y 轴转一整圈，转回
+         正面定格，随后一条高光沿字形扫过 —— 旋转 0.58s + 定格扫光 0.46s，
+         合计约 1s。六边形轮廓、辐条与节点都不跟着转。
+         这 1s 同时压住六边形孔径：脚本里的 TURN_MS 不让它提前掀幕。
+         轴心必须按 view-box 钉在 (120,120)：这个组里除了字形还有扫光那条
+         280 高的矩形，fill-box 会把矩形也算进包围盒（getBBox 不受 clip 影响），
+         盒子被撑成 189×280、中心漂到 (94.9,140)，转起来就甩出六边形外。 */
+      #intro.it-turn .it-z-turn {
+        transform-box: view-box;
+        transform-origin: 120px 120px;
+        will-change: transform;
+        animation: it-y-turn 0.58s cubic-bezier(0.5, 0.05, 0.2, 1) forwards;
+      }
+      #intro .it-mark .it-hex {
+        fill: none;
+        stroke: rgba(22, 119, 255, 0.4);
+        stroke-width: 1.2;
+        stroke-dasharray: 100;
+        stroke-dashoffset: 100;
+        animation: it-draw 0.78s cubic-bezier(0.5, 0.1, 0.3, 1) 0.09s forwards;
+      }
+      /* 沿着六边形跑一圈的亮段：把静态描边变成「有电流」 */
+      #intro .it-mark .it-runner {
+        fill: none;
+        stroke: url(#itg);
+        stroke-width: 1.5;
+        stroke-dasharray: 9 91;
+        stroke-dashoffset: 0;
+        opacity: 0;
+        animation:
+          it-in 0.37s linear 0.78s forwards,
+          it-run 1.92s linear 0.78s infinite;
+      }
+      #intro .it-mark .it-spoke {
+        stroke: rgba(22, 119, 255, 0.18);
+        stroke-width: 1;
+        stroke-dasharray: 100;
+        stroke-dashoffset: 100;
+        animation: it-draw 0.67s ease-out 0.33s forwards;
+      }
+      #intro .it-mark .it-inner {
+        fill: none;
+        stroke: rgba(22, 119, 255, 0.12);
+        stroke-width: 1;
+        stroke-dasharray: 2 7;
+        will-change: transform;
+        animation: it-spin 34s linear infinite;
+        transform-origin: 120px 120px;
+      }
+      /* Z 字标＝品牌标记（/images/brand-mark.svg）的真实字形：实心 fill +
+         evenodd 挖出上横与斜笔之间那枚三角孔。
+         落笔按写字的笔顺来：mask 里五支平头笔刷依次扫出
+         「上横 → 斜笔 → 下横」（这三笔合成 Z）→「前竖」→「后竖」，
+         0.36s 起笔、1.46s 收笔，五笔首尾相接，每帧只有一支在动。
+         每支笔刷各配一把刀（defs 里的 itClip*），刀口就是这笔笔画自己的边界：
+         上一版只裁了上横与下横，斜笔那支 16.6 宽的刷子不裁，扫到 y≈118 时
+         会蹭出前竖右缘一条 2 单位宽的竖丝、扫到 y>147.7 时又提前点亮下横左端
+         —— 那正是「Z 上多出来一点竖笔」和收笔前的台阶。这一版五笔全裁，
+         任何一帧画面上都只有已经写过的那几笔。
+         不挂 drop-shadow：模糊光晕叠在锐利字形上就是一圈毛边，而且它让被
+         mask 遮罩、每帧都在改 dashoffset 的元素整块重绘滤镜；光晕交给
+         舞台里的 .it-glow。 */
+      #intro .it-mark .it-z {
+        fill: url(#itg);
+        fill-rule: evenodd;
+      }
+      /* 定格扫光：字形刀口里掠过的一条窄渐变带（见 defs 的 itSheenClip）。
+         扫完透明度归零，不参与后面的收口。只在 .it-turn（落笔之后）跑：
+         0.52s 起 + 0.46s = 0.98s，压在 TURN_MS(1000) 之内；旋转 0.58s
+         落定，光正好在正面停稳时掠过。 */
+      #intro .it-mark .it-sheen {
+        opacity: 0;
+      }
+      #intro.it-turn .it-mark .it-sheen {
+        animation: it-sheen-on 0.46s linear 0.52s forwards;
+      }
+      #intro.it-turn .it-mark .it-sheen-run {
+        transform: translateX(40px);
+        will-change: transform;
+        animation: it-sheen-run 0.46s cubic-bezier(0.45, 0.05, 0.55, 0.95) 0.52s forwards;
+      }
+      /* 掠光过去之后字面不回到平涂：这层顶光在扫光收尾的同时淡入并留住，
+         读作「光扫过去了，字被抛亮了」，而不是「光走了，字又扁回去」。
+         0.64s 起 + 0.34s = 0.98s，和扫光同一刻收口。 */
+      #intro .it-mark .it-z-gloss {
+        opacity: 0;
+      }
+      #intro.it-turn .it-mark .it-z-gloss {
+        animation: it-gloss-on 0.34s ease-out 0.64s forwards;
+      }
+      /* 平头笔刷（butt）：起笔/收笔的截面是垂直于笔画的一条直线，起点又都
+         放在字标剪影之外，不会像圆头刷那样用半个圆先啃出字标的一角。
+         宽度只保证盖满自己那条笔画，越界的部分由各自的刀剪掉。 */
+      #intro .it-mark .it-z-brush {
+        fill: none;
+        stroke: #fff;
+        stroke-linecap: butt;
+        stroke-dasharray: 100;
+        stroke-dashoffset: 100;
+        animation: it-draw 0.22s cubic-bezier(0.42, 0.05, 0.22, 1) 0.36s forwards;
+      }
+      /* b1 上横（y80–89.8） */
+      #intro .it-mark .it-z-brush.b1 {
+        stroke-width: 12;
+      }
+      /* b2 斜笔：26 宽。字怀底端（y120.6）以下带身左缘一下子从 x111.4 跳到
+         x101.5，19 宽的刷子在那一行只够到 x101.9，会在前竖脚下留一枚没写上
+         的小三角（逐像素比对 tmp/zcheck.cjs 量出来的）。越界蹭到前竖 / 下横
+         的部分由 itClipDiag 剪掉，所以宽一点没有副作用 */
+      #intro .it-mark .it-z-brush.b2 {
+        stroke-width: 26;
+        animation-delay: 0.58s;
+        animation-duration: 0.34s;
+      }
+      /* b3 下横（y147.7–160） */
+      #intro .it-mark .it-z-brush.b3 {
+        stroke-width: 13;
+        animation-delay: 0.92s;
+        animation-duration: 0.18s;
+      }
+      /* b4 前竖（x101.5–111.4，y89.8–120.6）：字怀底端以下并入斜笔，
+         所以刀口就压在 y=120.6，再往下那截归 b2 */
+      #intro .it-mark .it-z-brush.b4 {
+        stroke-width: 13;
+        animation-delay: 1.1s;
+        animation-duration: 0.18s;
+      }
+      /* b5 后竖（x127.4–138.4）：顶上那道斜切由刀口还原 */
+      #intro .it-mark .it-z-brush.b5 {
+        stroke-width: 13;
+        animation-delay: 1.28s;
+        animation-duration: 0.18s;
+      }
+      #intro .it-mark .it-node {
+        fill: #1677ff;
+        opacity: 0;
+        transform: scale(0.2);
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: it-pop 0.38s cubic-bezier(0.2, 1.5, 0.4, 1) forwards;
+      }
+      #intro .it-mark .it-node.cyan {
+        fill: #25d4ff;
+      }
+
+      /* ―― 字标 + 进度线 ―― */
+      #intro .it-copy {
+        margin-top: 34px;
+        text-align: center;
+        opacity: 0;
+        animation: it-copy-in 0.46s cubic-bezier(0.22, 1, 0.36, 1) 0.83s forwards;
+      }
+      /* 品牌两行整体上调三级（Tailwind 标尺）：
+         天择科技 text-xl 20px → text-4xl 36px（xl→2xl→3xl→4xl），
+         英文 10px → text-base 16px（10→xs 12→sm 14→base 16）。
+         窄屏用 vw 回退，保证英文那行在 360 宽上也不顶到边框；
+         字号放大后字距略收，仍是同一套疏排气质 */
+      #intro .it-cn {
+        font-size: clamp(30px, 9vw, 36px);
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-indent: 0.2em;
+        color: #0b0f17;
+      }
+      #intro .it-en {
+        margin-top: 10px;
+        font-size: clamp(13px, 4.2vw, 16px);
+        font-weight: 600;
+        letter-spacing: 0.24em;
+        text-indent: 0.24em;
+        color: #1677ff;
+      }
+      #intro .it-track {
+        position: relative;
+        width: 148px;
+        height: 2px;
+        margin-top: 30px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: rgba(11, 15, 23, 0.07);
+      }
+      /* 进度线：只动 transform。上一版 keyframes 写的是 width 0→100%，
+         那是布局属性 —— 每帧都要重新排版一次，浏览器主线程正好在同一段时间里
+         解析入口 JS / 编译着色器，这条线就是最先抖起来的那个。改成定宽 +
+         scaleX，整条动画交给合成线程 */
+      #intro .it-track i {
+        display: block;
+        width: 100%;
+        height: 100%;
+        transform: scaleX(0);
+        transform-origin: left center;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1677ff, #25d4ff);
+        animation: it-fill 1.7s cubic-bezier(0.34, 0.62, 0.24, 1) 0.15s forwards;
+      }
+      /* 等 3D 就绪时的“还在干活”提示：进度条已经走满，但场景还没点亮。
+         .it-wait 由脚本在进度条 animationend 且尚未收口时挂上，一条柔光
+         沿着轨道往复扫过；只动 transform，不新增文案、不改变构图。 */
+      #intro.it-wait .it-track::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 46%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, transparent, rgba(37, 212, 255, 0.9), transparent);
+        animation: it-scan 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+      @keyframes it-scan {
+        from {
+          transform: translateX(-110%);
+        }
+        to {
+          transform: translateX(330%);
+        }
+      }
+
+      /* ―― 四角小字：只做信息密度，不做主角 ―― */
+      #intro .it-meta {
+        position: absolute;
+        z-index: 3;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.22em;
+        color: rgba(11, 15, 23, 0.32);
+        opacity: 0;
+        animation: it-in 0.41s ease 0.96s forwards;
+      }
+      #intro .it-meta.tl {
+        left: 32px;
+        top: 30px;
+      }
+      #intro .it-meta.tr {
+        right: 32px;
+        top: 30px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        letter-spacing: 0.16em;
+      }
+      #intro .it-meta.tr i {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #1677ff;
+        box-shadow: 0 0 10px rgba(22, 119, 255, 0.7);
+        animation: it-beat 1.18s ease-in-out infinite;
+      }
+      #intro .it-meta.bl {
+        left: 32px;
+        bottom: 30px;
+      }
+      #intro .it-skip {
+        position: absolute;
+        right: 32px;
+        bottom: 30px;
+        z-index: 3;
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        color: rgba(11, 15, 23, 0.3);
+        opacity: 0;
+        animation: it-in 0.37s ease 1.11s forwards;
+        transition: color 0.25s ease;
+      }
+      #intro .it-skip span {
+        margin-left: 4px;
+        color: rgba(22, 119, 255, 0.5);
+      }
+      #intro:hover .it-skip {
+        color: rgba(11, 15, 23, 0.55);
+      }
+
+      /* ―― 收口：中央内容先淡出，随后六边形孔径从标记的轮廓处起跳，
+         保持同样的六边形向外扩散到盖住四角，页面从形状里长出来 ――
+         孔径的缩放改由 CSS 关键帧驱动（--it-cx / --it-cy / --it-s0 / --it-s1
+         由收口脚本一次性量好写进 #intro），不再用 rAF 逐帧改 SVG 的 transform
+         属性：那条循环每一帧都要拼字符串、标脏 mask 并强制重新栅格化，
+         又正好撞上 React 挂载与着色器编译，是“动画卡一下再跳一格”的主要来源。
+         现在合成线程自己跑，主线程忙也不影响节奏。
+         it-gone 仍是兜底：孔径没跑起来时，白幕也会自己淡掉。 */
+      #intro.it-open {
+        pointer-events: none;
+        animation: it-gone 0.3s linear 1.4s forwards;
+      }
+      #intro.it-open .it-bg,
+      #intro.it-open .it-grid {
+        opacity: 0;
+      }
+      /* 孔径与两条轮廓共用同一条缩放曲线；transform-box/view-box + 原点 0,0
+         等价于原来 SVG 属性里的 translate(cx cy) scale(s)。
+         只用 forwards、不用 both：延迟那 300ms 里必须停在标记自带的
+         transform="scale(0)" 上（白幕完整不露底），到点才从轮廓尺寸起跳。
+         轮廓同一帧起跳，但 opacity 从 0 渐亮，读作“轮廓亮起并外扩”，
+         不会出现先在 scale(0) 处淡入再“啪”地跳到位。
+         曲线用正弦式缓入缓出（.37,0,.63,1）而不是原来的 (.65,0,.35,1)：
+         后者峰值速度是均速的 2.86 倍，整屏其实是在中间那一小段被“甩”开的，
+         10%→94% 的可见行程只占 48% 时长。正弦峰值 1.59 倍、可见行程占 63%，
+         边缘推进接近匀速；再配合 0.67s→1.1s，峰值边缘速度降到原来的三分之一。 */
+      #intro .it-hole,
+      #intro .it-outline,
+      #intro .it-outline-glow {
+        transform-box: view-box;
+        transform-origin: 0 0;
+      }
+      #intro.it-open .it-hole {
+        animation: it-wipe 1.1s cubic-bezier(0.37, 0, 0.63, 1) 0.3s forwards;
+      }
+      #intro.it-open .it-outline {
+        animation:
+          it-wipe 1.1s cubic-bezier(0.37, 0, 0.63, 1) 0.3s forwards,
+          it-line-in 0.3s ease 0.3s forwards,
+          it-line-out 0.3s ease 1.4s forwards;
+      }
+      #intro.it-open .it-outline-glow {
+        animation:
+          it-wipe 1.1s cubic-bezier(0.37, 0, 0.63, 1) 0.3s forwards,
+          it-line-in 0.36s ease 0.32s forwards,
+          it-line-out 0.32s ease 1.36s forwards;
+      }
+      /* 中央内容淡出与孔径起跳留 200ms 重叠：淡完再扩是两个动作，
+         叠着走才读作同一个动作的两段 */
+      #intro.it-open .it-center {
+        animation: it-center-out 0.5s cubic-bezier(0.4, 0, 0.5, 1) forwards;
+      }
+      #intro.it-open .it-meta,
+      #intro.it-open .it-skip {
+        animation: none;
+        opacity: 0;
+      }
+      @keyframes it-wipe {
+        from {
+          transform: translate(var(--it-cx, 50vw), var(--it-cy, 50vh)) scale(var(--it-s0, 0.001));
+        }
+        to {
+          transform: translate(var(--it-cx, 50vw), var(--it-cy, 50vh)) scale(var(--it-s1, 40));
+        }
+      }
+
+      @keyframes it-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      /* 一圈转回原样（0→360）：起止画面相同，定格时不会有半度偏移 */
+      @keyframes it-y-turn {
+        from {
+          transform: perspective(760px) rotateY(0deg);
+        }
+        to {
+          transform: perspective(760px) rotateY(360deg);
+        }
+      }
+      /* 行程按字形边界算死：斜带在字标高度上横向铺开 ±42.56 单位，
+         字形 x∈[89.2,150.8]，所以 40→200 这 160 单位里有 147（92%）
+         真的落在字上。上一版 0→380 只有 47% 有效，两头都在空扫，
+         可见时间被压到 180ms，那才是「闪一下」的根因。
+         匀速偏一点点缓入缓出：光是掠过去的，不是弹过去的。 */
+      @keyframes it-sheen-run {
+        from {
+          transform: translateX(40px);
+        }
+        to {
+          transform: translateX(200px);
+        }
+      }
+      /* 几何已经把首尾填满了，透明度只做很短的软起软收，
+         不再像上一版那样在带子还没进字形时就升到 0.95 平推 */
+      @keyframes it-sheen-on {
+        0% {
+          opacity: 0;
+        }
+        10% {
+          opacity: 1;
+        }
+        86% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+      @keyframes it-gloss-on {
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes it-draw {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+      @keyframes it-run {
+        to {
+          stroke-dashoffset: -100;
+        }
+      }
+      @keyframes it-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes it-pop {
+        to {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+      @keyframes it-copy-in {
+        from {
+          opacity: 0;
+          transform: translateY(9px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @keyframes it-fill {
+        to {
+          transform: scaleX(1);
+        }
+      }
+      @keyframes it-beat {
+        0%,
+        100% {
+          opacity: 0.45;
+          transform: scale(0.9);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1.15);
+        }
+      }
+      /* 只动 opacity / transform。上一版这里还叠了 filter: blur(5px) ——
+         整组（含被 mask 的字标）每帧都要重算一次高斯模糊，收口那 0.6s
+         恰好是首屏刚开始绘制的时候，卡顿和“糊一下再揭开”的闪动都来自它 */
+      @keyframes it-center-out {
+        to {
+          opacity: 0;
+          transform: scale(1.06);
+        }
+      }
+      @keyframes it-line-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes it-line-out {
+        to {
+          opacity: 0;
+        }
+      }
+      @keyframes it-gone {
+        to {
+          opacity: 0;
+        }
+      }
+
+      @media (max-width: 640px) {
+        #intro .it-meta.tl,
+        #intro .it-meta.tr {
+          left: 20px;
+          right: auto;
+          top: 22px;
+        }
+        #intro .it-meta.tr {
+          display: none;
+        }
+        #intro .it-meta.bl {
+          display: none;
+        }
+        #intro .it-skip {
+          right: 20px;
+          bottom: 22px;
+        }
+      }
+      /* 横屏手机 / 矮窗口：舞台按 45vh 算会顶到字标下面那三行，
+         收一档尺寸并压紧字标与进度线的间距，保证整组竖着放得下 */
+      @media (max-height: 520px) {
+        #intro .it-stage {
+          width: clamp(222px, min(56vw, 44vh), 340px);
+        }
+        #intro .it-copy {
+          margin-top: 20px;
+        }
+        #intro .it-track {
+          margin-top: 18px;
+        }
+      }
+    </style>
+    <!-- 减弱动效或作为柜员电脑屏幕内嵌时，直接跳过开屏 -->
+    <script>
+      if (
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        new URLSearchParams(window.location.search).has('embed')
+      ) {
+        document.documentElement.dataset.introOff = '1';
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="intro" aria-hidden="true">
+      <!-- 白幕本体：一整块白 rect，mask 里用一枚可缩放的黑六边形挖孔。
+           孔在收口前 scale(0) —— 演出期间看不到页面；收口时先跳到标记自身的
+           六边形尺寸，再保持形状放大。描边跟着孔走，读作「轮廓向外扩散」。 -->
+      <svg class="it-wipe" aria-hidden="true" focusable="false">
+        <defs>
+          <mask
+            id="itHole"
+            maskUnits="userSpaceOnUse"
+            maskContentUnits="userSpaceOnUse"
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+          >
+            <rect x="0" y="0" width="100%" height="100%" fill="#fff" />
+            <path
+              class="it-hole"
+              d="M0 -62 L53.7 -31 L53.7 31 L0 62 L-53.7 31 L-53.7 -31 Z"
+              fill="#000"
+              transform="scale(0)"
+            />
+          </mask>
+          <linearGradient id="itEdge" x1="0" y1="0" x2="1" y2="1">
+            <stop stop-color="#1677FF" stop-opacity="0.62" />
+            <stop offset="0.5" stop-color="#4FA9FF" stop-opacity="0.46" />
+            <stop offset="1" stop-color="#25D4FF" stop-opacity="0.34" />
+          </linearGradient>
+        </defs>
+        <rect class="it-curtain" x="0" y="0" width="100%" height="100%" mask="url(#itHole)" />
+        <path
+          class="it-outline-glow"
+          d="M0 -62 L53.7 -31 L53.7 31 L0 62 L-53.7 31 L-53.7 -31 Z"
+          transform="scale(0)"
+        />
+        <path
+          class="it-outline"
+          d="M0 -62 L53.7 -31 L53.7 31 L0 62 L-53.7 31 L-53.7 -31 Z"
+          transform="scale(0)"
+        />
+      </svg>
+      <div class="it-bg"></div>
+      <div class="it-grid"></div>
+      <div class="it-center">
+        <div class="it-stage">
+          <div class="it-ticks"></div>
+          <div class="it-sat"></div>
+          <div class="it-sat b"></div>
+          <div class="it-arc"></div>
+          <div class="it-arc b"></div>
+          <div class="it-glow"></div>
+          <svg class="it-mark" viewBox="0 0 240 240" aria-hidden="true">
+            <defs>
+              <linearGradient id="itg" x1="34" y1="24" x2="206" y2="216" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#1677FF" />
+                <stop offset="0.52" stop-color="#4FA9FF" />
+                <stop offset="1" stop-color="#25D4FF" />
+              </linearGradient>
+              <!-- 五支笔刷各自的刀口＝这笔笔画自己的边界（240 viewBox 里
+                   按字形轮廓量出来）。五把刀互不重叠、合起来正好铺满字形，
+                   所以任何一支刷子越界都蹭不到还没写到的那一笔。 -->
+              <clipPath id="itClipTop" clipPathUnits="userSpaceOnUse">
+                <!-- 上横：刀口压在上横底边 y=89.8 -->
+                <rect x="80" y="70" width="80" height="19.8" />
+              </clipPath>
+              <clipPath id="itClipDiag" clipPathUnits="userSpaceOnUse">
+                <!-- 斜笔：左上避开前竖（x111.4 / y120.6 那两级台阶），
+                     左下顺着斜笔自己的斜切脚走，右侧避开后竖顶上那道斜切，
+                     底边压在 y=147.7 —— 下横归 b3 -->
+                <path d="M111.4 89.8 H160 V120 H138.4 L127.4 132.3 V147.7 H89.2 L101.5 132.9 V120.6 H111.4 Z" />
+              </clipPath>
+              <clipPath id="itClipBar" clipPathUnits="userSpaceOnUse">
+                <!-- 下横：刀口压在下横顶边 y=147.7 -->
+                <rect x="80" y="147.7" width="80" height="20" />
+              </clipPath>
+              <clipPath id="itClipFront" clipPathUnits="userSpaceOnUse">
+                <!-- 前竖：字怀左缘 x111.4 到 y120.6，再往下并入斜笔 -->
+                <rect x="101.5" y="89.8" width="9.9" height="30.8" />
+              </clipPath>
+              <clipPath id="itClipBack" clipPathUnits="userSpaceOnUse">
+                <!-- 后竖：顶上那道斜切 (127.4,132.3)→(138.4,120) 原样还原 -->
+                <path d="M138.4 120 V147.7 H127.4 V132.3 Z" />
+              </clipPath>
+              <mask id="itZBrush" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="240">
+                <rect x="0" y="0" width="240" height="240" fill="#000" />
+                <g clip-path="url(#itClipTop)">
+                  <path class="it-z-brush b1" pathLength="100" d="M87.8 84.9 H152.2" />
+                </g>
+                <g clip-path="url(#itClipDiag)">
+                  <path class="it-z-brush b2" pathLength="100" d="M155.6 78 L88.6 153.85" />
+                </g>
+                <g clip-path="url(#itClipBar)">
+                  <path class="it-z-brush b3" pathLength="100" d="M87.8 153.85 H152.2" />
+                </g>
+                <g clip-path="url(#itClipFront)">
+                  <path class="it-z-brush b4" pathLength="100" d="M106.45 88 V122.5" />
+                </g>
+                <g clip-path="url(#itClipBack)">
+                  <path class="it-z-brush b5" pathLength="100" d="M132.9 118 V150" />
+                </g>
+              </mask>
+              <!-- 定格扫光：一条斜 20° 的窄光带从字标左侧掠到右侧。
+                   开屏是白幕，所以「加白」不等于「打光」—— 上一版 92 单位宽、
+                   峰值 0.95 的纯白带比字形（62 单位宽）还宽，整枚 Z 同时被抹向
+                   背景色，读作一道竖向脏污而不是光。
+                   这一版反过来用压深造对比：白热镜面芯只有约 4px 宽，一侧压到
+                   深蓝、一侧偏青回落 —— 深→亮→青的明暗交替才是金属箔被掠过的
+                   样子，且两端都收在品牌蓝青里，不跑色。带子往右走，所以青肩在前
+                   先探进字形，深蓝肩在后拖出一道压深的尾迹，把芯衬成一道光。
+                   带宽 56 < 字形 62，所以任一时刻只有一部分被照亮，是扫不是闪。 -->
+              <linearGradient id="itSheenGrad" x1="0" y1="0" x2="1" y2="0">
+                <stop stop-color="#0B4AD0" stop-opacity="0" />
+                <stop offset="0.2" stop-color="#0B4AD0" stop-opacity="0.26" />
+                <stop offset="0.4" stop-color="#0A42C0" stop-opacity="0.44" />
+                <stop offset="0.47" stop-color="#E8F4FF" stop-opacity="0.86" />
+                <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.96" />
+                <stop offset="0.53" stop-color="#EAFBFF" stop-opacity="0.86" />
+                <stop offset="0.62" stop-color="#25D4FF" stop-opacity="0.42" />
+                <stop offset="0.8" stop-color="#25D4FF" stop-opacity="0.15" />
+                <stop offset="1" stop-color="#25D4FF" stop-opacity="0" />
+              </linearGradient>
+              <!-- 用字形当刀直接裁渐变，而不是拿渐变当 mask 去裁一份白色副本：
+                   SVG mask 取的是亮度×alpha，深蓝肩在 mask 里只会变成「更淡的白」，
+                   压深根本画不出来。裁切则让渐变自己的颜色落到字上，深/亮/青都成立，
+                   而且刀是静态的，每帧只有里面那组矩形在平移，不用重算亮度缓冲。
+                   clip-rule 要跟字形一致用 evenodd，否则三角字怀会被填死。 -->
+              <clipPath id="itSheenClip" clipPathUnits="userSpaceOnUse">
+                <path
+                  clip-rule="evenodd"
+                  d="M89.2 80 H150.8 V93.5 L103.4 147.7 H127.4 V132.3 L138.4 120 V147.7 H150.8 V160 H89.2 V147.7 L101.5 132.9 V89.8 H89.2 Z M111.4 89.8 H137.2 L111.4 120.6 Z"
+                />
+              </clipPath>
+              <!-- 扫光掠过之后留在字面上的常驻光泽：顶光白 → 中段收干净 →
+                   底部压一点深蓝当背光面。掠光是「动」的高光，这层是「静」的
+                   高光，扫完不回到平涂，字一直是抛过光的。
+                   竖直方向按字形自己的包围盒（y80–160）铺，所以顶横最亮、
+                   下横收在暗面，和品牌渐变左上蓝→右下青的方向不打架。 -->
+              <linearGradient id="itGloss" x1="0" y1="0" x2="0.22" y2="1">
+                <stop stop-color="#FFFFFF" stop-opacity="0.34" />
+                <stop offset="0.18" stop-color="#FFFFFF" stop-opacity="0.15" />
+                <stop offset="0.36" stop-color="#FFFFFF" stop-opacity="0.03" />
+                <stop offset="0.48" stop-color="#FFFFFF" stop-opacity="0" />
+                <stop offset="0.74" stop-color="#0A3E9E" stop-opacity="0.06" />
+                <stop offset="1" stop-color="#0A3E9E" stop-opacity="0.18" />
+              </linearGradient>
+            </defs>
+            <g class="it-spokes">
+              <line x1="120" y1="120" x2="120" y2="58" />
+              <line x1="120" y1="120" x2="173.7" y2="89" />
+              <line x1="120" y1="120" x2="173.7" y2="151" />
+              <line x1="120" y1="120" x2="120" y2="182" />
+              <line x1="120" y1="120" x2="66.3" y2="151" />
+              <line x1="120" y1="120" x2="66.3" y2="89" />
+            </g>
+            <circle class="it-inner" cx="120" cy="120" r="52" />
+            <path
+              class="it-hex"
+              pathLength="100"
+              d="M120 58 L173.7 89 L173.7 151 L120 182 L66.3 151 L66.3 89 Z"
+            />
+            <path
+              class="it-runner"
+              pathLength="100"
+              d="M120 58 L173.7 89 L173.7 151 L120 182 L66.3 151 L66.3 89 Z"
+            />
+            <!-- Z 字标＝品牌标记的真实字形（public/images/brand-mark.svg）：
+                 外轮廓 15 点 + 上横与斜笔之间那枚封闭三角孔，
+                 整体按 logo 的 100×130 比例缩放后居中放进六边形。
+                 笔顺由 itZBrush 里五支笔刷的 delay 决定：
+                 上横 → 斜笔 → 下横（Z）→ 前竖 → 后竖。 -->
+            <!-- Z 字标单独成一个组：落笔后的绕 Y 轴旋转只作用于它，
+                 六边形与外圈保持不动 -->
+            <g class="it-z-turn">
+              <path
+                class="it-z"
+                mask="url(#itZBrush)"
+                d="M89.2 80 H150.8 V93.5 L103.4 147.7 H127.4 V132.3 L138.4 120 V147.7 H150.8 V160 H89.2 V147.7 L101.5 132.9 V89.8 H89.2 Z M111.4 89.8 H137.2 L111.4 120.6 Z"
+              />
+              <!-- 常驻光泽：扫光收尾时淡入，之后一直留在字面上 -->
+              <path
+                class="it-z-gloss"
+                fill="url(#itGloss)"
+                fill-rule="evenodd"
+                d="M89.2 80 H150.8 V93.5 L103.4 147.7 H127.4 V132.3 L138.4 120 V147.7 H150.8 V160 H89.2 V147.7 L101.5 132.9 V89.8 H89.2 Z M111.4 89.8 H137.2 L111.4 120.6 Z"
+              />
+              <!-- 扫光本体：字形刀口里平移的那条渐变带。
+                   外层 .it-sheen-run 管水平位移，内层 skewX 把带子压斜 ——
+                   CSS 动画会覆盖元素自身的 transform，所以两层各管一件事。
+                   translate(43.68) = tan(20°)×120，把斜带中心对回字标中线
+                   y=120，行程两端才算得准（见 it-sheen-run）。 -->
+              <g class="it-sheen" clip-path="url(#itSheenClip)">
+                <g class="it-sheen-run">
+                  <g transform="skewX(-20) translate(43.68)">
+                    <rect x="-28" y="-20" width="56" height="280" fill="url(#itSheenGrad)" />
+                  </g>
+                </g>
+              </g>
+            </g>
+            <circle class="it-node" cx="120" cy="58" r="3.2" style="animation-delay: 0.44s" />
+            <circle class="it-node" cx="173.7" cy="89" r="3.2" style="animation-delay: 0.5s" />
+            <circle class="it-node cyan" cx="173.7" cy="151" r="3.2" style="animation-delay: 0.56s" />
+            <circle class="it-node" cx="120" cy="182" r="3.2" style="animation-delay: 0.62s" />
+            <circle class="it-node cyan" cx="66.3" cy="151" r="3.2" style="animation-delay: 0.68s" />
+            <circle class="it-node" cx="66.3" cy="89" r="3.2" style="animation-delay: 0.74s" />
+          </svg>
+        </div>
+        <div class="it-copy">
+          <div class="it-cn">天择科技</div>
+          <div class="it-en">TIANZE · FUTURE EDUCATION</div>
+        </div>
+        <div class="it-track"><i></i></div>
+      </div>
+      <div class="it-meta tl">TIANZE EDUCATION</div>
+      <div class="it-meta tr"><i></i> 实验室网络接入中</div>
+      <div class="it-meta bl">INFRASTRUCTURE FOR FUTURE TALENT</div>
+      <div class="it-skip">跳过<span>›</span></div>
+    </div>
+<script>
+      (function () {
+        var intro = document.getElementById('intro')
+        if (!intro) return
+        if (document.documentElement.dataset.introOff) {
+          intro.parentNode && intro.parentNode.removeChild(intro)
+          return
+        }
+
+        var T_MIN = 1740
+        var ARMED = 666
+        /* 笔顺收笔后的「绕 Y 轴一圈 + 定格扫光」时长：孔径要等这一秒走完 */
+        var TURN_MS = 1000
+        var turnEnd = 0
+        /* 等页面就绪的硬上限：登录页 / 数字孪生大厅会等资源加载完再开孔，
+           这里留足时间（9s），避免遮罩先于页面内容掀开。 */
+        var HARD_MS = 9000
+        var t0 = performance.now()
+        var done = false
+        var timer = 0
+
+        /* 量测用时间轴：drawEnd / stageStart / heroReady / apertureStart /
+           curtainGone 全部是 performance.now() 的绝对值，方便和 FPS 采样对齐 */
+        var T = (window.__tzT = window.__tzT || {})
+        T.t0 = t0
+        function at() {
+          return Math.round(performance.now())
+        }
+
+        function unlock() {
+          window.removeEventListener('wheel', onGesture, true)
+          window.removeEventListener('touchmove', onGesture, true)
+          window.removeEventListener('keydown', onGesture, true)
+        }
+
+        function exit(reason) {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          clearTimeout(deadline)
+          intro.classList.remove('it-wait')
+          /* 先量几何再上 it-open：此刻中央内容还没开始放大，量出来的
+             六边形位置/尺寸才和屏幕上那枚对齐 */
+          runWipe()
+          intro.classList.add('it-open')
+          /* 给量测脚本留一个「白幕演了多久 / 从哪条出口走的」的凭据 */
+          T.apertureStart = at()
+          window.__introExitAt = Math.round(performance.now() - t0)
+          window.__introExitReason = reason
+          unlock()
+          setTimeout(function () {
+            intro.parentNode && intro.parentNode.removeChild(intro)
+            T.curtainGone = at()
+          }, 1760)
+        }
+
+        /* 六边形扩散：孔径不是从小圆点开始的，而是从中央那枚六边形自身的
+           轮廓处起跳，保持六边形形状放大到盖住四角。
+           白幕 rect 的 mask 里放了一枚黑六边形，缩到多大，页面就从多大的
+           六边形里露出来；描边两条跟它同步，读作“轮廓在向外扩散”。
+           这里只量一次几何、把四个值写进 #intro 的 CSS 变量，补间交给
+           it-wipe 关键帧在 CSS 时间轴上跑 —— 不再在这个回调里逐帧拼字符串、
+           改 SVG 属性和 mask。起点留 300ms 让中央内容先淡下去一截，再让轮廓
+           接上（与 CSS 里的延迟一致）。 */
+        function runWipe() {
+          var mark = intro.querySelector('.it-mark')
+          var mr = mark.getBoundingClientRect()
+          var w = window.innerWidth
+          var h = window.innerHeight
+          var cx = mr.left + mr.width / 2
+          var cy = mr.top + mr.height / 2
+          /* 标记 viewBox 是 240，六边形半径 62：s0 让孔径正好落在画出来的轮廓上 */
+          var s0 = mr.width / 240
+          /* 尖朝上的六边形：点 (ax,ay) 在内部的条件是 ay + ax/√3 ≤ R 且 ax ≤ .866R */
+          function reach(x, y) {
+            var ax = Math.abs(x - cx)
+            var ay = Math.abs(y - cy)
+            return Math.max(ay + ax / 1.732, ax / 0.866)
+          }
+          var R = Math.max(reach(0, 0), reach(w, 0), reach(0, h), reach(w, h)) * 1.06
+          var s1 = R / 62
+          intro.style.setProperty('--it-cx', cx.toFixed(1) + 'px')
+          intro.style.setProperty('--it-cy', cy.toFixed(1) + 'px')
+          intro.style.setProperty('--it-s0', s0.toFixed(4))
+          intro.style.setProperty('--it-s1', s1.toFixed(4))
+        }
+
+        /* 收到“舞台真就绪”（或明确的“没有 3D 可等”：nostage / dead / inner）
+           之后，补足最短展示时间 T_MIN 再掀：就绪得早也不能让开屏一闪而过。 */
+        function ready(reason) {
+          if (done) return
+          T.ready = at()
+          T.readyReason = reason
+          clearTimeout(deadline)
+          var now = performance.now()
+          /* 最短展示时间与「转字标 + 扫光」两把尺子取大：就绪来得再早，
+             也要等落笔后的那 1s 走完，孔径才不会切在半圈上 */
+          var wait = Math.max(T_MIN - (now - t0), turnEnd ? turnEnd - now : 0)
+          if (wait > 0) {
+            clearTimeout(timer)
+            timer = setTimeout(function () {
+              timer = 0
+              exit(reason)
+            }, wait)
+            return
+          }
+          exit(reason)
+        }
+
+        /* main.jsx 在首屏就绪时调进来；user = 用户手势，立刻走，不等 T_MIN */
+        window.__introExit = function (reason) {
+          var r = reason || 'hero'
+          if (r === 'user') {
+            exit('skip')
+            return
+          }
+          ready(r)
+        }
+
+        /* 硬兜底：到点没等到就绪，照原时间轴掀开。5100ms 之后主线程上要等的
+           东西都已经等过了；继续挂着只会让“没冻住”变成“真的卡住了”。 */
+        var deadline = setTimeout(function () {
+          if (done) return
+          T.fallback = at()
+          exit('fallback')
+        }, HARD_MS)
+
+        /* ―― 落笔结束 → 通知 StoryHero 挂 3D ――
+           最后一笔（后竖 b5，1.28s 起 + 0.18s）收笔就是字标落定的那一刻。
+           用 animationend 而不是再写一个 1460ms：笔顺的时长/延迟改了，
+           3D 的启动点会自己跟上。
+           __tzDrawEnd 同时置真，防止模块脚本比动画晚到、错过这一次事件。 */
+        var lastBrush = intro.querySelector('.it-z-brush.b5')
+        function drawDone(e) {
+          if (e && e.animationName !== 'it-draw') return
+          lastBrush.removeEventListener('animationend', drawDone)
+          /* 收笔即摘 mask：五把刀各自抗锯齿，拼起来的字形在刀口上会留一道
+             半像素的浅缝。写完之后再遮着没有任何意义，摘掉就是一次干净填充 */
+          var z = intro.querySelector('.it-z')
+          if (z) z.removeAttribute('mask')
+          /* 落笔即起转：整枚字标绕 Y 轴一圈 + 定格扫光，1s 后才允许掀幕 */
+          intro.classList.add('it-turn')
+          turnEnd = performance.now() + TURN_MS
+          T.drawEnd = at()
+          T.turnEnd = Math.round(turnEnd)
+          /* 就绪信号有可能在落笔之前就到了（无 WebGL / 直接放行的那几条出口），
+             那时还没有 turnEnd 可参考。这里补一次：已经排队的掀幕如果早于
+             旋转结束，就重排到转完之后，别把 1s 的转场切在半圈上 */
+          if (T.ready && !done) {
+            clearTimeout(timer)
+            timer = setTimeout(
+              function () {
+                timer = 0
+                exit(T.readyReason)
+              },
+              Math.max(0, turnEnd - performance.now()),
+            )
+          }
+          window.__tzDrawEnd = true
+          var ev
+          try {
+            ev = new CustomEvent('tz:draw-end', { detail: { at: T.drawEnd } })
+          } catch (_) {
+            ev = document.createEvent('Event')
+            ev.initEvent('tz:draw-end', false, false)
+          }
+          window.dispatchEvent(ev)
+        }
+        if (lastBrush) lastBrush.addEventListener('animationend', drawDone)
+
+        /* 进度条走满而遮罩还没收：切到不定量扫描，别让等待看起来像冻住 */
+        var bar = intro.querySelector('.it-track i')
+        if (bar)
+          bar.addEventListener('animationend', function (e) {
+            if (e.animationName !== 'it-fill' || done) return
+            intro.classList.add('it-wait')
+          })
+
+        function onGesture(e) {
+          if (done) return
+          if (e.type === 'keydown' && !/^(Arrow|Page|Home|End| )/.test(e.key)) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (performance.now() - t0 >= ARMED) exit('skip')
+        }
+
+        window.addEventListener('wheel', onGesture, { passive: false, capture: true })
+        window.addEventListener('touchmove', onGesture, { passive: false, capture: true })
+        window.addEventListener('keydown', onGesture, true)
+        intro.addEventListener('pointerdown', function () {
+          if (!done && performance.now() - t0 >= ARMED) exit('skip')
+        })
+      })()
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,222 @@
+import { z } from "zod";
+
+export const loginSchema = z
+  .object({
+    /** 学号 / 工号 */
+    username: z.string().trim().min(1).max(40).optional(),
+    password: z.string().min(1).max(100).optional(),
+    /** 智云 SSO Token；与账号密码二选一 */
+    token: z.string().trim().min(1).max(8000).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.token && (!value.username || !value.password)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "请填写账号与密码，或提供智云 Token" });
+    }
+  });
+
+export const createStrategySchema = z.object({
+  name: z.string().min(2).max(80),
+  type: z.enum(["acquisition", "retention", "cross-sell", "risk-control", "product"]),
+  segment: z.enum(["young", "sme", "affluent", "corporate", "general"]),
+  channel: z.enum(["mobile", "web", "open-banking", "branch", "customer-service"]),
+  productId: z.string().optional(),
+  budget: z.number().min(0).max(100_000_000),
+  riskAppetite: z.number().min(0).max(100),
+  targetLift: z.number().min(0).max(100),
+  description: z.string().max(500).default(""),
+});
+
+export const resolveRiskSchema = z.object({
+  decision: z.enum(["block", "allow", "review"]),
+});
+
+export const injectEventSchema = z.object({
+  title: z.string().min(2).max(100),
+  description: z.string().min(2).max(500),
+  severity: z.enum(["info", "warning", "critical"]),
+});
+
+export const aiQuerySchema = z.object({
+  query: z.string().min(2).max(300),
+});
+
+export const advanceScenarioSchema = z.object({
+  periods: z.number().int().min(1).max(4).default(1),
+});
+
+export const createTeachingTaskSchema = z.object({
+  title: z.string().min(2).max(100),
+  description: z.string().min(2).max(300),
+  priority: z.enum(["high", "medium", "low"]),
+});
+
+export const submitDecisionSchema = z.object({
+  title: z.string().min(2).max(80),
+  period: z.number().int().min(1).max(12),
+  branch: z.enum(["base", "upside", "stress"]),
+  levers: z.object({
+    growth: z.number().min(0).max(100),
+    riskAppetite: z.number().min(0).max(100),
+    channel: z.number().min(0).max(100),
+    delegation: z.number().min(0).max(100),
+  }),
+  projected: z.object({
+    customers: z.number().min(0),
+    revenue: z.number().min(0),
+    riskLoss: z.number().min(0),
+    score: z.number().min(0).max(100),
+  }),
+  rationale: z.string().min(8).max(600),
+});
+
+export const createTeachingNoteSchema = z.object({
+  studentId: z.string().min(1).max(40),
+  kind: z.enum(["feedback", "coaching"]),
+  message: z.string().min(2).max(500),
+});
+
+export const trainingModuleKeySchema = z.enum(["counter", "pay", "credit", "itl"]);
+export const trainingCaseNoSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1);
+
+export const submitTrainingNodeSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  form: z.record(z.string(), z.string()).default({}),
+});
+
+export const trainingHintSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  fieldKey: z.string().min(1).max(60),
+});
+
+export const trainingResetSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0).optional(),
+  caseNo: trainingCaseNoSchema,
+});
+
+export const trainingQuizSubmitSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  picks: z.record(z.string(), z.number().int().min(0).max(9)),
+});
+
+export const trainingQuizResetSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+});
+
+/** 岗位接力：申请接手 / 确认接手 / 退回。 */
+export const trainingHandoffSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  action: z.enum(["request", "approve", "reject"]),
+  /** 接力单归属人（学生 userKey）；教师或同学审批时必填，缺省为本人。 */
+  ownerKey: z.string().max(80).optional(),
+  comment: z.string().max(200).optional(),
+});
+
+export const trainingHandoffModeSchema = z.enum(["switch", "peer", "teacher"]);
+
+/** 切换岗位角色：选择角色后以该岗位身份办理指定节点。 */
+export const trainingRoleSwitchSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  /** 选择的岗位角色名，必须与该节点要求的岗位一致。 */
+  role: z.string().min(1).max(40),
+});
+
+export const trainingProjectSettingSchema = z.object({
+  visible: z.boolean(),
+  operable: z.boolean(),
+  caseNo: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  feedback: z.enum(["full", "verdict"]).optional(),
+  exportAllowed: z.boolean().optional(),
+});
+
+export const trainingModuleSettingSchema = z.object({
+  enabled: z.boolean(),
+  defaultCase: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  caseWeights: z.tuple([z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100)]),
+  projects: z.record(z.string(), trainingProjectSettingSchema),
+});
+
+const trainingModulesSchema = z.object({
+  counter: trainingModuleSettingSchema,
+  pay: trainingModuleSettingSchema,
+  credit: trainingModuleSettingSchema,
+  itl: trainingModuleSettingSchema,
+});
+
+export const trainingSettingsSchema = z
+  .object({
+    modules: trainingModulesSchema,
+    moduleWeights: z.object({
+      counter: z.number().min(0).max(100),
+      pay: z.number().min(0).max(100),
+      credit: z.number().min(0).max(100),
+      itl: z.number().min(0).max(100),
+    }),
+    handoffMode: trainingHandoffModeSchema.default("switch"),
+  })
+  .superRefine((value, ctx) => {
+    const caseTotal = Object.entries(value.modules).map(([key, module]) => ({
+      key,
+      total: module.caseWeights[0] + module.caseWeights[1] + module.caseWeights[2],
+    }));
+    for (const item of caseTotal) {
+      if (item.total !== 100) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `模块 ${item.key} 的三次案例权重合计须为 100，当前 ${item.total}`,
+          path: ["modules", item.key, "caseWeights"],
+        });
+      }
+    }
+    const moduleTotal = Object.values(value.moduleWeights).reduce((sum, weight) => sum + weight, 0);
+    if (moduleTotal !== 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `四模块课程权重合计须为 100，当前 ${moduleTotal}`,
+        path: ["moduleWeights"],
+      });
+    }
+  });
+
+export const teacherTrainingSettingsSchema = z.object({
+  classId: z.number().int().min(1),
+  settings: trainingSettingsSchema,
+});
+
+export type LoginInput = z.infer<typeof loginSchema>;
+export type CreateStrategyInput = z.infer<typeof createStrategySchema>;
+export type ResolveRiskInput = z.infer<typeof resolveRiskSchema>;
+export type InjectEventInput = z.infer<typeof injectEventSchema>;
+export type AiQueryInput = z.infer<typeof aiQuerySchema>;
+export type AdvanceScenarioInput = z.infer<typeof advanceScenarioSchema>;
+export type SubmitDecisionInput = z.infer<typeof submitDecisionSchema>;
+export type CreateTeachingTaskInput = z.infer<typeof createTeachingTaskSchema>;
+export type CreateTeachingNoteInput = z.infer<typeof createTeachingNoteSchema>;
+export type SubmitTrainingNodeInput = z.infer<typeof submitTrainingNodeSchema>;
+export type TrainingHintInput = z.infer<typeof trainingHintSchema>;
+export type TrainingResetInput = z.infer<typeof trainingResetSchema>;
+export type TrainingQuizSubmitInput = z.infer<typeof trainingQuizSubmitSchema>;
+export type TrainingQuizResetInput = z.infer<typeof trainingQuizResetSchema>;
+export type TrainingHandoffInput = z.infer<typeof trainingHandoffSchema>;
+export type TrainingRoleSwitchInput = z.infer<typeof trainingRoleSwitchSchema>;
+export type TrainingSettingsInput = z.infer<typeof trainingSettingsSchema>;
+export type TeacherTrainingSettingsInput = z.infer<typeof teacherTrainingSettingsSchema>;

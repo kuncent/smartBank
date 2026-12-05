@@ -1,0 +1,344 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { ContactShadows, RoundedBox } from "@react-three/drei";
+import * as THREE from "three";
+import { AssetModel, createLightFloorTexture, useFacadeSignTexture } from "./BankLobbyTwin";
+import { cameraPresets, qualityProfiles, twinAssets, type QualityTier } from "../twin-assets";
+
+export function BankExterior({
+  tier,
+  shadows,
+  departing,
+}: {
+  tier: QualityTier;
+  shadows: boolean;
+  departing: boolean;
+}) {
+  const rich = tier !== "performance";
+  const profile = qualityProfiles[tier];
+  const brandTexture = useFacadeSignTexture();
+  const pavingTexture = useMemo(() => {
+    const texture = createLightFloorTexture();
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2.4, 0.9);
+    texture.anisotropy = 8;
+    return texture;
+  }, []);
+
+  return (
+    <group>
+      {/* 前场铺装：在既有室外平台上补一层花岗岩与引导带 */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 17.4]} receiveShadow>
+        <planeGeometry args={[46, 15.2]} />
+        <meshStandardMaterial map={pavingTexture} roughness={0.66} metalness={0.02} envMapIntensity={0.45} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 18]} receiveShadow>
+        <planeGeometry args={[4.4, 15]} />
+        <meshStandardMaterial color="#dbe7f1" roughness={0.52} metalness={0.03} envMapIntensity={0.5} />
+      </mesh>
+      {[-2.35, 2.35].map((x) => (
+        <mesh key={x} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.018, 18]}>
+          <planeGeometry args={[0.07, 15]} />
+          <meshStandardMaterial color="#2e8fd6" roughness={0.35} metalness={0.8} />
+        </mesh>
+      ))}
+
+      {/* 立面与屋顶 */}
+      <mesh position={[0, 7.35, 10.1]} receiveShadow castShadow={shadows}>
+        <boxGeometry args={[34, 5.4, 0.6]} />
+        <meshStandardMaterial color="#edf3f8" roughness={0.62} metalness={0.02} envMapIntensity={0.62} />
+      </mesh>
+      <mesh position={[0, 10.42, 7.4]} castShadow={shadows}>
+        <boxGeometry args={[36, 0.6, 9.2]} />
+        <meshStandardMaterial color="#e6eef5" roughness={0.68} metalness={0.02} envMapIntensity={0.6} />
+      </mesh>
+      {[-14.6, 14.6].map((x) => (
+        <mesh key={x} position={[x, 2.35, 10.1]} receiveShadow>
+          <boxGeometry args={[4.4, 4.7, 0.6]} />
+          <meshStandardMaterial color="#e8f0f7" roughness={0.64} metalness={0.02} envMapIntensity={0.6} />
+        </mesh>
+      ))}
+      {/* 建行蓝金属腰带与压顶，给纯白立面建立层次 */}
+      <mesh position={[0, 10.02, 10.44]}>
+        <boxGeometry args={[34.6, 0.16, 0.66]} />
+        <meshStandardMaterial color="#2e8fd6" metalness={0.78} roughness={0.24} />
+      </mesh>
+      <mesh position={[0, 4.76, 10.44]}>
+        <boxGeometry args={[34.6, 0.12, 0.66]} />
+        <meshStandardMaterial color="#0d4a79" metalness={0.72} roughness={0.28} />
+      </mesh>
+      {/* 浅色竖向分缝，增强白色石材立面的尺度与精致度 */}
+      {[-12.8, -9.6, -6.4, 6.4, 9.6, 12.8].map((x) => (
+        <mesh key={`facade-fin-${x}`} position={[x, 7.35, 10.415]}>
+          <boxGeometry args={[0.07, 5.2, 0.05]} />
+          <meshStandardMaterial color="#dfe9f2" metalness={0.3} roughness={0.32} />
+        </mesh>
+      ))}
+      {/* 牌匾 */}
+      <mesh position={[0, 7.01, 10.40]}>
+        <planeGeometry args={[11.05, 3.9]} />
+        <meshBasicMaterial color="#2e8fd6" toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 7.01, 10.46]}>
+        <planeGeometry args={[10.4, 3.25]} />
+        <meshBasicMaterial map={brandTexture} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 7.01, 10.43]}>
+        <planeGeometry args={[10.8, 3.65]} />
+        <meshBasicMaterial color="#00437a" toneMapped={false} />
+      </mesh>
+      {/* 银色金属牌匾边框，给平面灯箱增加厚度与精品感 */}
+      {[
+        { position: [0, 8.98, 10.48] as [number, number, number], size: [11.3, 0.1, 0.1] as [number, number, number] },
+        { position: [0, 5.04, 10.48] as [number, number, number], size: [11.3, 0.1, 0.1] as [number, number, number] },
+        { position: [-5.6, 7.01, 10.48] as [number, number, number], size: [0.1, 4.04, 0.1] as [number, number, number] },
+        { position: [5.6, 7.01, 10.48] as [number, number, number], size: [0.1, 4.04, 0.1] as [number, number, number] },
+      ].map((frame) => (
+        <mesh key={frame.position.join("-")} position={frame.position}>
+          <boxGeometry args={frame.size} />
+          <meshStandardMaterial color="#b79a6a" metalness={0.82} roughness={0.28} envMapIntensity={0.95} />
+        </mesh>
+      ))}
+
+      {/* 雨棚与入口柱 */}
+      <RoundedBox args={[15.4, 0.3, 4.2]} radius={0.07} position={[0, 4.52, 12.4]} castShadow={shadows}>
+        <meshStandardMaterial color="#eef4f9" roughness={0.5} metalness={0.1} envMapIntensity={0.7} />
+      </RoundedBox>
+      {/* 雨棚前沿的黄铜收边，把室内的黄铜门框语言延伸到室外 */}
+      <mesh position={[0, 4.37, 14.48]}>
+        <boxGeometry args={[15.42, 0.07, 0.08]} />
+        <meshStandardMaterial color="#b79a6a" metalness={0.82} roughness={0.26} envMapIntensity={0.95} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 4.35, 12.9]}>
+        <planeGeometry args={[14.4, 0.12]} />
+        <meshBasicMaterial color="#d7ecff" toneMapped={false} />
+      </mesh>
+      {[-7.1, 7.1].map((x) => (
+        <mesh key={x} position={[x, 2.26, 13.9]} castShadow={shadows}>
+          <cylinderGeometry args={[0.2, 0.23, 4.5, 18]} />
+          <meshStandardMaterial color="#2f4f6b" metalness={0.72} roughness={0.28} />
+        </mesh>
+      ))}
+
+      <EntranceDoors departing={departing} shadows={shadows} />
+
+      {/* 花池与地灯 */}
+      {[-10.2, 10.2].map((x) => (
+        <group key={x} position={[x, 0, 12.6]}>
+          <RoundedBox args={[2.1, 0.6, 2.1]} radius={0.05} position={[0, 0.3, 0]} castShadow={shadows}>
+            <meshStandardMaterial color="#2e4964" roughness={0.82} metalness={0.06} />
+          </RoundedBox>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.605, 0]}>
+            <planeGeometry args={[1.75, 1.75]} />
+            <meshStandardMaterial color="#1b2a21" roughness={1} />
+          </mesh>
+          <AssetModel asset={twinAssets.plant} position={[0, 0.58, 0]} heightOverride={1.5} shadows={shadows} />
+        </group>
+      ))}
+      {[-2.9, 2.9].map((x) =>
+        [15.4, 18.4, 21.4].map((z) => (
+          <group key={`${x}-${z}`} position={[x, 0, z]}>
+            <mesh position={[0, 0.21, 0]}>
+              <cylinderGeometry args={[0.05, 0.06, 0.42, 10]} />
+              <meshStandardMaterial color="#263f58" metalness={0.6} roughness={0.4} />
+            </mesh>
+            <mesh position={[0, 0.43, 0]}>
+              <cylinderGeometry args={[0.055, 0.055, 0.05, 10]} />
+              <meshBasicMaterial color="#e2f0ff" toneMapped={false} />
+            </mesh>
+          </group>
+        )),
+      )}
+
+      {/* 外景灯光：性能档只留 1 盏 */}
+      <pointLight position={[0, 3.85, 12.3]} intensity={1.8} distance={11} color="#dfeeff" />
+      {rich ? <pointLight position={[5.6, 3.3, 11.2]} intensity={1.2} distance={8} color="#cfe4f8" /> : null}
+      <pointLight position={[0, 1.1, 1]} intensity={0.4} distance={6} color="#dfe9f5" />
+
+      <ContactShadows
+        position={[0, 0.02, 13.4]}
+        opacity={0.48}
+        scale={30}
+        blur={2.4}
+        far={6}
+        resolution={profile.contactShadowResolution}
+        frames={1}
+        color="#4c5f72"
+      />
+    </group>
+  );
+}
+
+function EntranceDoors({ departing, shadows }: { departing: boolean; shadows: boolean }) {
+  const left = useRef<THREE.Group>(null);
+  const right = useRef<THREE.Group>(null);
+  const progress = useRef(0);
+  const invalidate = useThree((state) => state.invalidate);
+
+  useFrame((_, delta) => {
+    // 进店时开门，回到登录页或退出后自动关门，避免门停在开启状态。
+    const target = departing ? 1 : 0;
+    if (Math.abs(progress.current - target) < 0.0001) return;
+    const step = delta / (departing ? 0.85 : 0.55);
+    progress.current =
+      target > progress.current
+        ? Math.min(target, progress.current + step)
+        : Math.max(target, progress.current - step);
+    const eased = 1 - Math.pow(1 - progress.current, 3);
+    if (left.current) left.current.position.x = -0.83 - eased * 1.6;
+    if (right.current) right.current.position.x = 0.83 + eased * 1.6;
+    invalidate();
+  });
+
+  return (
+    <group position={[0, 0, 10.62]}>
+      {[-1.68, 1.68].map((x) => (
+        <mesh key={x} position={[x, 1.56, 0]} castShadow={shadows}>
+          <boxGeometry args={[0.1, 3.12, 0.14]} />
+          <meshStandardMaterial color="#8d969f" metalness={0.85} roughness={0.22} />
+        </mesh>
+      ))}
+      <mesh position={[0, 3.14, 0]}>
+        <boxGeometry args={[3.46, 0.12, 0.14]} />
+        <meshStandardMaterial color="#8d969f" metalness={0.85} roughness={0.22} />
+      </mesh>
+      <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[3.4, 0.34]} />
+        <meshStandardMaterial color="#2e8fd6" metalness={0.85} roughness={0.3} />
+      </mesh>
+
+      <group ref={left} position={[-0.83, 0, 0]}>
+        <DoorLeaf side={-1} shadows={shadows} />
+      </group>
+      <group ref={right} position={[0.83, 0, 0]}>
+        <DoorLeaf side={1} shadows={shadows} />
+      </group>
+    </group>
+  );
+}
+
+function DoorLeaf({ side, shadows }: { side: 1 | -1; shadows: boolean }) {
+  return (
+    <group>
+      <mesh position={[0, 1.56, 0]}>
+        <boxGeometry args={[1.62, 2.98, 0.04]} />
+        <meshPhysicalMaterial
+          color="#bcdff5"
+          roughness={0.06}
+          metalness={0}
+          transparent
+          opacity={0.24}
+          depthWrite={false}
+          envMapIntensity={1.4}
+        />
+      </mesh>
+      {[-0.79, 0.79].map((x) => (
+        <mesh key={x} position={[x, 1.56, 0.03]}>
+          <boxGeometry args={[0.055, 3.02, 0.055]} />
+          <meshStandardMaterial color="#b9c9d8" metalness={0.9} roughness={0.2} />
+        </mesh>
+      ))}
+      <mesh position={[0, 3.06, 0.03]}>
+        <boxGeometry args={[1.64, 0.06, 0.05]} />
+        <meshStandardMaterial color="#b9c9d8" metalness={0.9} roughness={0.2} />
+      </mesh>
+      <mesh position={[0, 0.12, 0.03]}>
+        <boxGeometry args={[1.64, 0.08, 0.05]} />
+        <meshStandardMaterial color="#b9c9d8" metalness={0.9} roughness={0.2} />
+      </mesh>
+      <mesh position={[side * 0.6, 1.42, 0.09]} castShadow={shadows}>
+        <boxGeometry args={[0.035, 0.86, 0.05]} />
+        <meshStandardMaterial color="#2e8fd6" metalness={0.9} roughness={0.26} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * 登录后的入店运镜：先穿门入厅，再向右上方抬升到 45° 俯视位。
+ * 终点与 cameraPresets.overview 完全一致，交棒给大厅相机时不产生位移。
+ */
+export function GateFlight({ departing, onArrived }: { departing: boolean; onArrived: () => void }) {
+  const { camera, invalidate } = useThree();
+  const overview = useMemo(
+    () => cameraPresets.find((item) => item.id === "overview") ?? cameraPresets[0],
+    [],
+  );
+  const idle = useRef(0);
+  const look = useRef(new THREE.Vector3(0, 3.4, 10));
+  const target = useMemo(() => new THREE.Vector3(), []);
+  const flight = useRef({
+    active: false,
+    t: 0,
+    done: false,
+    curve: null as THREE.CatmullRomCurve3 | null,
+    startLook: new THREE.Vector3(),
+    endLook: new THREE.Vector3(),
+  });
+  const arrivedRef = useRef(onArrived);
+  arrivedRef.current = onArrived;
+
+  useEffect(() => {
+    invalidate();
+  }, [invalidate]);
+
+  useEffect(() => {
+    if (!departing || flight.current.active) return;
+    const from = camera.position.clone();
+    const end = new THREE.Vector3(...overview.position);
+    flight.current.curve = new THREE.CatmullRomCurve3(
+      [
+        from,
+        new THREE.Vector3(0, Math.max(2.05, from.y - 0.3), 22),
+        new THREE.Vector3(0, 1.95, 15),
+        new THREE.Vector3(0, 1.82, 10.9),
+        new THREE.Vector3(0, 1.74, 7.8),
+        new THREE.Vector3(2.4, 2.35, 6.8),
+        new THREE.Vector3(4.9, 3.2, 7.1),
+        end,
+      ],
+      false,
+      "catmullrom",
+      0.28,
+    );
+    flight.current.startLook.copy(look.current);
+    flight.current.endLook.set(...overview.target);
+    flight.current.active = true;
+    flight.current.t = 0;
+    flight.current.done = false;
+    invalidate();
+  }, [departing, camera, invalidate, overview]);
+
+  useFrame((_, delta) => {
+    if (flight.current.active) {
+      if (flight.current.done) return;
+      flight.current.t = Math.min(1, flight.current.t + delta / 5.2);
+      const t = flight.current.t;
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      if (flight.current.curve) camera.position.copy(flight.current.curve.getPoint(eased));
+      target.lerpVectors(flight.current.startLook, flight.current.endLook, Math.min(1, t * 1.18));
+      camera.lookAt(target);
+      look.current.copy(target);
+      if (t < 1) {
+        invalidate();
+        return;
+      }
+      flight.current.done = true;
+      window.setTimeout(() => arrivedRef.current(), 240);
+      return;
+    }
+
+    // 未登录时的缓慢推镜，6 秒后停在正门前，避免持续占用 GPU。
+    if (idle.current >= 1) return;
+    idle.current = Math.min(1, idle.current + delta / 6);
+    const eased = 1 - Math.pow(1 - idle.current, 2);
+    camera.position.set(0, 2.4 - 0.24 * eased, 31 - 1.9 * eased);
+    target.set(0, 3.4 - 0.3 * eased, 10);
+    camera.lookAt(target);
+    look.current.copy(target);
+    if (idle.current < 1) invalidate();
+  });
+
+  return null;
+}

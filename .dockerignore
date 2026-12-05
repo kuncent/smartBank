@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/.git
+**/.pnpm-store
+**/data/*.json
+**/data/*.tmp
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+.DS_Store
