@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { AppLayout } from "./components/AppLayout";
 import { useAuth } from "./lib/auth";
 
@@ -87,7 +88,8 @@ function RedirectStudents({ children }: { children: JSX.Element }) {
 export default function App() {
   const { user } = useAuth();
   return (
-    <Suspense fallback={<div className="page-loading"><div className="loading-spinner" />正在进入工作台...</div>}>
+    <AppErrorBoundary>
+      <Suspense fallback={<div className="page-loading"><div className="loading-spinner" />正在进入工作台...</div>}>
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<TwinShowcasePage key="gate" />} />
@@ -117,6 +119,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to={user ? (user.role === "student" ? "/twin" : "/teacher") : "/login"} replace />} />
       </Routes>
-    </Suspense>
+      </Suspense>
+    </AppErrorBoundary>
   );
 }

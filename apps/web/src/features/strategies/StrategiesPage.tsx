@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Bot, CirclePause, CirclePlay, Crosshair, Gauge, Plus, ShieldCheck, SlidersHorizontal, Sparkles, Target, WandSparkles, X } from "lucide-react";
+import { Bot, CirclePause, CirclePlay, Crosshair, Gauge, Plus, ShieldCheck, SlidersHorizontal, Sparkles, Target, WandSparkles, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Strategy } from "@smartbank/domain";
 import { apiRequest, formatCurrency } from "../../lib/api";
-import { Badge, Button, Card, CardHeader, Progress, SectionTitle } from "../../components/ui";
+import { Badge, Button, Card, Progress, SectionTitle } from "../../components/ui";
 
 const typeLabels: Record<Strategy["type"], string> = { acquisition: "获客拉新", retention: "留存促活", "cross-sell": "交叉销售", "risk-control": "风险控制", product: "产品经营" };
 const segmentLabels: Record<Strategy["segment"], string> = { young: "年轻客群", sme: "小微企业", affluent: "富裕客群", corporate: "企业客户", general: "通用客群" };

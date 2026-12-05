@@ -8,7 +8,6 @@ import {
   ChevronRight,
   CircleHelp,
   GitBranch,
-  History,
   Info,
   Layers,
   RefreshCw,

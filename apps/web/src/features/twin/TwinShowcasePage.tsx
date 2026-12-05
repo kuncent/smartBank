@@ -31,6 +31,7 @@ import {
 import { useQualityTier } from "./use-quality-tier";
 import {
   BankLobbyTwin,
+  preloadTwinInterior,
   TwinLoading,
   type CounterScreenRect,
   type StationState,
@@ -42,7 +43,7 @@ import { BrandLogo } from "../../components/BrandLogo";
 import { GateLoginCard } from "../auth/GateLoginCard";
 import { RolePickerDialog } from "../training/RolePickerDialog";
 import { TheaterHud } from "./TheaterHud";
-import { documentVerified, toTheaterDocuments, type TheaterDocument, type TheaterTicket } from "./theater-model";
+import { documentVerified, customerNameOf, otherCustomerName, toTheaterDocuments, type TheaterDocument, type TheaterTicket } from "./theater-model";
 import type { TheaterState } from "./scene/theater";
 import "../auth/login-gate.css";
 import "./twin.css";
@@ -300,7 +301,6 @@ export function TwinShowcasePage() {
   const loading = !firstFrame;
   // iframe 预加载等 3D 资源加载完成后再开始，避免与场景初始化争抢主线程。
   const assetsReady = !webgl || (!active && progress >= 100);
-  const profile = qualityProfiles[tier];
   const introReleased = useRef(false);
 
   // 等登录页 / 大厅资源加载并完成渲染后，再掀开开屏遮罩，避免提前露出未完成的画面。
@@ -340,6 +340,11 @@ export function TwinShowcasePage() {
     }
     setDeparting(true);
   };
+
+  // 登录成功后立刻预加载室内：门脸飞行的几秒里正好下载完，进店不卡；登录页本身不下载。
+  useEffect(() => {
+    if (user && !entered) preloadTwinInterior();
+  }, [user, entered]);
 
   // 入店运镜异常兜底，避免停在半程。
   useEffect(() => {
@@ -517,6 +522,8 @@ export function TwinShowcasePage() {
   const nodeName = theaterSpec.data?.node.name ?? "柜面业务";
   const docLabel = theaterSpec.data?.node.document || `${nodeName}业务凭证`;
   const materials = theaterSpec.data?.materials ?? [];
+  // 队首客户就是案例里的这位客户：单据上的姓名必须和叫号广播一致。
+  const caseCustomer = useMemo(() => customerNameOf(materials), [materials]);
 
   const [queue, setQueue] = useState<TheaterTicket[]>([]);
   const [serving, setServing] = useState<TheaterTicket | null>(null);
@@ -534,7 +541,7 @@ export function TwinShowcasePage() {
     setQueue(
       [0, 1, 2].map((index) => ({
         ticket: `A${String(base + index).padStart(3, "0")}`,
-        name: ["孙华", "周明远", "林静怡", "陈志鹏"][(index + ticketSeed.current) % 4],
+        name: otherCustomerName(index + ticketSeed.current * 3),
         business: nodeName,
         moduleKey: entryModule,
         since: Date.now() - (index + 1) * 96_000,
@@ -542,6 +549,13 @@ export function TwinShowcasePage() {
       })),
     );
   }, [authed, queue.length, serving, theaterTarget, nodeName, entryModule]);
+
+  // 案例资料到位后，把队首与正在办理的客户名换成案例里的真实客户。
+  useEffect(() => {
+    if (!caseCustomer) return;
+    setQueue((list) => (list.length ? [{ ...list[0], name: caseCustomer }, ...list.slice(1)] : list));
+    setServing((ticket) => (ticket ? { ...ticket, name: caseCustomer } : ticket));
+  }, [caseCustomer]);
 
   // 切换业务模块时重新取号排队（跳过首次挂载，避免把刚生成的队列清空）。
   const lastEntryModule = useRef(entryModule);

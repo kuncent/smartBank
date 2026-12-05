@@ -70,8 +70,14 @@ export function formatTime(value: string) {
   }).format(new Date(value));
 }
 
+/** CSV 单元格：含逗号、引号、换行时按 RFC4180 用双引号包起来并转义内部引号。 */
+export function csvCell(value: string | number | null | undefined) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 export function downloadCsv(filename: string, rows: Array<Array<string | number>>) {
-  const csv = `\uFEFF${rows.map((row) => row.join(",")).join("\n")}`;
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
   downloadText(filename, csv, "text/csv;charset=utf-8;");
 }
 

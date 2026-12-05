@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bot,
-  BrainCircuit,
   CheckCircle2,
   ClipboardCheck,
   Cpu,

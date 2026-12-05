@@ -1,8 +1,8 @@
-import { ArrowRight, ArrowUpRight, BookOpenCheck, Boxes, BrainCircuit, CheckCircle2, ClipboardCheck, FileSpreadsheet, GitBranch, Landmark, Layers3, Link2, Network, ShieldCheck, Workflow } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpenCheck, Boxes, BrainCircuit, ClipboardCheck, FileSpreadsheet, GitBranch, Landmark, Layers3, Link2, Network, ShieldCheck, Workflow } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { LegacyModule } from "@smartbank/domain";
 import { apiRequest } from "../../lib/api";
-import { Badge, Button, Card, CardHeader, SectionTitle } from "../../components/ui";
+import { Badge, Card, CardHeader, SectionTitle } from "../../components/ui";
 
 const moduleDetails: Record<string, { icon: typeof Landmark; skills: string[]; color: string }> = {
   counter: { icon: Landmark, skills: ["现金业务", "账户管理", "凭证审核"], color: "blue" },

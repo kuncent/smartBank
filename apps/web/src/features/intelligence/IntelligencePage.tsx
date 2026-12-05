@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, Bot, BrainCircuit, CheckCircle2, Database, FileSearch, LineChart, MessageSquareText, Network, RefreshCw, Send, Sparkles, TrendingUp, UserRound, WandSparkles } from "lucide-react";
+import { ArrowRight, Bot, BrainCircuit, CheckCircle2, Database, FileSearch, LineChart, Network, RefreshCw, Send, Sparkles, TrendingUp, UserRound, WandSparkles } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Insight, ModelCard } from "@smartbank/domain";
 import { apiRequest } from "../../lib/api";

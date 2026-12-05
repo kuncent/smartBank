@@ -5,7 +5,6 @@ import {
   Environment,
   OrbitControls,
   RoundedBox,
-  useAnimations,
   useGLTF,
   useProgress,
   useTexture,
@@ -46,6 +45,7 @@ import { TheaterLayer, type TheaterState } from "./theater";
 import {
   customerRigLooks,
   PersonBoundary,
+  preloadPeople,
   RiggedPerson,
   staffLooks,
   type RiggedLook,
@@ -129,7 +129,14 @@ interface Props {
   onStationSelect?: (moduleKey: TwinModuleKey) => void;
 }
 
-Object.values(twinAssets).forEach((asset) => useGLTF.preload(asset.file));
+/**
+ * 预加载室内家具与人物：只在用户登录进店时调用。
+ * 放在模块加载时会让登录页就下载二十多 MB，所以改成按需触发。
+ */
+export function preloadTwinInterior() {
+  Object.values(twinAssets).forEach((asset) => useGLTF.preload(asset.file));
+  preloadPeople();
+}
 
 export function BankLobbyTwin({
   tier,
@@ -179,9 +186,12 @@ export function BankLobbyTwin({
       {/* 背景色与雾必须挂在场景上：attach 只会写到直接父节点，放在 <group> 里会写到组上、场景仍是黑底。 */}
       <color attach="background" args={["#d6e9f8"]} />
       <fog attach="fog" args={["#cfe3f3", 42, 108]} />
-      <Suspense fallback={null}>
-        <TwinWorld tier={tier} stations={stations} theater={theater} />
-      </Suspense>
+      {/* 登录门脸阶段只渲染室外：室内家具与人物有二十多 MB，等进店再加载。 */}
+      {gate ? null : (
+        <Suspense fallback={null}>
+          <TwinWorld tier={tier} stations={stations} theater={theater} />
+        </Suspense>
+      )}
       <BankExterior tier={tier} shadows={profile.shadows} departing={gate?.departing ?? false} />
       {gate ? null : (
         <StationBeacons stations={stations} onSelect={onStationSelect} hidden={Boolean(counterEntry)} />
@@ -374,7 +384,7 @@ function EntranceMat() {
   );
 }
 
-function Ceiling({ rich }: { rich: boolean }) {
+function Ceiling({ rich: _rich }: { rich: boolean }) {
   return (
     <group>
       <mesh position={[0, 4.52, -2.75]} receiveShadow>
@@ -953,7 +963,7 @@ function GlassFacade() {
   );
 }
 
-function CeilingBand({ rich }: { rich: boolean }) {
+function CeilingBand({ rich: _rich }: { rich: boolean }) {
   return (
     <group>
       {[

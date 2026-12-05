@@ -384,7 +384,11 @@ export function roleProfile(role: string): StaffProfile {
   return { key, name: profile.name, uniform: profile.uniform, look: profile.look };
 }
 
-// 场景里常驻的人物与全部动作先行加载；角色选择器里的人物按需加载。
+// 场景里常驻的人物与全部动作：进店时由 preloadPeople() 触发，角色选择器里的人物按需加载。
 const sceneModels = ["bm01", "bm02", "bm03", "bm04", "bm06", "bm07", "bf02", "bf03", "fa05", "fa11", "ma03", "fa07", "ma08"] as const;
-sceneModels.forEach((key) => useGLTF.preload(npcModels[key]));
-Object.values(npcAnims).forEach((url) => useGLTF.preload(url));
+
+/** 预加载场景常驻人物与动作；登录门脸阶段不调用，避免登录页就下载十几 MB。 */
+export function preloadPeople() {
+  sceneModels.forEach((key) => useGLTF.preload(npcModels[key]));
+  Object.values(npcAnims).forEach((url) => useGLTF.preload(url));
+}

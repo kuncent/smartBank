@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { ArrowDownToLine, Award, BrainCircuit, CheckCircle2, ChevronRight, CircleDashed, Clock3, FileBarChart2, Lightbulb, Medal, Printer, Sparkles, Target, TrendingUp, Trophy } from "lucide-react";
+import { ArrowDownToLine, Award, CheckCircle2, ChevronRight, CircleDashed, Clock3, FileBarChart2, Lightbulb, Medal, Printer, Sparkles, Target, Trophy } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer } from "recharts";
 import type { AssessmentReport } from "@smartbank/domain";
 import { apiRequest, downloadCsv, formatTime } from "../../lib/api";
-import { Badge, Button, Card, CardHeader, Progress, SectionTitle } from "../../components/ui";
+import { Badge, Button, Card, CardHeader, SectionTitle } from "../../components/ui";
 
 export function ReportsPage() {
   const navigate = useNavigate();

@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
-import { Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronRight, CircleAlert, Clock3, Eye, Fingerprint, Radar, ScanLine, ShieldAlert, ShieldCheck, ShieldX, Sparkles, TriangleAlert } from "lucide-react";
+import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Eye, Fingerprint, Radar, ScanLine, ShieldAlert, ShieldCheck, ShieldX, Sparkles, TriangleAlert } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, BarChart, Bar } from "recharts";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { RiskEvent, Transaction } from "@smartbank/domain";
 import { apiRequest, formatCurrency, formatTime } from "../../lib/api";
 import { Badge, Button, Card, CardHeader, EmptyState, SectionTitle } from "../../components/ui";
 
 const severityLabels = { low: "低", medium: "中", high: "高", critical: "紧急" };
 const typeLabels = { fraud: "交易欺诈", aml: "反洗钱", credit: "信用风险", operation: "操作风险", market: "市场风险" };
-const decisionLabels = { block: "阻断交易", allow: "放行", review: "转人工复核" };
 
 export function RiskPage() {
   const queryClient = useQueryClient();

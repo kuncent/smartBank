@@ -1,7 +1,6 @@
 ﻿import * as THREE from "three";
 import { BRAND_MARK_PATH } from "../../../components/BrandLogo";
 
-const ink = "#0a2744";
 const paper = "#f2f7fc";
 const muted = "#9fb6cc";
 const accent = "#2e8fd6";

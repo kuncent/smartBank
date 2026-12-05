@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Download, Filter, MousePointerClick, Network, Sparkles, TrendingUp, UserRoundCheck, Users } from "lucide-react";
+import { ArrowRight, Download, MousePointerClick, Network, Sparkles, TrendingUp, UserRoundCheck, Users } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Customer, Journey } from "@smartbank/domain";
