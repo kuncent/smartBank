@@ -295,7 +295,10 @@ export function RiggedPerson({
     return new THREE.AnimationClip(source.name, source.duration, tracks);
   }, [animations, model, walking]);
 
-  const { actions, mixer } = useAnimations(clip ? [clip] : [], group);
+  // 片段数组必须保持稳定：drei 的 useAnimations 以它为依赖重建 actions，
+  // 每次重渲染都重建会把动作重置回第 0 帧并重算贴地对齐，走动中的人物会一顿一顿、忽高忽低。
+  const clips = useMemo(() => (clip ? [clip] : []), [clip]);
+  const { actions, mixer } = useAnimations(clips, group);
   const aligned = useRef(false);
   const bakedLegs = useRef(false);
 
