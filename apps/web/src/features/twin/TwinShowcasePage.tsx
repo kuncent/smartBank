@@ -29,22 +29,16 @@ import {
   type TwinModuleKey,
 } from "./twin-assets";
 import { useQualityTier } from "./use-quality-tier";
-import {
-  BankLobbyTwin,
-  preloadTwinInterior,
-  TwinLoading,
-  type CounterScreenRect,
-  type StationState,
-  type TwinStats,
-} from "./scene/BankLobbyTwin";
+import { BankLobbyTwin, preloadTwinInterior, TwinLoading } from "./scene/BankLobbyTwin";
+import type { CounterScreenRect, StationState, TwinStats } from "./scene/lobby/types";
 import { useAuth } from "../../lib/auth";
 import { apiRequest, ApiError } from "../../lib/api";
 import { BrandLogo } from "../../components/BrandLogo";
 import { GateLoginCard } from "../auth/GateLoginCard";
 import { RolePickerDialog } from "../training/RolePickerDialog";
 import { TheaterHud } from "./TheaterHud";
-import { documentVerified, customerNameOf, otherCustomerName, toTheaterDocuments, type TheaterDocument, type TheaterTicket } from "./theater-model";
-import type { TheaterState } from "./scene/theater";
+import { customerNameOf } from "./theater-model";
+import { useTheater } from "./use-theater";
 import "../auth/login-gate.css";
 import "./twin.css";
 
@@ -525,150 +519,46 @@ export function TwinShowcasePage() {
   // 队首客户就是案例里的这位客户：单据上的姓名必须和叫号广播一致。
   const caseCustomer = useMemo(() => customerNameOf(materials), [materials]);
 
-  const [queue, setQueue] = useState<TheaterTicket[]>([]);
-  const [serving, setServing] = useState<TheaterTicket | null>(null);
-  const [documents, setDocuments] = useState<TheaterDocument[]>([]);
-  const [docsReady, setDocsReady] = useState(false);
-  const [activeDocKey, setActiveDocKey] = useState("");
-  const [trayStatus, setTrayStatus] = useState<"ready" | "moving" | "arrived" | null>(null);
-  const ticketSeed = useRef(0);
-
-  // 开店即有客户取号排队：号码与业务取自当前节点。
-  useEffect(() => {
-    if (!authed || queue.length || serving) return;
-    ticketSeed.current += 1;
-    const base = 11 + ((theaterTarget?.projectId ?? 1) * 7 + (theaterTarget?.nodeIndex ?? 0) * 3 + ticketSeed.current * 5) % 60;
-    setQueue(
-      [0, 1, 2].map((index) => ({
-        ticket: `A${String(base + index).padStart(3, "0")}`,
-        name: otherCustomerName(index + ticketSeed.current * 3),
-        business: nodeName,
-        moduleKey: entryModule,
-        since: Date.now() - (index + 1) * 96_000,
-        look: (index + ticketSeed.current) % 4,
-      })),
-    );
-  }, [authed, queue.length, serving, theaterTarget, nodeName, entryModule]);
-
-  // 案例资料到位后，把队首与正在办理的客户名换成案例里的真实客户。
-  useEffect(() => {
-    if (!caseCustomer) return;
-    setQueue((list) => (list.length ? [{ ...list[0], name: caseCustomer }, ...list.slice(1)] : list));
-    setServing((ticket) => (ticket ? { ...ticket, name: caseCustomer } : ticket));
-  }, [caseCustomer]);
-
-  // 切换业务模块时重新取号排队（跳过首次挂载，避免把刚生成的队列清空）。
-  const lastEntryModule = useRef(entryModule);
-  useEffect(() => {
-    if (lastEntryModule.current === entryModule) return;
-    lastEntryModule.current = entryModule;
-    if (serving) return;
-    setQueue([]);
-    setDocuments([]);
-    setActiveDocKey("");
-  }, [entryModule, serving]);
-
   const myHandoff = myHandoffs[0] ?? null;
-  useEffect(() => {
-    setTrayStatus(myHandoff ? "ready" : null);
-  }, [myHandoff?.id]);
-
-  const callNext = () => {
-    const [head, ...rest] = queue;
-    if (!head) return;
-    setServing(head);
-    setQueue(rest);
-    setDocuments([]);
-    setDocsReady(false);
-    setActiveDocKey("");
-    setNotice(`请 ${head.ticket} 号客户「${head.name}」到 ${stationOf(head.moduleKey).workstation} 办理「${head.business}」`);
-    // 客户走到柜台后才会把单据递上来，与 3D 走位时长一致。
-    window.setTimeout(() => {
-      setDocuments(toTheaterDocuments(materials, docLabel));
-      setDocsReady(true);
-    }, 3400);
-  };
-
-  const patchDocument = (key: string, patch: Partial<TheaterDocument>) => {
-    setDocuments((list) => list.map((doc) => (doc.key === key ? { ...doc, ...patch } : doc)));
-  };
-
-  const pickDocument = (key: string) => {
-    if (key) patchDocument(key, { picked: true });
-    setActiveDocKey(key);
-  };
-
-  const docAction = (key: string, action: "flip" | "uv" | "stamp") => {
-    const doc = documents.find((item) => item.key === key);
-    if (!doc) return;
-    if (action === "flip") patchDocument(key, { flipped: !doc.flipped });
-    if (action === "uv") patchDocument(key, { uv: true });
-    if (action === "stamp") patchDocument(key, { stamped: true });
-  };
-
-  const verifiedCount = documents.filter(documentVerified).length;
-  // 单据递交前不能办理；节点没有资料时直接放行。
-  const canEnterTerminal = Boolean(serving) && docsReady && (documents.length === 0 || verifiedCount === documents.length);
-
-  const enterTerminal = () => {
-    if (!serving) return;
-    if (!canEnterTerminal) {
-      setNotice(docsReady ? `请先核验客户递交的单据（${verifiedCount}/${documents.length}）` : "客户正在前往柜台");
-      return;
-    }
-    startModuleEntry(serving.moduleKey);
-  };
-
-  const finishServing = () => {
-    setServing(null);
-    setDocuments([]);
-    setDocsReady(false);
-    setActiveDocKey("");
-    setNotice("本笔业务已办结，请叫下一位客户");
-  };
-
-  const trayClick = () => {
-    if (!myHandoff) return;
-    if (trayStatus === "ready") {
-      setTrayStatus("moving");
-      window.setTimeout(() => setTrayStatus("arrived"), 1900);
-      return;
-    }
-    if (trayStatus === "arrived") {
+  const {
+    queue,
+    serving,
+    documents,
+    docsReady,
+    activeDocKey,
+    tray,
+    step: theaterStep,
+    theater,
+    callNext,
+    pickDocument,
+    docAction,
+    enterTerminal,
+    finishServing,
+    trayClick,
+  } = useTheater({
+    authed,
+    entryModule,
+    nodeName,
+    docLabel,
+    materials,
+    caseCustomer,
+    projectId: theaterTarget?.projectId,
+    nodeIndex: theaterTarget?.nodeIndex,
+    myHandoff,
+    entering: counterPhase !== "idle",
+    onNotice: setNotice,
+    onEnterTerminal: startModuleEntry,
+    onTrayArrived: (handoff) => {
       setRoleError("");
       setRolePicker({
-        moduleKey: myHandoff.moduleKey,
-        projectId: myHandoff.projectId,
-        nodeIndex: myHandoff.nodeIndex,
-        caseNo: myHandoff.caseNo,
-        handoff: myHandoff,
+        moduleKey: handoff.moduleKey,
+        projectId: handoff.projectId,
+        nodeIndex: handoff.nodeIndex,
+        caseNo: handoff.caseNo,
+        handoff,
       });
-    }
-  };
-
-  const theaterStep = !serving ? 1 : !canEnterTerminal ? 2 : trayStatus ? 4 : 3;
-  const theaterBoard = {
-    ticket: serving?.ticket ?? queue[0]?.ticket ?? "A000",
-    windowLabel: serving ? `请到 ${stationOf(serving.moduleKey).workstation}` : "请取号等候",
-    waiting: queue.length,
-    minutes: Math.max(1, Math.round((Date.now() - (queue[0]?.since ?? Date.now())) / 60_000)),
-  };
-  const theaterPath = counterPhase === "idle" ? (serving?.moduleKey ?? myHandoff?.moduleKey ?? null) : null;
-
-  const theater = useMemo<TheaterState>(
-    () => ({
-      queue,
-      serving,
-      documents,
-      tray: trayStatus && myHandoff ? { status: trayStatus, moduleKey: myHandoff.moduleKey } : null,
-      pathTo: theaterPath,
-      board: theaterBoard,
-      onPickDocument: pickDocument,
-      onTrayClick: trayClick,
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queue, serving, documents, trayStatus, myHandoff, theaterPath, theaterBoard.ticket, theaterBoard.waiting, theaterBoard.minutes],
-  );
+    },
+  });
 
   // 第一人称入场异常兜底：走位超时也直接进入屏幕，避免停在半路。
   useEffect(() => {
@@ -1078,7 +968,7 @@ export function TwinShowcasePage() {
           documents={documents}
           docsReady={docsReady}
           activeDocKey={activeDocKey}
-          tray={trayStatus && myHandoff ? { status: trayStatus, moduleKey: myHandoff.moduleKey } : null}
+          tray={tray}
           onCall={callNext}
           onPickDocument={pickDocument}
           onDocAction={docAction}

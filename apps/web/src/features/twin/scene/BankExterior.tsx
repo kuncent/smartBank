@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
-import { AssetModel, createLightFloorTexture, useFacadeSignTexture } from "./BankLobbyTwin";
+import { AssetModel } from "./lobby/asset";
+import { createLightFloorTexture, useFacadeSignTexture } from "./lobby/shell";
 import { cameraPresets, qualityProfiles, twinAssets, type QualityTier } from "../twin-assets";
 
 export function BankExterior({
