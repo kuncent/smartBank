@@ -137,8 +137,8 @@ export function TheaterPage() {
             <Flag size={20} />
           </span>
           <div>
-            <strong>情景剧场</strong>
-            <span>MISSION THEATER · 开放银行之夜</span>
+            <strong>情景演练</strong>
+            <span>MISSION DRILL · 开放银行之夜</span>
           </div>
         </div>
         <div className="th-progress">

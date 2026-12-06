@@ -33,7 +33,7 @@ const fallbackThings = [
   },
   {
     title: "开放银行之夜即将开演",
-    description: "情景剧场已就位，AI 客户、监管与合作方等待你的选择。",
+    description: "情景演练已就位，AI 客户、监管与合作方等待你的选择。",
     href: "/nexus/theater",
   },
 ];

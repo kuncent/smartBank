@@ -24,8 +24,8 @@ export interface Department {
 export const departments: Department[] = [
   {
     id: "scenario",
-    name: "情景剧场",
-    english: "MISSION THEATER",
+    name: "情景演练",
+    english: "MISSION DRILL",
     description: "进入带角色、有台词、有倒计时的任务现场。与 AI 客户、监管人员、财经记者面对面，在叙事中做出选择。",
     path: "/nexus/theater",
     accent: "#8b5cf6",
