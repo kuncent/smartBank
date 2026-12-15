@@ -1,47 +1,68 @@
-import { useState, type FormEvent } from "react";
-import { ArrowRight, GraduationCap, KeyRound, ShieldCheck, Users } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowRight, KeyRound, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../lib/auth";
-import { BrandLogo } from "../../components/BrandLogo";
+import { clearSessionExpired, readSessionExpired } from "../../lib/api";
+import { readLoginToken, stripLoginTokenFromLocation } from "../../lib/login-token";
 import "./login-gate.css";
 
-type Role = "student" | "teacher" | "admin";
 type Mode = "password" | "token";
 
-const demoAccounts: Record<Role, { username: string; password: string; label: string }> = {
-  student: { username: "2023010101", password: "888888", label: "学生" },
-  teacher: { username: "T2023001", password: "888888", label: "教师" },
-  admin: { username: "admin", password: "888888", label: "管理员" },
-};
-
-export function GateLoginCard({ departing, onDepart }: { departing: boolean; onDepart: () => void }) {
-  const { login, loading } = useAuth();
-  const [role, setRole] = useState<Role>("student");
+export function GateLoginCard({ departing }: { departing: boolean }) {
+  const { login, loading, user } = useAuth();
   const [mode, setMode] = useState<Mode>("password");
-  const [username, setUsername] = useState(demoAccounts.student.username);
-  const [password, setPassword] = useState(demoAccounts.student.password);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
+  // 会话失效被踢回登录页时给出原因，避免「莫名被退出」；显示过一次就清掉标记。
+  const [notice, setNotice] = useState(() => (readSessionExpired() ? "登录已过期，请重新登录。" : ""));
   const [submitting, setSubmitting] = useState(false);
+  const autoLoginTried = useRef(false);
 
-  const switchRole = (next: Role) => {
-    setRole(next);
-    setUsername(demoAccounts[next].username);
-    setPassword(demoAccounts[next].password);
+  useEffect(() => {
+    clearSessionExpired();
+  }, []);
+
+  // 外部平台可能直接带 ?token= / #token= 进入：不再要求手动登录，核验后直接进网点。
+  // Token 一读完就从地址栏抹掉，避免留在历史记录或 Referer 中。
+  useEffect(() => {
+    const urlToken = readLoginToken(window.location.search, window.location.hash);
+    if (!urlToken) return;
+    if (user || autoLoginTried.current) {
+      stripLoginTokenFromLocation();
+      return;
+    }
+    autoLoginTried.current = true;
+    stripLoginTokenFromLocation();
+    setMode("token");
+    setToken(urlToken);
+    setSubmitting(true);
     setError("");
-  };
+    void login({ token: urlToken })
+      .catch((err) => {
+        setSubmitting(false);
+        setError(err instanceof Error ? err.message : "智云 Token 核验失败，请稍后重试");
+      });
+  }, [login, user]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loading || submitting) return;
     setError("");
+    if (mode === "token" ? !token.trim() : !username.trim() || !password) {
+      setError(mode === "token" ? "请粘贴智云平台登录 Token" : "请填写学号 / 工号和密码");
+      return;
+    }
     setSubmitting(true);
+    setNotice("");
     try {
       if (mode === "token") {
         await login({ token: token.trim() });
       } else {
         await login({ username: username.trim(), password });
       }
-      onDepart();
+      // 入店/跳转由 TwinShowcasePage 在登录态提交后的 effect 统一处理；
+      // 这里直接 onDepart 会抢在 React 提交用户状态前导航，教师端会卡在旧路由。
     } catch (err) {
       setSubmitting(false);
       setError(err instanceof Error ? err.message : "身份核验失败，请稍后重试");
@@ -51,32 +72,15 @@ export function GateLoginCard({ departing, onDepart }: { departing: boolean; onD
   return (
     <>
       <header className="gate-brand">
-        <span className="gate-brand-mark"><BrandLogo size={24} /></span>
         <div>
-          <strong>天择科技数字银行</strong>
-          <span>TIANZE TECH DIGITAL BANK · DIGITAL TWIN BRANCH</span>
+          <strong>天择教育数字银行实训平台</strong>
+          <span>TIANZE EDU · DIGITAL BANK TRAINING</span>
         </div>
       </header>
 
       <div className={`gate-card ${departing ? "is-departing" : ""}`}>
         <span className="gate-eyebrow">SECURE ACCESS · 身份核验</span>
         <h1>实习员工登录</h1>
-
-        <div className="gate-roles" role="tablist" aria-label="选择身份">
-          {(["student", "teacher", "admin"] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              role="tab"
-              aria-selected={role === item}
-              className={role === item ? "is-active" : ""}
-              onClick={() => switchRole(item)}
-            >
-              {item === "student" ? <GraduationCap size={16} /> : <Users size={16} />}
-              {item === "admin" ? "管理员" : item === "teacher" ? "教师端" : "学生端"}
-            </button>
-          ))}
-        </div>
 
         <form className="gate-form" onSubmit={handleSubmit}>
           {mode === "password" ? (
@@ -118,12 +122,18 @@ export function GateLoginCard({ departing, onDepart }: { departing: boolean; onD
           <button
             type="button"
             className="gate-mode"
-            onClick={() => setMode(mode === "password" ? "token" : "password")}
+            onClick={() => {
+              // 换登录方式时上一条错误已经不适用，别留着误导人。
+              setMode(mode === "password" ? "token" : "password");
+              setError("");
+              setNotice("");
+            }}
           >
             <KeyRound size={13} />
             {mode === "password" ? "使用智云 SSO Token 登录" : "改回学号 / 工号密码登录"}
           </button>
 
+          {notice && !error ? <div className="gate-notice">{notice}</div> : null}
           {error ? <div className="gate-error">{error}</div> : null}
           <button className="gate-submit" type="submit" disabled={loading || submitting}>
             <span>{loading || submitting ? "正在核验…" : "进入网点大厅"}</span>
@@ -133,12 +143,12 @@ export function GateLoginCard({ departing, onDepart }: { departing: boolean; onD
 
         <p className="gate-note">
           <ShieldCheck size={14} />
-          演示账号：学生 {demoAccounts.student.username} · 教师 {demoAccounts.teacher.username} · 管理员 {demoAccounts.admin.username}，密码 888888
+          账号由学校统一发放，如无法登录请联系指导教师。
         </p>
       </div>
 
       <footer className="gate-foot">
-        <span>天择教育数字银行实训平台</span>
+        <span>场景 · 天择科技数字银行 数字孪生网点</span>
       </footer>
     </>
   );

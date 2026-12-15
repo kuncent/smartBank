@@ -1,19 +1,35 @@
 import {
+  createTeachingNoteSchema,
   submitTrainingNodeSchema,
   teacherTrainingSettingsSchema,
+  trainingAuthorizeSchema,
   trainingHandoffSchema,
   trainingHintSchema,
   trainingQuizResetSchema,
   trainingQuizSubmitSchema,
   trainingResetSchema,
+  trainingReuseSchema,
   trainingRoleSwitchSchema,
   type TrainingHintInput,
 } from "@smartbank/contracts";
-import { createTrainingSettings, type User } from "@smartbank/domain";
+import {
+  createTrainingSettings,
+  authRequirementOf,
+  firstOpenCase,
+  formSignature,
+  isCaseOpen,
+  normalizeOpenCases,
+  tryFactor,
+  type User,
+} from "@smartbank/domain";
 import type {
   StoredTrainingNode,
   StoredTrainingProject,
+  TrainingAttempt,
   TrainingAuditLog,
+  TrainingAuthState,
+  TrainingCaseProgress,
+  TrainingCaseScore,
   TrainingCatalog,
   TrainingDisplayMode,
   TrainingFieldResult,
@@ -28,29 +44,40 @@ import type {
   TrainingProjectScore,
   TrainingProjectSetting,
   TrainingProjectSpec,
+  TrainingQuizState,
   TrainingSettings,
-  TrainingState,
   TrainingSubmitResult,
+  TrainingTarget,
 } from "@smartbank/domain";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { IdentityRepository } from "../../infrastructure/repositories/identity-repository";
 import {
+  answerKeyOf,
+  authAccountsOf,
   evaluateNode,
   evaluateQuiz,
   findProject,
   handoffRequirementOf,
+  customerOf,
   initialRuntime,
   listProjects,
+  maskReasonText,
+  maskTipText,
   materialsOf,
   nodeRolesOf,
   nodeScoreOf,
+  nodeSkillsOf,
   projectForCase,
   publicSpec,
   quizOf,
+  reviewQuiz,
   runCompletion,
+  validateTrainingTarget,
 } from "./engine";
-import { TrainingRepository } from "./repository";
+import { AUDIT_LOG_LIMIT, TrainingRepository, type NodeAggregate, type ProjectSummary } from "./repository";
+import { appendAudit } from "./audit";
+import { actsAsClassStudent, guardTeacherClass, isTeacher, writeClassId } from "./teacher-scope";
 
 const MODULES: Array<Omit<TrainingModuleCatalog, "projects" | "projectCount" | "nodeCount">> = [
   {
@@ -95,21 +122,26 @@ const projectKey = (moduleKey: string, projectId: number, caseNo: number) => `${
 
 const caseNames: Record<number, string> = { 1: "教学案例", 2: "练习案例", 3: "考试案例" };
 
+/** 考试案例不提供沿用：节点视图的提示与沿用接口的拒绝原因同源，前端提示与接口返回保持一致。 */
+const REUSE_EXAM_NOTICE = "考试案例须本人独立完成，不得沿用同名节点成绩";
+
 function parseCaseNo(value: unknown): 1 | 2 | 3 {
   const n = Number(value ?? 1);
   return n === 2 ? 2 : n === 3 ? 3 : 1;
 }
 
+/** 地址栏里的正整数（页码、每页条数）；缺省、0、负数与脏值都返回 null，由调用方回落默认值。 */
+function positiveInt(value: unknown): number | null {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
 const defaultProjectSetting: TrainingProjectSetting = {
   visible: true,
   operable: true,
-  feedback: "full",
+  feedback: "reason",
   exportAllowed: true,
 };
-
-function normalizeCase(value: unknown): 1 | 2 | 3 {
-  return value === 2 ? 2 : value === 3 ? 3 : 1;
-}
 
 function validWeights(value: unknown): value is [number, number, number] {
   return (
@@ -138,7 +170,6 @@ function normalizeSettings(raw: unknown): TrainingSettings {
         key,
         {
           enabled: typeof moduleSource.enabled === "boolean" ? moduleSource.enabled : moduleDefault.enabled,
-          defaultCase: normalizeCase(moduleSource.defaultCase ?? moduleDefault.defaultCase),
           caseWeights: validWeights(moduleSource.caseWeights)
             ? moduleSource.caseWeights
             : validWeights(source.caseWeights)
@@ -157,10 +188,22 @@ function normalizeSettings(raw: unknown): TrainingSettings {
       typeof moduleWeightsSource[key] === "number" ? moduleWeightsSource[key] : defaults.moduleWeights[key],
     ]),
   ) as TrainingSettings["moduleWeights"];
+  const scoreWeightsSource = (source.scoreWeights ?? {}) as Partial<TrainingSettings["scoreWeights"]>;
+  const teachingWeight = typeof scoreWeightsSource.teaching === "number" ? scoreWeightsSource.teaching : defaults.scoreWeights.teaching;
+  const simulationWeight = typeof scoreWeightsSource.simulation === "number" ? scoreWeightsSource.simulation : defaults.scoreWeights.simulation;
+  // 占比合计不是 100 的旧数据一律回落到默认构成，避免成绩算错。
+  const scoreWeights =
+    teachingWeight >= 0 && simulationWeight >= 0 && teachingWeight + simulationWeight === 100
+      ? { teaching: teachingWeight, simulation: simulationWeight }
+      : defaults.scoreWeights;
   return {
     modules,
     moduleWeights,
+    scoreWeights,
     handoffMode: normalizeHandoffMode(source.handoffMode),
+    allowMaterialCopy: typeof source.allowMaterialCopy === "boolean" ? source.allowMaterialCopy : defaults.allowMaterialCopy,
+    // 历史班级没有开放套次这一项：按「只有教学案例开放」处理，不追溯改写学生已有记录。
+    openCases: normalizeOpenCases(source.openCases),
     updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : defaults.updatedAt,
   };
 }
@@ -171,10 +214,8 @@ function normalizeHandoffMode(value: unknown): TrainingHandoffMode {
   return value === "peer" || value === "teacher" ? value : "switch";
 }
 
-function settingsForClass(state: TrainingState, classId?: number): TrainingSettings {
-  if (classId === undefined || classId === null) return normalizeSettings(state.settings);
-  const current = state.classes?.[String(classId)];
-  return normalizeSettings(current ?? state.settings);
+function settingsForClass(repository: TrainingRepository, classId?: number): TrainingSettings {
+  return normalizeSettings(repository.classSettings(classId));
 }
 
 interface AccessResolution {
@@ -182,18 +223,18 @@ interface AccessResolution {
   gated: boolean;
   moduleEnabled: boolean;
   project: TrainingProjectSetting;
-  defaultCase: 1 | 2 | 3;
   caseNo: 1 | 2 | 3;
 }
 
-function resolveAccess(
-  state: TrainingState,
+function accessOf(
+  settings: TrainingSettings,
   user: FastifyRequest["user"],
   moduleKey: TrainingModuleKey,
   projectId: number,
+  /** 代他人办理（教师代批接力单）时按「学生所在班级」口径判定，与学生本人一致。 */
+  scoped = false,
 ): AccessResolution {
-  const gated = user?.role === "student" && user.classId !== undefined && user.classId !== null;
-  const settings = settingsForClass(state, gated ? user?.classId : undefined);
+  const gated = scoped || actsAsClassStudent(user);
   const moduleSetting = settings.modules[moduleKey];
   const project = moduleSetting.projects[String(projectId)] ?? defaultProjectSetting;
   return {
@@ -201,9 +242,19 @@ function resolveAccess(
     gated,
     moduleEnabled: moduleSetting.enabled,
     project,
-    defaultCase: moduleSetting.defaultCase,
-    caseNo: project.caseNo ?? moduleSetting.defaultCase,
+    // 项目没有单独锁定套次时取第一个已开放的套次（教学恒开）。
+    caseNo: project.caseNo ?? firstOpenCase(settings.openCases),
   };
+}
+
+function resolveAccess(
+  repository: TrainingRepository,
+  user: FastifyRequest["user"],
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+): AccessResolution {
+  const gated = actsAsClassStudent(user);
+  return accessOf(settingsForClass(repository, gated ? user?.classId : undefined), user, moduleKey, projectId);
 }
 
 function guardAccess(
@@ -233,20 +284,171 @@ function guardOperable(
   return true;
 }
 
+/**
+ * 课堂冻结：教师暂停实训期间，学生只能查看、不能办理（提交、检验、提示、重置、换岗、接力）。
+ * 教师账号按同班学生同一套口径受约束（教师是特殊学生账号）；管理员不受影响。
+ */
+function guardFrozen(
+  reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
+  repository: TrainingRepository,
+  user: FastifyRequest["user"],
+) {
+  if (!actsAsClassStudent(user)) return true;
+  if (!repository.classroom(user.classId)?.frozen) return true;
+  reply.code(403).send({ message: "课堂已冻结：教师暂停了实训，请等待恢复后再办理" });
+  return false;
+}
+
+/** 教师与管理员始终看完整判分明细；学生端默认只给错因（reason）。 */
 function feedbackOf(access: AccessResolution): TrainingDisplayMode {
-  return access.project.feedback ?? "full";
+  if (!access.gated) return "full";
+  return access.project.feedback ?? "reason";
 }
 
 function projectCaseOf(access: AccessResolution): 1 | 2 | 3 {
   return access.caseNo;
 }
 
-function maskRecords(records: TrainingFieldResult[], feedback: TrainingDisplayMode): TrainingFieldResult[] {
+/**
+ * 学生请求的案例套次：项目被教师单独指定了套次时锁定该套次（考试锁定等），
+ * 否则允许学生在三次案例间切换（三次成绩按权重计入模块分）。
+ */
+function studentCaseOf(access: AccessResolution, requestedCase: number): 1 | 2 | 3 {
+  if (access.gated && access.project.caseNo) return access.project.caseNo;
+  return parseCaseNo(requestedCase);
+}
+
+/** 本班开放给学生的套次；不受班级约束的账号（管理员、无班级教师）三套全开。 */
+function openCasesOf(access: AccessResolution): Array<1 | 2 | 3> {
+  return access.gated ? access.settings.openCases : [1, 2, 3];
+}
+
+/**
+ * 读接口的套次解析：锁定的套次照常返回（历史记录可看）；未锁定的请求落在未开放套次上时
+ * 回落到教学案例，并把原请求的套次带回前端提示——深链不白屏、不报错。
+ */
+function readCaseOf(access: AccessResolution, requestedCase: number): { caseNo: 1 | 2 | 3; fallback?: 1 | 2 | 3 } {
+  const caseNo = studentCaseOf(access, requestedCase);
+  if (access.gated && !access.project.caseNo && !isCaseOpen(access.settings.openCases, caseNo)) {
+    return { caseNo: 1, fallback: caseNo };
+  }
+  return { caseNo };
+}
+
+/**
+ * 写操作闸门：未开放套次一律 403（错误码 case-not-open），文案直接告诉学生找谁。
+ * 教师账号按「特殊学生」口径同样受约束；代学生处理接力单时按学生所在班级判定。
+ */
+function guardCaseOpen(
+  reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
+  access: AccessResolution,
+  caseNo: number,
+) {
+  if (!access.gated || isCaseOpen(access.settings.openCases, caseNo)) return true;
+  reply.code(403).send({
+    message: `${caseNames[caseNo] ?? "该案例"}暂未开放，请联系指导教师`,
+    code: "case-not-open",
+  });
+  return false;
+}
+
+/**
+ * 判分明细按档位脱敏：
+ * - full：原样下发（教师、讲评）；
+ * - reason：给错因不给答案，同一字段第 2 次仍错才下发应有值；
+ * - verdict 与考试案例：永不下发应有值，只给正误。
+ */
+function maskRecords(
+  records: TrainingFieldResult[],
+  feedback: TrainingDisplayMode,
+  attempts: Record<string, number> = {},
+  caseNo = 1,
+): TrainingFieldResult[] {
   if (feedback === "full") return records;
-  return records.map((record) => ({ ...record, want: undefined, reason: record.ok ? "" : "未通过核对" }));
+  if (feedback === "verdict" || caseNo === 3) {
+    return records.map((record) => ({ ...record, want: undefined, reason: record.ok ? "" : "未通过核对" }));
+  }
+  return records.map((record) => {
+    if (record.ok) return { ...record, want: undefined };
+    return (attempts[record.key] ?? 0) >= 2
+      ? { ...record, reason: maskReasonText(record.reason, record.want, record.label) }
+      : { ...record, want: undefined, reason: maskReasonText(record.reason, record.want, record.label) };
+  });
+}
+
+/**
+ * 随堂检验判分明细脱敏：首交只回正误与考点；
+ * 同一题第 2 次作答（或教师讲评）才下发正确答案与解析；考试案例与仅正误档位永不下发。
+ */
+function maskQuizResult<T extends { correct: number; explanation: string; attempts: number }>(
+  questions: T[],
+  options: { feedback: TrainingDisplayMode; caseNo: number; teacher: boolean },
+): T[] {
+  if (options.teacher) return questions;
+  const never = options.caseNo === 3 || options.feedback === "verdict";
+  return questions.map((item) => (!never && item.attempts >= 2 ? item : { ...item, correct: -1, explanation: "" }));
+}
+
+/** 随堂检验办结门槛：已提交；非考试案例还要求正确率 ≥ 60%。 */
+/** 随堂检验合格线：办结节点要求检验正确率不低于该值（考试案例只要求已提交）。 */
+export const QUIZ_PASS_LINE = 0.6;
+
+function quizGateOf(quiz: TrainingQuizState | undefined, quizCount: number, caseNo: number) {
+  const required = quizCount > 0;
+  const submitted = Boolean(quiz?.done);
+  const total = quiz?.total ?? quizCount;
+  const right = quiz?.right ?? 0;
+  const passRate = total ? right / total : 0;
+  const passed = !required || (submitted && (caseNo === 3 || passRate >= QUIZ_PASS_LINE));
+  return { required, submitted, passed, passRate: Math.round(passRate * 100) / 100, passLine: QUIZ_PASS_LINE };
 }
 
 const storyLabels: Record<string, string> = { bg: "背景", need: "需求", task: "任务", req: "要求" };
+
+type TrainingProjectMeta = NonNullable<ReturnType<typeof findProject>>;
+
+/**
+ * 节点流程门禁：必须按业务顺序办理，跨岗位节点须先完成接力，且以本节点岗位身份操作。
+ * 已办结的节点不再重复校验（字段流程已经合规，随堂检验可随时补交）。
+ */
+function guardNodeFlow(
+  reply: { code: (status: number) => { send: (payload: unknown) => unknown } },
+  repository: TrainingRepository,
+  userKey: string,
+  project: TrainingProjectMeta,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  caseNo: number,
+  nodeIndex: number,
+) {
+  const record = readProject(repository, userKey, moduleKey, projectId, caseNo);
+  if (record?.nodes[nodeIndex]?.done) return true;
+  if (nodeIndex > 0 && !record?.nodes[nodeIndex - 1]?.done) {
+    reply.code(403).send({ message: `请先办结上一节点「${project.nodes[nodeIndex - 1][0]}」` });
+    return false;
+  }
+  const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+  const requirement = handoffRequirementOf(roles, nodeIndex);
+  const currentHandoff = handoffOf(repository, userKey, moduleKey, projectId, caseNo, nodeIndex);
+  if (requirement.required && currentHandoff?.status !== "approved") {
+    reply.code(403).send({
+      message: `本节点须由「${requirement.toRole}」岗位接力确认后才能办理`,
+      handoff: currentHandoff ?? null,
+    });
+    return false;
+  }
+  const nodeRole = roles[nodeIndex] ?? "";
+  const currentRole = currentRoleOf(repository, userKey);
+  if (nodeRole && currentRole !== nodeRole) {
+    reply.code(403).send({
+      message: `本节点须以「${nodeRole}」岗位角色办理，请先切换角色`,
+      requiredRole: nodeRole,
+      currentRole,
+    });
+    return false;
+  }
+  return true;
+}
 
 function formatStory(story: unknown): string {
   if (!story) return "";
@@ -268,21 +470,111 @@ function userKeyOf(request: FastifyRequest) {
   return request.user?.id ?? request.user?.name ?? "anonymous";
 }
 
+/**
+ * 授权视图：判定要求 + 已存授权状态。
+ * 授权后单据签名与会话表单不一致（改了金额、账号等要素）即视为失效。
+ * 同时带上本模块网点授权员的柜员号：学生知道该向谁取号，口令不随视图下发。
+ */
+function authViewOf(
+  moduleKey: TrainingModuleKey,
+  nodeName: string,
+  fields: Array<{ key: string; label: string }>,
+  form: Record<string, string>,
+  stored: StoredTrainingNode["auth"],
+): { requirement: ReturnType<typeof authRequirementOf>; state: TrainingAuthState; supervisorNo: string } {
+  const requirement = authRequirementOf({ moduleKey, nodeName, form, fields });
+  const supervisorNo = authAccountsOf(moduleKey).supervisor.no;
+  if (!stored) return { requirement, state: { status: "none" }, supervisorNo };
+  if (stored.sig !== formSignature(form)) {
+    return {
+      requirement,
+      state: { status: "stale", tellerNo: stored.tellerNo, at: stored.at, staleReason: "单据要素已变更，原授权作废，须重新授权。" },
+      supervisorNo,
+    };
+  }
+  return { requirement, state: { status: "granted", tellerNo: stored.tellerNo, at: stored.at }, supervisorNo };
+}
+
 function emptyNode(): StoredTrainingNode {
   return {
     done: false,
     score: 0,
     tries: 0,
+    resets: 0,
     form: {},
     attempts: {},
     hints: {},
     records: {},
-    quiz: { done: false, score: 0, picks: {}, attempts: {} },
+    quiz: { done: false, score: 0, picks: {}, attempts: {}, round: 0 },
   };
 }
 
+/**
+ * 重置节点：只清空作答与判分，保留尝试次数、字段作答次数与提示记录，并累计重置次数。
+ * 重置因此不能把「首次通过率」和作答次数洗白。
+ */
+function resetNodeState(node: StoredTrainingNode | undefined): StoredTrainingNode {
+  const base = emptyNode();
+  if (!node) return base;
+  return {
+    ...base,
+    tries: node.tries ?? 0,
+    attempts: node.attempts ?? {},
+    hints: node.hints ?? {},
+    resets: (node.resets ?? 0) + 1,
+    quiz: {
+      done: false,
+      score: 0,
+      picks: {},
+      attempts: node.quiz?.attempts ?? {},
+      round: (node.quiz?.round ?? 0) + 1,
+    },
+  };
+}
+
+/**
+ * 节点结构版本：调整过节点顺序或数量的项目登记更高的版本号，
+ * 学生已保存的旧版本作答进度会自动作废并重置，避免进度与新流程错位。
+ */
+const CONTENT_VERSION: Partial<Record<TrainingModuleKey, Record<number, number>>> = {
+  // 项目 11/12/13/14：公司统一社会信用代码校验位修正，旧作答答案随之作废。
+  // 项目 18/19：统一社会信用代码与法人、操作员证件号修正（原地址码不是有效行政区划）。
+  counter: { 8: 2, 10: 2, 11: 2, 12: 3, 13: 3, 14: 3, 18: 2, 19: 3, 20: 2, 22: 2, 23: 2 },
+  // 项目 1：公司开户的「账号」改为按案例账户要素录入（原先取上一节点账号，判分口径与业务不符）。
+  pay: { 1: 2, 8: 2, 10: 2, 12: 2 },
+  // 项目 1/8/9/10/11：公司统一社会信用代码校验位修正；项目 2：被担保人证件号校验位修正。
+  credit: { 1: 2, 2: 3, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2, 8: 3, 9: 3, 10: 3, 11: 3, 12: 2 },
+  // 全部项目：建档即预置客户号与收据号，未设「客户信息建立」节点的项目原先取不到客户号。
+  // 项目 1：法定代表人证件号地址码与校验位修正，升到 4。
+  itl: { 1: 4, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 3, 8: 3, 9: 3, 10: 3, 11: 3, 12: 3, 13: 3 },
+};
+
+export function contentVersionOf(moduleKey: TrainingModuleKey, projectId: number) {
+  return CONTENT_VERSION[moduleKey]?.[projectId] ?? 1;
+}
+
+function isStaleRecord(
+  record: StoredTrainingProject | undefined,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+) {
+  return Boolean(record) && (record?.contentVersion ?? 1) !== contentVersionOf(moduleKey, projectId);
+}
+
+/** 结构变更后作废旧进度：清空节点状态、运行期数据与该项目的岗位接力单。 */
+function dropStaleRecord(
+  repository: TrainingRepository,
+  userKey: string,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  caseNo: number,
+) {
+  repository.deleteHandoffs(`${userKey}:${moduleKey}:${projectId}@`);
+  repository.deleteProject(userKey, moduleKey, projectId, caseNo);
+}
+
 function ensureProject(
-  state: TrainingState,
+  repository: TrainingRepository,
   userKey: string,
   moduleKey: TrainingModuleKey,
   projectId: number,
@@ -291,35 +583,35 @@ function ensureProject(
 ): StoredTrainingProject | null {
   const project = findProject(moduleKey, projectId);
   if (!project) return null;
-  state.users[userKey] ??= { projects: {} };
-  if (classId !== undefined) state.users[userKey].classId = classId;
-  const progressMap = state.users[userKey].projects;
-  const key = projectKey(moduleKey, projectId, caseNo);
-  let record = progressMap[key];
-  if (!record && caseNo === 1) {
-    const legacy = progressMap[`${moduleKey}:${projectId}`];
-    if (legacy) {
-      record = JSON.parse(JSON.stringify(legacy)) as StoredTrainingProject;
-      progressMap[key] = record;
-    }
+  if (classId !== undefined) repository.saveUser(userKey, { classId });
+  let record = repository.project(userKey, moduleKey, projectId, caseNo);
+  if (record && isStaleRecord(record, moduleKey, projectId)) {
+    dropStaleRecord(repository, userKey, moduleKey, projectId, caseNo);
+    record = undefined;
   }
   if (!record) {
-    record = {
+    return {
       moduleKey,
       projectId,
       nodes: project.nodes.map(emptyNode),
       rt: initialRuntime(moduleKey, projectId, caseNo),
       updatedAt: new Date().toISOString(),
+      contentVersion: contentVersionOf(moduleKey, projectId),
     };
-    progressMap[key] = record;
   }
   while (record.nodes.length < project.nodes.length) record.nodes.push(emptyNode());
   return record;
 }
 
-function readProject(state: TrainingState, userKey: string, moduleKey: TrainingModuleKey, projectId: number, caseNo: number) {
-  const projects = state.users[userKey]?.projects;
-  return projects?.[projectKey(moduleKey, projectId, caseNo)] ?? (caseNo === 1 ? projects?.[`${moduleKey}:${projectId}`] : undefined);
+function readProject(
+  repository: TrainingRepository,
+  userKey: string,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  caseNo: number,
+) {
+  const record = repository.project(userKey, moduleKey, projectId, caseNo);
+  return record && !isStaleRecord(record, moduleKey, projectId) ? record : undefined;
 }
 
 /** 模块岗位目录：业务引擎里该模块所有项目节点用到的岗位角色。 */
@@ -334,20 +626,13 @@ function moduleRoles(moduleKey: TrainingModuleKey): string[] {
 }
 
 /** 当前岗位：优先取换岗记录；没有记录时按最近一次办结的节点推断，便于老数据直接显示岗位。 */
-function currentRoleOf(state: TrainingState, userKey: string): string {
-  const user = state.users[userKey];
-  if (!user) return "";
-  if (user.role) return user.role;
-  const latest = Object.entries(user.projects)
-    .map(([key, project]) => ({ key, project }))
-    .filter((item) => item.project?.nodes?.some((node) => node?.done))
-    .sort((a, b) => (b.project.updatedAt ?? "").localeCompare(a.project.updatedAt ?? ""))[0];
+function currentRoleOf(repository: TrainingRepository, userKey: string): string {
+  const stored = repository.user(userKey)?.role;
+  if (stored) return stored;
+  const latest = repository.latestDoneProject(userKey);
   if (!latest) return "";
-  const match = /^([a-z]+):(\d+)@(\d+)$/.exec(latest.key);
-  if (!match) return "";
-  const roles = nodeRolesOf(match[1] as TrainingModuleKey, Number(match[2]), Number(match[3]));
-  const doneIndex = latest.project.nodes.reduce((last, node, index) => (node?.done ? index : last), -1);
-  return roles[doneIndex] ?? "";
+  const roles = nodeRolesOf(latest.moduleKey, latest.projectId, latest.caseNo);
+  return roles[latest.lastDoneIndex] ?? "";
 }
 
 const handoffKey = (
@@ -359,24 +644,43 @@ const handoffKey = (
 ) => `${userKey}:${moduleKey}:${projectId}@${caseNo}:${nodeIndex}`;
 
 function handoffOf(
-  state: TrainingState,
+  repository: TrainingRepository,
   userKey: string,
   moduleKey: TrainingModuleKey,
   projectId: number,
   caseNo: number,
   nodeIndex: number,
 ) {
-  return state.handoffs?.[handoffKey(userKey, moduleKey, projectId, caseNo, nodeIndex)];
+  return repository.handoff(handoffKey(userKey, moduleKey, projectId, caseNo, nodeIndex));
+}
+
+/**
+ * 作废接力单：项目重置清空全部；单节点重置只清下一节点——
+ * 该节点的接手确认是针对上一轮办理的，重做后必须重新换岗确认。
+ */
+function clearHandoffs(
+  repository: TrainingRepository,
+  userKey: string,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  caseNo: number,
+  nodeIndex?: number,
+) {
+  const prefix = `${userKey}:${moduleKey}:${projectId}@${caseNo}:`;
+  if (nodeIndex === undefined) {
+    repository.deleteHandoffs(prefix);
+    return;
+  }
+  repository.deleteHandoffs(prefix, `${prefix}${nodeIndex}`);
 }
 
 /** 生成（或复用）一张待确认的岗位接力单；已确认的接力单保持不变。 */
 function ensureHandoff(
-  state: TrainingState,
+  repository: TrainingRepository,
   input: Omit<TrainingHandoff, "id" | "status" | "requestedAt">,
 ): TrainingHandoff {
-  state.handoffs ??= {};
   const key = handoffKey(input.userKey, input.moduleKey, input.projectId, input.caseNo, input.nodeIndex);
-  const existing = state.handoffs[key];
+  const existing = repository.handoff(key);
   if (existing && existing.status !== "rejected") return existing;
   const handoff: TrainingHandoff = {
     ...input,
@@ -384,7 +688,7 @@ function ensureHandoff(
     status: "pending",
     requestedAt: new Date().toISOString(),
   };
-  state.handoffs[key] = handoff;
+  repository.saveHandoff(key, handoff);
   return handoff;
 }
 
@@ -393,18 +697,21 @@ function ensureHandoff(
  * 岗位与接力判定来自业务引擎（与学生端看到的岗位提示同源）。
  */
 function buildNodeOutlines(
-  state: TrainingState,
+  repository: TrainingRepository,
   userKey: string,
   moduleKey: TrainingModuleKey,
   projectId: number,
   caseNo: number,
   nodes: Array<[string, string]>,
   record: StoredTrainingProject | undefined,
+  projectName: string,
 ) {
   const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+  // 项目尚未开始时用初始运行期数据（预置客户号、初始余额等），与首次提交时的判分口径一致。
+  const rt = (record?.rt ?? initialRuntime(moduleKey, projectId, caseNo)) as Record<string, unknown>;
   return nodes.map((item, index) => {
     const requirement = handoffRequirementOf(roles, index);
-    const handoff = handoffOf(state, userKey, moduleKey, projectId, caseNo, index);
+    const handoff = handoffOf(repository, userKey, moduleKey, projectId, caseNo, index);
     const previousDone = index === 0 || Boolean(record?.nodes[index - 1]?.done);
     let gate: TrainingNodeGate = "open";
     if (!previousDone) gate = "locked";
@@ -416,6 +723,7 @@ function buildNodeOutlines(
       score: record?.nodes[index]?.score ?? 0,
       role: roles[index] ?? "",
       gate,
+      skills: nodeSkillsOf(moduleKey, projectId, index, caseNo, projectName, rt, record?.nodes[index]?.form ?? {}),
       ...(handoff ? { handoff } : {}),
     };
   });
@@ -431,19 +739,119 @@ function doneNodesOf(record: StoredTrainingProject | undefined) {
   return record ? record.nodes.filter((node) => node?.done).length : 0;
 }
 
-function buildCatalog(state: TrainingState, userKey: string, user: FastifyRequest["user"]): TrainingCatalog {
-  const gated = user?.role === "student" && user.classId !== undefined && user.classId !== null;
-  const settings = settingsForClass(state, gated ? user?.classId : undefined);
+/** 某学生的项目进度汇总（按项目 × 套次索引）；结构版本已变更的旧进度不计入。 */
+function summaryMap(repository: TrainingRepository, userKey: string) {
+  const map = new Map<string, ProjectSummary>();
+  for (const summary of repository.projectSummaries(userKey)) {
+    if (summary.contentVersion !== contentVersionOf(summary.moduleKey, summary.projectId)) continue;
+    map.set(`${summary.moduleKey}:${summary.projectId}@${summary.caseNo}`, summary);
+  }
+  return map;
+}
+
+/** 每个（项目 × 套次）已办结的节点序号：切换案例时按套次定位待办节点，不能只按「已办结数量」推。 */
+function doneIndexMap(repository: TrainingRepository, userKey: string) {
+  const map = new Map<string, Set<number>>();
+  for (const node of repository.nodeAggregates(userKey)) {
+    if (!node.done) continue;
+    const key = `${node.moduleKey}:${node.projectId}@${node.caseNo}`;
+    const set = map.get(key) ?? new Set<number>();
+    set.add(node.nodeIndex);
+    map.set(key, set);
+  }
+  return map;
+}
+
+/** 三套案例各自的进度：已办结数、得分、第一个未办结节点（全部办结为 null）。 */
+function caseProgressList(
+  nodeCount: number,
+  summaryOf: (caseNo: 1 | 2 | 3) => ProjectSummary | undefined,
+  doneOf: (caseNo: 1 | 2 | 3) => Set<number> | undefined,
+): TrainingCaseProgress[] {
+  return ([1, 2, 3] as const).map((caseNo) => {
+    const summary = summaryOf(caseNo);
+    // 结构版本已变更的旧进度不计入：没有有效汇总就当没做过。
+    const done = summary ? doneOf(caseNo) : undefined;
+    let nextNodeIndex: number | null = null;
+    for (let index = 0; index < nodeCount; index += 1) {
+      if (!done?.has(index)) {
+        nextNodeIndex = index;
+        break;
+      }
+    }
+    return {
+      caseNo,
+      doneNodes: summary?.doneNodes ?? 0,
+      nodeCount,
+      score: summary ? Math.round(summary.scoreSum / nodeCount) : 0,
+      nextNodeIndex,
+    };
+  });
+}
+
+/** 目录缓存存活时间：写版本号保证写后立刻失效，这里只是兜底（多进程部署时别的进程写了库）。 */
+const CATALOG_CACHE_TTL_MS = 10_000;
+const catalogCaches = new WeakMap<TrainingRepository, Map<string, { expiresAt: number; catalog: TrainingCatalog }>>();
+const catalogCacheStats = { hits: 0, misses: 0 };
+
+/** 目录缓存命中统计：供性能验证读取。 */
+export function getCatalogCacheStats() {
+  return { ...catalogCacheStats };
+}
+
+/**
+ * 实训目录：全量遍历 4 个模块的全部项目与节点，代价集中在两次全表聚合上。
+ * 结果只取决于「用户 + 角色 + 班级 + 是否按本班学生口径 + 库里的数据」，
+ * 因此按这五项缓存；任何写入都会让仓储层的写版本号自增，键随之变化，旧条目自然失效。
+ */
+function buildCatalog(repository: TrainingRepository, userKey: string, user: FastifyRequest["user"]): TrainingCatalog {
+  const key = [
+    userKey,
+    user?.role ?? "",
+    user?.classId ?? "",
+    actsAsClassStudent(user) ? "gated" : "open",
+    repository.writeVersion,
+  ].join("|");
+  const now = Date.now();
+  let cache = catalogCaches.get(repository);
+  if (!cache) {
+    cache = new Map();
+    catalogCaches.set(repository, cache);
+  }
+  const cached = cache.get(key);
+  if (cached && cached.expiresAt > now) {
+    catalogCacheStats.hits += 1;
+    return cached.catalog;
+  }
+  catalogCacheStats.misses += 1;
+  const catalog = composeCatalog(repository, userKey, user);
+  for (const [staleKey, entry] of cache) {
+    if (entry.expiresAt <= now) cache.delete(staleKey);
+  }
+  cache.set(key, { expiresAt: now + CATALOG_CACHE_TTL_MS, catalog });
+  return catalog;
+}
+
+function composeCatalog(repository: TrainingRepository, userKey: string, user: FastifyRequest["user"]): TrainingCatalog {
+  const gated = actsAsClassStudent(user);
+  const settings = settingsForClass(repository, gated ? user?.classId : undefined);
+  const summaries = summaryMap(repository, userKey);
+  const doneIndexes = doneIndexMap(repository, userKey);
+  // 去重节点数与成绩同口径：模块内按「名称 + 单据类型」去重，同名同类型的节点只算一次。
+  const dedupNodes = new Map<string, number>();
   const modules: TrainingModuleCatalog[] = MODULES.map((meta) => {
     const projects = listProjects(meta.key);
+    const visibleProjects = projects.filter((project) => settings.modules[meta.key].projects[String(project.id)]?.visible !== false);
+    dedupNodes.set(meta.key, new Set(visibleProjects.flatMap((project) => project.nodes.map(nodeKeyOf))).size);
     return {
       ...meta,
       enabled: !gated || settings.modules[meta.key].enabled,
+      caseWeights: settings.modules[meta.key].caseWeights,
       projectCount: projects.length,
       nodeCount: projects.reduce((total, project) => total + project.nodes.length, 0),
       projects: projects.map((project) => {
-        const access = resolveAccess(state, user, meta.key, project.id);
-        const record = readProject(state, userKey, meta.key, project.id, access.gated ? projectCaseOf(access) : 1);
+        const access = accessOf(settings, user, meta.key, project.id);
+        const summary = summaries.get(`${meta.key}:${project.id}@${access.gated ? projectCaseOf(access) : 1}`);
         return {
           moduleKey: meta.key,
           id: project.id,
@@ -453,12 +861,18 @@ function buildCatalog(state: TrainingState, userKey: string, user: FastifyReques
           story: formatStory(project.story),
           nodeCount: project.nodes.length,
           nodes: project.nodes.map((node) => node[0]),
-          doneNodes: doneNodesOf(record),
-          score: projectScoreOf(record, project.nodes.length),
+          doneNodes: summary?.doneNodes ?? 0,
+          score: summary ? Math.round(summary.scoreSum / project.nodes.length) : 0,
+          cases: caseProgressList(
+            project.nodes.length,
+            (caseNo) => summaries.get(`${meta.key}:${project.id}@${caseNo}`),
+            (caseNo) => doneIndexes.get(`${meta.key}:${project.id}@${caseNo}`),
+          ),
           visible: access.project.visible,
           operable: access.project.operable,
           caseNo: access.caseNo,
-          feedback: access.project.feedback ?? "full",
+          caseLocked: access.gated && Boolean(access.project.caseNo),
+          feedback: feedbackOf(access),
           exportAllowed: access.project.exportAllowed ?? true,
         };
       }),
@@ -466,98 +880,308 @@ function buildCatalog(state: TrainingState, userKey: string, user: FastifyReques
   });
   return {
     modules,
+    // 分母只算布置范围：已启用模块里的可见项目，未开放的模块不计入，学生才可能做到 100%。
+    // 节点分母与成绩口径一致（按「名称 + 单据类型」去重），成绩加载前后显示的总数不再跳变。
     totals: {
-      projects: modules.reduce((total, module) => total + module.projectCount, 0),
-      nodes: modules.reduce((total, module) => total + module.nodeCount, 0),
+      projects: modules
+        .filter((module) => module.enabled)
+        .reduce((total, module) => total + module.projects.filter((project) => project.visible !== false).length, 0),
+      nodes: modules.filter((module) => module.enabled).reduce((total, module) => total + (dedupNodes.get(module.key) ?? 0), 0),
     },
+    // 学生端据此把未开放套次的入口置灰；不受班级约束的账号三套全开。
+    openCases: gated ? settings.openCases : [1, 2, 3],
   };
 }
 
+/** 布置范围：某模块下本班实际可见的项目及其套次；不可见的项目不计入分母。 */
+function assignedProjects(
+  moduleKey: TrainingModuleKey,
+  moduleSetting: TrainingSettings["modules"][TrainingModuleKey],
+  defaultCase: 1 | 2 | 3,
+) {
+  return listProjects(moduleKey)
+    .map((project) => ({
+      project,
+      caseNo: moduleSetting.projects[String(project.id)]?.caseNo ?? defaultCase,
+      visible: moduleSetting.projects[String(project.id)]?.visible ?? true,
+    }))
+    .filter((item) => item.visible);
+}
+
+/** 本班可见的项目（不受套次影响），用于三次案例分别取快照。 */
+function visibleProjectsOf(moduleKey: TrainingModuleKey, moduleSetting: TrainingSettings["modules"][TrainingModuleKey]) {
+  return listProjects(moduleKey).filter((project) => moduleSetting.projects[String(project.id)]?.visible ?? true);
+}
+
+interface ModuleSnapshot {
+  doneNodes: number;
+  nodeCount: number;
+  scoreSum: number;
+  score: number;
+  completion: number;
+  ability: number;
+  quizRight: number;
+  quizTotal: number;
+}
+
+/**
+ * 节点去重键：名称 + 单据类型（不是只按名称去重）。
+ * 同名但业务不同的节点（个人 / 公司担保、汇出 / 汇入审核）单据与字段都不同，不能当成同一个节点合并；
+ * 成绩与目录的节点分母都按这个键去重，纯名称去重会少算这类节点。
+ */
+function nodeKeyOf(node: [string, string]) {
+  return `${node[0]}|${node[1]}`;
+}
+
+/**
+ * 某套次下的模块快照：同名同类型的节点只算一次、取最高分。
+ * 知识分统计所有已提交随堂检验的平均正确率，节点是否办结不影响（与类型文档一致）。
+ * caseOf 用来决定每个项目取哪一套案例（统一套次或混合态的实际套次）。
+ */
+function moduleSnapshotOf(
+  moduleKey: TrainingModuleKey,
+  projects: ReturnType<typeof listProjects>,
+  caseOf: (project: ReturnType<typeof listProjects>[number]) => number,
+  nodes: Map<string, NodeAggregate>,
+): ModuleSnapshot {
+  const byNode = new Map<string, { done: boolean; score: number }>();
+  let quizRight = 0;
+  let quizTotal = 0;
+  for (const project of projects) {
+    const caseNo = caseOf(project);
+    project.nodes.forEach((node, index) => {
+      const state = nodes.get(`${moduleKey}:${project.id}@${caseNo}:${index}`);
+      const key = nodeKeyOf(node);
+      const entry = byNode.get(key) ?? { done: false, score: 0 };
+      if (state?.done) {
+        entry.done = true;
+        entry.score = Math.max(entry.score, state.score);
+      }
+      // 已提交检验（quizTotal > 0）即计入知识分：字段未全对、节点未办结时也不漏。
+      if (state?.quizTotal) {
+        quizRight += state.quizRight;
+        quizTotal += state.quizTotal;
+      }
+      byNode.set(key, entry);
+    });
+  }
+  const nodeCount = byNode.size;
+  const doneNodes = [...byNode.values()].filter((item) => item.done).length;
+  const scoreSum = [...byNode.values()].reduce((sum, item) => sum + (item.done ? item.score : 0), 0);
+  return {
+    doneNodes,
+    nodeCount,
+    scoreSum,
+    score: nodeCount ? Math.round(scoreSum / nodeCount) : 0,
+    completion: nodeCount ? Math.round((doneNodes / nodeCount) * 100) : 0,
+    ability: doneNodes ? Math.round(scoreSum / doneNodes) : 0,
+    quizRight,
+    quizTotal,
+  };
+}
+
+/** 教师总览按学生循环时复用字段标签，避免同一节点反复解析规格。 */
+const fieldLabelCache = new Map<string, Map<string, string>>();
+function fieldLabelsOf(moduleKey: TrainingModuleKey, projectId: number, nodeIndex: number, caseNo: number) {
+  const key = `${moduleKey}:${projectId}:${nodeIndex}@${caseNo}`;
+  const cached = fieldLabelCache.get(key);
+  if (cached) return cached;
+  const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+  const labels = new Map((spec?.fields ?? []).map((field) => [field.key, field.label]));
+  fieldLabelCache.set(key, labels);
+  return labels;
+}
+
+/**
+ * 成绩口径（总评可达）：
+ * - 分母只算「本班已启用模块 × 可见项目 × 实际套次」里的节点；
+ * - 同一模块内同名同类型的节点只算一次：办结任一实例即计入，取最高分；
+ * - 模块分 = 能力分（已办结节点平均分）× 完成度（已办结去重节点 ÷ 布置去重节点）；
+ * - 仿真得分只取考核日结算的最高分；没有证据的分量不计入，按有效占比归一化。
+ */
 function buildScores(
-  state: TrainingState,
+  repository: TrainingRepository,
   userKey: string,
   user: FastifyRequest["user"] | null,
   classIdOverride?: number,
 ): TrainingProgressView {
   const projectScores: TrainingProjectScore[] = [];
   const moduleScores: TrainingModuleScore[] = [];
-  const gated = user?.role === "student" && user.classId !== undefined && user.classId !== null;
-  const settings = settingsForClass(state, classIdOverride ?? (gated ? user?.classId : undefined));
+  const gated = actsAsClassStudent(user);
+  const classId = classIdOverride ?? (gated ? user?.classId : undefined);
+  const settings = settingsForClass(repository, classId);
+  const passLine = DEFAULT_PASS_LINE;
+  // 结构版本已变更的旧进度不计入成绩。
+  const stale = new Set(
+    repository
+      .projectSummaries(userKey)
+      .filter((summary) => summary.contentVersion !== contentVersionOf(summary.moduleKey, summary.projectId))
+      .map((summary) => `${summary.moduleKey}:${summary.projectId}@${summary.caseNo}`),
+  );
+  const nodes = new Map<string, NodeAggregate>();
+  for (const node of repository.nodeAggregates(userKey)) {
+    const projectKey = `${node.moduleKey}:${node.projectId}@${node.caseNo}`;
+    if (stale.has(projectKey)) continue;
+    nodes.set(`${projectKey}:${node.nodeIndex}`, node);
+  }
 
   for (const meta of MODULES) {
-    const projects = listProjects(meta.key);
     const moduleSetting = settings.modules[meta.key];
-    const moduleNodeCount = projects.reduce((total, project) => total + project.nodes.length, 0);
-    const actualCaseOf = (projectId: number) =>
-      moduleSetting.projects[String(projectId)]?.caseNo ?? moduleSetting.defaultCase;
-    const mixed = projects.some((project) => {
-      const caseNo = moduleSetting.projects[String(project.id)]?.caseNo;
-      return caseNo !== undefined && caseNo !== moduleSetting.defaultCase;
-    });
-
-    const caseScores = [1, 2, 3].map((caseNo) => {
-      let scoreSum = 0;
-      for (const project of projects) {
-        const record = readProject(state, userKey, meta.key, project.id, caseNo);
-        record?.nodes.forEach((node) => {
-          if (node?.done) scoreSum += node.score;
-        });
-      }
-      return moduleNodeCount ? Math.round((scoreSum / moduleNodeCount) * 10) / 10 : 0;
-    }) as [number, number, number];
-
-    let moduleScore: number;
-    if (mixed) {
-      // 混合态：项目各自使用实际套次，权重不参与。
-      let scoreSum = 0;
-      for (const project of projects) {
-        const record = readProject(state, userKey, meta.key, project.id, actualCaseOf(project.id));
-        record?.nodes.forEach((node) => {
-          if (node?.done) scoreSum += node.score;
-        });
-      }
-      moduleScore = moduleNodeCount ? Math.round(scoreSum / moduleNodeCount) : 0;
-    } else {
-      const weights = moduleSetting.caseWeights ?? [30, 30, 40];
-      moduleScore = Math.round(
-        (caseScores[0] * weights[0] + caseScores[1] * weights[1] + caseScores[2] * weights[2]) / 100,
-      );
-    }
-
+    // 项目没有单独锁定套次时取第一个已开放的套次（教学恒开）。
+    const defaultCase = firstOpenCase(settings.openCases);
+    const assigned = assignedProjects(meta.key, moduleSetting, defaultCase);
+    const visible = visibleProjectsOf(meta.key, moduleSetting);
+    const counted = moduleSetting.enabled && visible.length > 0;
+    // 有项目单独指定了套次 → 混合态，三次权重不参与（需求 4.3）。
+    const mixed = visible.some((project) => moduleSetting.projects[String(project.id)]?.caseNo !== undefined);
     let doneProjects = 0;
-    let doneNodes = 0;
-    for (const project of projects) {
-      const record = readProject(state, userKey, meta.key, project.id, actualCaseOf(project.id));
-      const done = doneNodesOf(record);
-      if (done >= project.nodes.length) doneProjects += 1;
-      doneNodes += done;
+
+    for (const { project, caseNo } of assigned) {
+      let projectDone = 0;
+      let projectScoreSum = 0;
+      project.nodes.forEach((_, index) => {
+        const state = nodes.get(`${meta.key}:${project.id}@${caseNo}:${index}`);
+        if (state?.done) {
+          projectDone += 1;
+          projectScoreSum += state.score;
+        }
+      });
+      if (projectDone >= project.nodes.length) doneProjects += 1;
+      const caseScores = ([1, 2, 3] as const).map((caseNo) => {
+        let caseDone = 0;
+        let caseScoreSum = 0;
+        project.nodes.forEach((_, index) => {
+          const state = nodes.get(`${meta.key}:${project.id}@${caseNo}:${index}`);
+          if (state?.done) {
+            caseDone += 1;
+            caseScoreSum += state.score;
+          }
+        });
+        return {
+          caseNo,
+          doneNodes: caseDone,
+          score: project.nodes.length ? Math.round(caseScoreSum / project.nodes.length) : 0,
+        };
+      });
       projectScores.push({
         moduleKey: meta.key,
         projectId: project.id,
         projectName: project.name,
-        doneNodes: done,
+        doneNodes: projectDone,
         nodeCount: project.nodes.length,
-        score: projectScoreOf(record, project.nodes.length),
+        score: project.nodes.length ? Math.round(projectScoreSum / project.nodes.length) : 0,
+        caseScores,
       });
     }
+
+    // 当前快照按各项目的实际套次取数：项目单独指定了套次（混合态）就按指定套次，
+    // 否则等同于第一个已开放的套次；与项目分（assignedProjects）同一口径，避免模块分与项目分对不上。
+    const current = moduleSnapshotOf(
+      meta.key,
+      visible,
+      (project) => moduleSetting.projects[String(project.id)]?.caseNo ?? defaultCase,
+      nodes,
+    );
+    let caseScores: TrainingCaseScore[] | undefined;
+    let score = current.score;
+    let completion = current.completion;
+    let ability = current.ability;
+    let knowledge = current.quizTotal ? Math.round((current.quizRight / current.quizTotal) * 100) : 0;
+
+    if (!mixed) {
+      // 统一套次：三次案例各自取快照，按教师权重加权（需求 4.2）。
+      caseScores = ([1, 2, 3] as const).map((caseNo) => {
+        const snapshot = moduleSnapshotOf(meta.key, visible, () => caseNo, nodes);
+        return {
+          caseNo,
+          weight: moduleSetting.caseWeights[caseNo - 1] ?? 0,
+          score: snapshot.score,
+          completion: snapshot.completion,
+          ability: snapshot.ability,
+          knowledge: snapshot.quizTotal ? Math.round((snapshot.quizRight / snapshot.quizTotal) * 100) : 0,
+          doneNodes: snapshot.doneNodes,
+          nodeCount: snapshot.nodeCount,
+        };
+      });
+      const weightSum = caseScores.reduce((sum, item) => sum + item.weight, 0);
+      const weighted = (pick: (item: TrainingCaseScore) => number) =>
+        weightSum ? Math.round(caseScores!.reduce((sum, item) => sum + pick(item) * item.weight, 0) / weightSum) : 0;
+      score = weighted((item) => item.score);
+      completion = weighted((item) => item.completion);
+      ability = weighted((item) => item.ability);
+      knowledge = weighted((item) => item.knowledge);
+    }
+
+    const hasEvidence = caseScores
+      ? caseScores.some((item) => item.doneNodes > 0)
+      : [...nodes.entries()].some(([key, state]) => key.startsWith(`${meta.key}:`) && state.done);
     moduleScores.push({
       moduleKey: meta.key,
       name: meta.name,
-      score: moduleScore,
-      caseScores,
-      projectCount: projects.length,
+      score,
+      completion,
+      ability,
+      knowledge,
+      nodeCount: current.nodeCount,
+      doneNodes: current.doneNodes,
+      projectCount: visible.length,
       doneProjects,
-      nodeCount: moduleNodeCount,
-      doneNodes,
+      counted,
+      mixed,
+      caseScores,
+      hasEvidence,
     });
   }
 
-  // 课程总成绩：按教师配置的四模块权重加权，未完成模块按 0 分计入。
-  const overall = Math.round(
-    moduleScores.reduce((total, module) => total + module.score * (settings.moduleWeights[module.moduleKey] ?? 0), 0) / 100,
-  );
+  // 教学得分：按教师配置的四模块权重加权；没有任何办结记录的模块没有证据，不计入并按有效占比归一化。
+  const evidencedModules = moduleScores.filter((module) => module.counted && module.hasEvidence);
+  const weightSum = evidencedModules.reduce((sum, module) => sum + (settings.moduleWeights[module.moduleKey] ?? 0), 0);
+  const weightedModule = (pick: (module: TrainingModuleScore) => number) =>
+    weightSum
+      ? Math.round(
+          evidencedModules.reduce(
+            (sum, module) => sum + pick(module) * (settings.moduleWeights[module.moduleKey] ?? 0),
+            0,
+          ) / weightSum,
+        )
+      : 0;
+  const teaching = weightedModule((module) => module.score);
+  const teachingCompletion = weightedModule((module) => module.completion);
+  const teachingAbility = weightedModule((module) => module.ability);
+  const teachingKnowledge = weightedModule((module) => module.knowledge);
+  // 仿真得分：只取考核日结算的最高四维总评；练习日不计成绩。
+  const runs = repository.runsOfUser(userKey).filter((run) => Boolean(run.finishedAt));
+  const examRuns = runs.filter((run) => run.mode === "exam");
+  const simulation = examRuns.reduce((best, run) => Math.max(best, run.metrics.total), 0);
+  const { teaching: teachingWeight, simulation: simulationWeight } = settings.scoreWeights;
+  // 没有证据的分量不计入：教学没有任何办结、仿真没有考核日时，按有效占比归一化。
+  const effectiveTeachingWeight = evidencedModules.length ? teachingWeight : 0;
+  const effectiveSimulationWeight = examRuns.length ? simulationWeight : 0;
+  const effectiveTotal = effectiveTeachingWeight + effectiveSimulationWeight;
+  const overall = effectiveTotal
+    ? Math.round((teaching * effectiveTeachingWeight + simulation * effectiveSimulationWeight) / effectiveTotal)
+    : 0;
 
-  return { overall, grade: gradeOf(overall), modules: moduleScores, projects: projectScores };
+  return {
+    overall,
+    grade: gradeOf(overall),
+    passLine,
+    modules: moduleScores,
+    projects: projectScores,
+    composition: {
+      teaching,
+      simulation,
+      teachingWeight,
+      simulationWeight,
+      effectiveTeachingWeight,
+      effectiveSimulationWeight,
+      simulationRuns: runs.length,
+      examRuns: examRuns.length,
+      completion: teachingCompletion,
+      ability: teachingAbility,
+      knowledge: teachingKnowledge,
+    },
+  };
 }
 
 function gradeOf(score: number) {
@@ -567,8 +1191,42 @@ function gradeOf(score: number) {
   return "不合格";
 }
 
-function ensureTeacher(request: FastifyRequest) {
-  return request.user?.role === "teacher" || request.user?.role === "admin";
+/** 课程及格线：固定 60 分。 */
+export const DEFAULT_PASS_LINE = 60;
+
+/**
+ * 有成绩证据：任一计入模块有办结记录，或有考核日结算；否则按缺考处理。
+ * 有效占比为 0 时同样按无成绩处理：例如教学占比设为 0 且没有考核日结算，
+ * 总评恒为 0，把这类学生按 0 分计入班级均分与排名并不合理。
+ */
+export function hasScoreEvidence(scores: TrainingProgressView) {
+  const composition = scores.composition;
+  if (composition && composition.effectiveTeachingWeight + composition.effectiveSimulationWeight <= 0) return false;
+  return (
+    scores.modules.some((item) => item.counted !== false && (item.hasEvidence ?? item.doneNodes > 0)) ||
+    (composition?.examRuns ?? 0) > 0
+  );
+}
+
+/**
+ * 成绩口径的唯一出处：缺考（没有任何证据）不计入均分与及格率，分母只算有成绩的人。
+ * 总览、班级成绩单与导出都读这一份，均分保留 1 位小数，及格率取整百分比。
+ */
+export function scoreMetrics(students: Array<{ overall: number; scored: boolean; passLine?: number }>) {
+  const scored = students.filter((item) => item.scored);
+  const average = scored.length
+    ? Number((scored.reduce((sum, item) => sum + Number(item.overall), 0) / scored.length).toFixed(1))
+    : 0;
+  const withLine = scored.filter((item) => typeof item.passLine === "number");
+  const passed = withLine.filter((item) => Number(item.overall) >= Number(item.passLine)).length;
+  return {
+    students: students.length,
+    scored: scored.length,
+    absent: students.length - scored.length,
+    average,
+    passed,
+    passRate: withLine.length ? Math.round((passed / withLine.length) * 100) : 0,
+  };
 }
 
 function countDoneNodes(record: StoredTrainingProject | undefined) {
@@ -576,16 +1234,15 @@ function countDoneNodes(record: StoredTrainingProject | undefined) {
 }
 
 function recordSnapshot(
-  state: TrainingState,
+  repository: TrainingRepository,
   userKey: string,
   moduleKey: TrainingModuleKey,
   projectId: number,
   caseNo: number,
   nodeCount: number,
+  record: StoredTrainingProject | undefined,
 ) {
-  const record = readProject(state, userKey, moduleKey, projectId, caseNo);
-  state.snapshots ??= {};
-  state.snapshots[`${userKey}:${moduleKey}:${projectId}@${caseNo}`] = {
+  repository.saveSnapshot(`${userKey}:${moduleKey}:${projectId}@${caseNo}`, {
     userKey,
     moduleKey,
     projectId,
@@ -594,20 +1251,41 @@ function recordSnapshot(
     doneNodes: countDoneNodes(record),
     nodeCount,
     updatedAt: new Date().toISOString(),
-  };
+  });
 }
 
-function appendAudit(
-  state: TrainingState,
-  input: Omit<TrainingAuditLog, "id" | "at">,
-) {
-  state.auditLogs ??= [];
-  state.auditLogs.unshift({
-    ...input,
-    id: `audit-${randomUUID().slice(0, 8)}`,
-    at: new Date().toISOString(),
-  });
-  state.auditLogs = state.auditLogs.slice(0, 40);
+/** 同名节点成绩来源：本模块其他项目里已办结的同名同类型节点（取最高分）。 */
+function reuseSourceOf(
+  repository: TrainingRepository,
+  userKey: string,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  node: [string, string],
+  settings: TrainingSettings,
+): { projectId: number; projectName: string; caseNo: number; nodeIndex: number; score: number } | null {
+  const moduleSetting = settings.modules[moduleKey];
+  const nodes = new Map<string, NodeAggregate>();
+  for (const item of repository.nodeAggregates(userKey)) {
+    if (item.moduleKey !== moduleKey) continue;
+    nodes.set(`${item.projectId}@${item.caseNo}:${item.nodeIndex}`, item);
+  }
+  const key = nodeKeyOf(node);
+  let best: { projectId: number; projectName: string; caseNo: number; nodeIndex: number; score: number } | null = null;
+  for (const project of listProjects(moduleKey)) {
+    if (project.id === projectId) continue;
+    const projectSetting = moduleSetting.projects[String(project.id)];
+    if (projectSetting?.visible === false) continue;
+    const caseNo = projectSetting?.caseNo ?? firstOpenCase(settings.openCases);
+    for (let index = 0; index < project.nodes.length; index += 1) {
+      if (nodeKeyOf(project.nodes[index]) !== key) continue;
+      const state = nodes.get(`${project.id}@${caseNo}:${index}`);
+      if (!state?.done) continue;
+      if (!best || state.score > best.score) {
+        best = { projectId: project.id, projectName: project.name, caseNo, nodeIndex: index, score: state.score };
+      }
+    }
+  }
+  return best;
 }
 
 export async function trainingRoutes(
@@ -615,9 +1293,10 @@ export async function trainingRoutes(
   repository = new TrainingRepository(),
   identity = new IdentityRepository(),
 ) {
-  await Promise.all([repository.load(), identity.load()]);
+  repository.load();
+  await identity.load();
 
-  app.get("/api/training/catalog", async (request) => buildCatalog(repository.get(), userKeyOf(request), request.user));
+  app.get("/api/training/catalog", async (request) => buildCatalog(repository, userKeyOf(request), request.user));
 
   app.get("/api/training/projects/:projectId/spec", async (request, reply) => {
     const { projectId } = request.params as { projectId: string };
@@ -630,30 +1309,67 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, id);
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
 
-    const state = repository.get();
-    const access = resolveAccess(state, request.user, moduleKey, id);
+    const access = resolveAccess(repository, request.user, moduleKey, id);
     if (!guardAccess(reply, access)) return;
     const requestedCase = query.case ? parseCaseNo(query.case) : access.caseNo;
-    const caseNo = access.gated ? access.caseNo : requestedCase;
+    // 未开放套次不拦读：回落到教学案例并带上原请求的套次，前端据此提示，历史记录照常可看。
+    const { caseNo, fallback } = readCaseOf(access, requestedCase);
     const nodeIndex = Math.min(Math.max(Number(query.node ?? 0) || 0, 0), project.nodes.length - 1);
     const spec = publicSpec(moduleKey, id, nodeIndex, caseNo);
     if (!spec) return reply.code(404).send({ message: "节点不存在" });
 
     const userKey = userKeyOf(request);
-    const record = readProject(state, userKey, moduleKey, id, caseNo);
+    const record = readProject(repository, userKey, moduleKey, id, caseNo);
     const node = record?.nodes[nodeIndex];
-    const rt = (record?.rt ?? {}) as Record<string, unknown>;
+    // 未开始的项目也要展示「本笔记账数据」的初始值，否则首节点引用预置数据（如客户号）时无从作答。
+    const rt = (record?.rt ?? initialRuntime(moduleKey, id, caseNo)) as Record<string, unknown>;
     const form = node?.form ?? {};
     const materials: TrainingMaterialGroup[] = materialsOf(moduleKey, id, nodeIndex, rt, form, caseNo);
+    spec.skills = nodeSkillsOf(moduleKey, id, nodeIndex, caseNo, project.name, rt, form);
+    // 字段填写要点里也会夹带本案答案（如「本案为 000000008」）：学生端按句删除，删光则不给提示。
+    if (access.gated) {
+      const evaluation = evaluateNode({
+        moduleKey,
+        projectId: id,
+        nodeIndex,
+        caseNo,
+        form,
+        attempts: {},
+        hints: {},
+        rt,
+        quizScore: 0,
+        quizCount: 0,
+      });
+      const wantOf = new Map((evaluation?.fields ?? []).map((field) => [field.key, field.want]));
+      spec.fields = spec.fields.map((field) => ({
+        ...field,
+        tip: caseNo === 3 ? "" : maskTipText(field.tip, wantOf.get(field.key)),
+      }));
+    }
     const caseProject = projectForCase(moduleKey, project, caseNo);
-    const quizQuestions = quizOf(moduleKey, id, nodeIndex, caseNo) ?? [];
-    const quizState = node?.quiz ?? { done: false, score: 0, picks: {}, attempts: {} };
+    const quizRound = node?.quiz?.round ?? 0;
+    const quizQuestions = quizOf(moduleKey, id, nodeIndex, caseNo, quizRound) ?? [];
+    const quizState = node?.quiz ?? { done: false, score: 0, picks: {}, attempts: {}, round: 0 };
     const feedback = feedbackOf(access);
+    const teacher = !access.gated;
+    // 判分明细不入库：按题库与已存作答重算；首交只回正误与考点，复盘轮次才下发解析。
     const quizResult = quizState.done
-      ? feedback === "full"
-        ? quizState.result
-        : quizState.result?.map((item) => ({ ...item, correct: -1, explanation: "" }))
+      ? maskQuizResult(
+          reviewQuiz({
+            moduleKey,
+            projectId: id,
+            nodeIndex,
+            caseNo,
+            picks: quizState.picks ?? {},
+            attempts: quizState.attempts ?? {},
+            round: quizRound,
+          })?.questions ?? [],
+          { feedback, caseNo, teacher },
+        )
       : undefined;
+    // 考试案例（第 3 套）必须本人独立完成：既不沿用成绩，也不迁随堂检验状态。
+    const reuseSource =
+      node?.done || caseNo === 3 ? null : reuseSourceOf(repository, userKey, moduleKey, id, project.nodes[nodeIndex], access.settings);
 
     const payload: TrainingProjectSpec = {
       moduleKey,
@@ -662,18 +1378,22 @@ export async function trainingRoutes(
       chapter: project.chapter ?? "",
       story: formatStory(caseProject.story),
       caseNo,
+      caseLocked: access.gated && Boolean(access.project.caseNo),
       caseName: caseNames[caseNo],
+      ...(fallback ? { caseFallback: fallback } : {}),
+      openCases: openCasesOf(access),
       readOnly: access.gated && !access.project.operable,
       feedback,
       exportAllowed: access.project.exportAllowed ?? true,
       nodeCount: project.nodes.length,
-      nodes: buildNodeOutlines(state, userKey, moduleKey, id, caseNo, project.nodes, record),
+      nodes: buildNodeOutlines(repository, userKey, moduleKey, id, caseNo, project.nodes, record, project.name),
       node: spec,
       materials,
+      customerName: customerOf(moduleKey, id, nodeIndex, caseNo, materials),
       form,
       hints: Object.keys(node?.hints ?? {}),
       attempts: node?.attempts ?? {},
-      nodeState: { done: Boolean(node?.done), score: node?.score ?? 0, tries: node?.tries ?? 0 },
+      nodeState: { done: Boolean(node?.done), score: node?.score ?? 0, tries: node?.tries ?? 0, resets: node?.resets ?? 0 },
       quiz: quizQuestions.map((question, index) => ({
         index,
         tag: question.s ?? "",
@@ -685,16 +1405,49 @@ export async function trainingRoutes(
         score: quizState.score ?? 0,
         picks: quizState.picks ?? {},
         attempts: quizState.attempts ?? {},
+        round: quizRound,
       },
+      quizGate: quizGateOf(node?.quiz, quizQuestions.length, caseNo),
+      reuse: reuseSource
+        ? {
+            available: true,
+            projectId: reuseSource.projectId,
+            projectName: reuseSource.projectName,
+            caseNo: reuseSource.caseNo as 1 | 2 | 3,
+            score: reuseSource.score,
+          }
+        : { available: false, ...(caseNo === 3 ? { reason: REUSE_EXAM_NOTICE } : {}) },
       quizResult,
-      submittedRecords: maskRecords(Object.values(node?.records ?? {}), feedback),
+      submittedRecords: maskRecords(Object.values(node?.records ?? {}), feedback, node?.attempts ?? {}, caseNo),
       progress: {
         doneNodes: doneNodesOf(record),
         score: projectScoreOf(record, project.nodes.length),
         updatedAt: record?.updatedAt,
       },
+      // 三套案例各自的进度：切换案例时落到该套次的待办节点，而不是照搬当前节点序号。
+      caseProgress: ([1, 2, 3] as const).map((no) => {
+        const item = readProject(repository, userKey, moduleKey, id, no);
+        let nextNodeIndex: number | null = null;
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          if (!item?.nodes[index]?.done) {
+            nextNodeIndex = index;
+            break;
+          }
+        }
+        return {
+          caseNo: no,
+          doneNodes: doneNodesOf(item),
+          nodeCount: project.nodes.length,
+          score: projectScoreOf(item, project.nodes.length),
+          nextNodeIndex,
+        };
+      }),
+      caseWeights: access.settings.modules[moduleKey].caseWeights,
       handoffMode: access.settings.handoffMode,
-      currentRole: currentRoleOf(state, userKey),
+      materialCopyAllowed: access.settings.allowMaterialCopy,
+      currentRole: currentRoleOf(repository, userKey),
+      // 授权要求按当前表单重算：学生补录金额后，授权条会立刻从「无需授权」变为「须授权」。
+      auth: authViewOf(moduleKey, spec.name, spec.fields, form, node?.auth),
     };
     return payload;
   });
@@ -707,43 +1460,49 @@ export async function trainingRoutes(
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
     if (nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
 
-    const access = resolveAccess(repository.get(), request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
-    const caseNo = access.gated ? access.caseNo : requestedCase;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
     const feedback = feedbackOf(access);
 
     const userKey = userKeyOf(request);
     const roles = nodeRolesOf(moduleKey, projectId, caseNo);
-    const requirement = handoffRequirementOf(roles, nodeIndex);
-    const before = repository.get();
-    const beforeRecord = readProject(before, userKey, moduleKey, projectId, caseNo);
-    // 流程门禁：必须按业务顺序办理，且跨岗位节点须先完成岗位接力。
-    if (nodeIndex > 0 && !beforeRecord?.nodes[nodeIndex - 1]?.done) {
-      return reply.code(403).send({ message: `请先办结上一节点「${project.nodes[nodeIndex - 1][0]}」` });
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+    // 已办结的节点不接收重复提交：重做须先重置节点，避免静默吞掉提交。
+    if (readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.done) {
+      return reply.code(409).send({ message: "该节点已办结，不可重复提交" });
     }
-    const currentHandoff = handoffOf(before, userKey, moduleKey, projectId, caseNo, nodeIndex);
-    if (requirement.required && currentHandoff?.status !== "approved") {
-      return reply.code(403).send({
-        message: `本节点须由「${requirement.toRole}」岗位接力确认后才能办理`,
-        handoff: currentHandoff ?? null,
-      });
+    // 授权闸门：本笔业务须授权而授权缺失或已失效时，拒绝记账。
+    // 判定与签名都基于「服务端已存表单 + 本次提交」的合并结果，避免漏填金额绕过判定。
+    {
+      const stored = readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex];
+      const merged = { ...(stored?.form ?? {}), ...form };
+      const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+      if (spec) {
+        const requirement = authRequirementOf({ moduleKey, nodeName: spec.name, form: merged, fields: spec.fields });
+        if (requirement.required) {
+          const sig = formSignature(merged);
+          if (!stored?.auth || stored.auth.sig !== sig) {
+            return reply.code(409).send({
+              message: stored?.auth
+                ? "单据要素已变更，原授权已失效，请重新授权后再提交"
+                : `本笔业务须授权后记账：${requirement.reason}`,
+              code: "auth-required",
+            });
+          }
+        }
+      }
     }
-    // 岗位角色校验：提交时必须以本节点要求的岗位角色身份办理，角色不符一律拒绝。
-    const nodeRole = roles[nodeIndex] ?? "";
-    const currentRole = currentRoleOf(before, userKey);
-    if (nodeRole && currentRole !== nodeRole) {
-      return reply.code(403).send({
-        message: `本节点须以「${nodeRole}」岗位角色办理，请先切换角色`,
-        requiredRole: nodeRole,
-        currentRole,
-      });
-    }
-    const state = await repository.mutate((draft) => {
-      const record = ensureProject(draft, userKey, moduleKey, projectId, caseNo, request.user?.classId);
+    let pendingQuiz = false;
+    let processed = false;
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
       if (!record) return;
       const node = record.nodes[nodeIndex];
       if (node.done) return;
-      const quizQuestions = quizOf(moduleKey, projectId, nodeIndex, caseNo) ?? [];
+      const quizQuestions = quizOf(moduleKey, projectId, nodeIndex, caseNo, node.quiz?.round ?? 0) ?? [];
       const quizScore = node.quiz?.done ? node.quiz.score : 0;
       const evaluation = evaluateNode({
         moduleKey,
@@ -751,38 +1510,54 @@ export async function trainingRoutes(
         nodeIndex,
         caseNo,
         form,
-        attempts: node.attempts,
+        // 判分系数只看累计答错次数：旧数据没有该记录时按 0 起算，不追溯扣分。
+        attempts: Object.fromEntries(Object.entries(node.records ?? {}).map(([key, item]) => [key, item.wrongs ?? 0])),
         hints: node.hints,
         rt: record.rt,
         quizScore,
         quizCount: quizQuestions.length,
       });
       if (!evaluation) return;
-      node.tries += 1;
+      processed = true;
+      // 空表单不消耗节点作答次数：误点提交不应压低有效得分（effectiveScore），
+      // 也不应把教师端的「提交次数」刷大；字段级系数本来就按「是否填写」保护，节点级保持同一口径。
+      const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+      const filled = (spec?.fields ?? []).some((field) => {
+        const raw = String(form[field.key] ?? "").trim();
+        return field.type === "amtCells" ? /[0-9]/.test(raw) : raw.length > 0;
+      });
+      if (filled) node.tries += 1;
       for (const field of evaluation.fields) {
         node.attempts[field.key] = field.attempts;
+        // 判分明细按服务端真值入库，脱敏在读取时按档位做，切换档位不会污染历史记录。
         node.records[field.key] = {
           key: field.key,
           label: field.label,
           got: field.got,
           ok: field.ok,
           score: field.score,
-          reason: feedback === "full" ? field.reason : field.ok ? "" : "未通过核对",
-          want: feedback === "full" ? field.want : undefined,
+          reason: field.reason,
+          want: field.want,
+          wrongs: field.attempts,
         };
       }
       node.form = { ...node.form, ...form };
+      // 办结门槛：字段全对，且随堂检验已提交并达正确率（考试案例只要求已提交）。
+      const fieldsOk = evaluation.fields.every((field) => field.ok);
+      const gate = quizGateOf(node.quiz, quizQuestions.length, caseNo);
+      const done = fieldsOk && gate.passed;
+      pendingQuiz = fieldsOk && !gate.passed;
       node.score = evaluation.nodeScore;
-      node.done = evaluation.done;
+      node.done = done;
       if (node.done) runCompletion(moduleKey, projectId, nodeIndex, record.rt, node.form, caseNo);
       if (node.done && nodeIndex + 1 < project.nodes.length) {
         // 办结后若下一节点换了岗位，自动生成待确认的岗位接力单。
         const next = handoffRequirementOf(roles, nodeIndex + 1);
         if (next.required) {
-          ensureHandoff(draft, {
+          ensureHandoff(repository, {
             userKey,
             studentName: request.user?.name ?? "学生",
-            classId: request.user?.classId,
+            classId: writeClassId(request),
             moduleKey,
             projectId,
             caseNo: caseNo as 1 | 2 | 3,
@@ -794,12 +1569,50 @@ export async function trainingRoutes(
         }
       }
       record.updatedAt = new Date().toISOString();
-      recordSnapshot(draft, userKey, moduleKey, projectId, caseNo, project.nodes.length);
+      // 提交证据：掌握度、错题强化池与复盘都基于它。
+      const attempt: TrainingAttempt = {
+        id: `attempt-${randomUUID().slice(0, 8)}`,
+        userKey,
+        studentName: request.user?.name ?? "学生",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        projectName: project.name,
+        caseNo: caseNo as 1 | 2 | 3,
+        nodeIndex,
+        nodeName: project.nodes[nodeIndex][0],
+        at: new Date().toISOString(),
+        kind: "node",
+        score: evaluation.nodeScore,
+        effectiveScore: Math.round(evaluation.nodeScore * tryFactor(node.tries)),
+        done,
+        tries: node.tries,
+        resets: node.resets ?? 0,
+        hintsUsed: Object.keys(node.hints ?? {}).length,
+        failedFields: evaluation.fields
+          .filter((field) => !field.ok)
+          .map((field) => ({ key: field.key, label: field.label, reason: field.reason, want: field.want })),
+        skills: nodeSkillsOf(moduleKey, projectId, nodeIndex, caseNo, project.name, record.rt, node.form),
+      };
+      repository.saveProject(userKey, caseNo, record);
+      repository.appendAttempt(attempt);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: "提交节点",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        detail: `节点 ${nodeIndex + 1}「${project.nodes[nodeIndex][0]}」${done ? "已办结" : pendingQuiz ? "字段通过 · 待随堂检验" : "未通过"} · ${evaluation.nodeScore} 分`,
+      });
     });
 
-    const record = readProject(state, userKey, moduleKey, projectId, caseNo);
+    const record = readProject(repository, userKey, moduleKey, projectId, caseNo);
     const node = record?.nodes[nodeIndex];
-    if (!record || !node || node.tries === 0) {
+    // 空表单不累计作答次数，因此不能再拿 tries 判「事务没落库」；改用本次是否判过分。
+    if (!record || !node || !processed) {
       return reply.code(409).send({ message: "该节点已办结，不可重复提交" });
     }
     const payload: TrainingSubmitResult = {
@@ -808,29 +1621,245 @@ export async function trainingRoutes(
       nodeScore: node.score,
       projectScore: projectScoreOf(record, project.nodes.length),
       attempts: node.tries,
-      records: maskRecords(Object.values(node.records), feedback),
+      pendingQuiz,
+      records: maskRecords(Object.values(node.records), feedback, node.attempts, caseNo),
     };
     return payload;
+  });
+
+  /**
+   * 业务授权（L2 网点授权）。
+   * 只接受网点授权员本人的柜员号与密码，且不得与经办柜员相同；
+   * 授权成功即记录单据签名，学生改动要素后原授权自动失效。
+   */
+  app.post("/api/training/authorize", async (request, reply) => {
+    const parsed = trainingAuthorizeSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "授权参数无效" });
+    const { module: moduleKey, projectId, nodeIndex, caseNo: requestedCase, form, tellerNo, password } = parsed.data;
+    const project = findProject(moduleKey, projectId);
+    if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+    if (nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
+
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    const userKey = userKeyOf(request);
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+    if (readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.done) {
+      return reply.code(409).send({ message: "该节点已办结，无需授权" });
+    }
+
+    const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+    if (!spec) return reply.code(404).send({ message: "节点不存在" });
+    const merged = { ...(readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.form ?? {}), ...form };
+    const requirement = authRequirementOf({ moduleKey, nodeName: spec.name, form: merged, fields: spec.fields });
+    if (!requirement.required) {
+      return reply.code(409).send({ message: "本笔业务未达授权条件，可直接提交", code: "auth-not-required" });
+    }
+
+    const accounts = authAccountsOf(moduleKey);
+    // 岗位分离：经办与授权不得为同一人，这一条与现实系统的硬约束一致。
+    if (accounts.operator.no && tellerNo === accounts.operator.no) {
+      return reply.code(409).send({ message: "不得使用经办柜员号自我授权，请由网点授权员办理", code: "auth-self" });
+    }
+    if (!accounts.supervisor.no || tellerNo !== accounts.supervisor.no) {
+      return reply.code(401).send({ message: "授权柜员号不存在或无本笔业务的授权权限", code: "auth-teller" });
+    }
+    if (password !== accounts.supervisor.pwd) {
+      return reply.code(401).send({ message: "授权密码不正确", code: "auth-password" });
+    }
+
+    const at = new Date().toISOString();
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
+      if (!record) return;
+      const node = record.nodes[nodeIndex];
+      if (node.done) return;
+      node.form = merged;
+      node.auth = { tellerNo, at, sig: formSignature(merged), why: requirement.reason, kind: requirement.kind };
+      record.updatedAt = at;
+      repository.saveProject(userKey, caseNo, record);
+    });
+    appendAudit(repository, {
+      actorId: userKey,
+      actorName: request.user?.name ?? "学生",
+      actorRole: request.user?.role ?? "student",
+      action: "业务授权",
+      classId: writeClassId(request),
+      moduleKey,
+      projectId,
+      detail: `节点 ${nodeIndex + 1}「${spec.name}」由授权柜员 ${tellerNo} 授权 · ${requirement.reason}`,
+    });
+
+    return {
+      ok: true,
+      auth: {
+        requirement,
+        state: { status: "granted", tellerNo, at },
+      },
+    };
+  });
+
+  /**
+   * 沿用同名节点成绩：同一模块里其他项目已经办结的同名同类型节点，成绩直接迁到当前节点，
+   * 避免学生把同一个业务重复做多遍。成绩取「原成绩」与「按答案键重算」的较小值，不写提交证据。
+   * 考试案例（第 3 套）一律拒绝：沿用等于免做考题，随堂检验状态也不迁。
+   */
+  app.post("/api/training/reuse", async (request, reply) => {
+    const parsed = trainingReuseSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "沿用参数无效" });
+    const { module: moduleKey, projectId, nodeIndex, caseNo: requestedCase } = parsed.data;
+    const project = findProject(moduleKey, projectId);
+    if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
+
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    if (caseNo === 3) return reply.code(403).send({ message: REUSE_EXAM_NOTICE, code: "reuse-exam-forbidden" });
+    const userKey = userKeyOf(request);
+    const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+
+    const nodeName = project.nodes[nodeIndex][0];
+    const source = reuseSourceOf(repository, userKey, moduleKey, projectId, project.nodes[nodeIndex], access.settings);
+    if (!source) return reply.code(404).send({ message: "本模块没有可沿用的同名节点成绩" });
+    const sourceNode = readProject(repository, userKey, moduleKey, source.projectId, source.caseNo)?.nodes[source.nodeIndex];
+    if (!sourceNode?.done) return reply.code(404).send({ message: "同名节点成绩已失效，请重新办理本节点" });
+
+    let failure: string | null = null;
+    let nodeScore = 0;
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
+      if (!record) return;
+      const node = record.nodes[nodeIndex];
+      if (node.done) {
+        failure = "该节点已办结，无需沿用";
+        return;
+      }
+      // 随堂检验状态一并迁入：办结门槛与原节点保持一致。
+      if (sourceNode.quiz) node.quiz = { ...sourceNode.quiz };
+      const quizQuestions = quizOf(moduleKey, projectId, nodeIndex, caseNo, node.quiz?.round ?? 0) ?? [];
+      const form = answerKeyOf(moduleKey, projectId, nodeIndex, caseNo, record.rt);
+      const evaluation = evaluateNode({
+        moduleKey,
+        projectId,
+        nodeIndex,
+        caseNo,
+        form,
+        attempts: node.attempts,
+        hints: node.hints,
+        rt: record.rt,
+        quizScore: node.quiz?.done ? node.quiz.score : 0,
+        quizCount: quizQuestions.length,
+      });
+      if (!evaluation) {
+        failure = "节点数据不可用";
+        return;
+      }
+      if (!evaluation.fields.every((field) => field.ok)) {
+        failure = "本节点依赖的前序业务数据与同名节点不同，无法沿用，请直接办理";
+        return;
+      }
+      if (!quizGateOf(node.quiz, quizQuestions.length, caseNo).passed) {
+        failure = "同名节点的随堂检验尚未达标，无法沿用，请先完成本节点的随堂检验";
+        return;
+      }
+      node.form = { ...node.form, ...form };
+      for (const field of evaluation.fields) {
+        node.records[field.key] = {
+          key: field.key,
+          label: field.label,
+          got: field.got,
+          ok: field.ok,
+          score: field.score,
+          reason: field.reason,
+          want: field.want,
+        };
+      }
+      // 沿用不产生新的提交证据，也不增加尝试次数；成绩不高于原成绩。
+      node.score = Math.min(source.score, evaluation.nodeScore);
+      node.done = true;
+      nodeScore = node.score;
+      runCompletion(moduleKey, projectId, nodeIndex, record.rt, node.form, caseNo);
+      if (nodeIndex + 1 < project.nodes.length) {
+        const next = handoffRequirementOf(roles, nodeIndex + 1);
+        if (next.required) {
+          ensureHandoff(repository, {
+            userKey,
+            studentName: request.user?.name ?? "学生",
+            classId: writeClassId(request),
+            moduleKey,
+            projectId,
+            caseNo: caseNo as 1 | 2 | 3,
+            nodeIndex: nodeIndex + 1,
+            fromRole: next.fromRole,
+            toRole: next.toRole,
+            kind: next.kind,
+          });
+        }
+      }
+      record.updatedAt = new Date().toISOString();
+      repository.saveProject(userKey, caseNo, record);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: "沿用同名节点成绩",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        detail: `节点 ${nodeIndex + 1}「${nodeName}」沿用「${source.projectName}」成绩 · ${node.score} 分`,
+      });
+    });
+    if (failure) return reply.code(409).send({ message: failure });
+    return { success: true, nodeScore, source };
   });
 
   app.post("/api/training/hint", async (request, reply) => {
     const parsed = trainingHintSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ message: "提示参数无效" });
     const input = parsed.data as TrainingHintInput;
-    if (input.caseNo === 3) return reply.code(403).send({ message: "考试案例不提供字段提示" });
     const project = findProject(input.module, input.projectId);
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
     if (input.nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
 
+    const access = resolveAccess(repository, request.user, input.module, input.projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, input.caseNo ?? access.caseNo);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供字段提示" });
+    // 只接受本节点真实存在的字段：提示使用次数会进教师端统计，不能被任意 key 写脏。
+    const spec = publicSpec(input.module, input.projectId, input.nodeIndex, caseNo);
+    if (!spec?.fields.some((field) => field.key === input.fieldKey)) {
+      return reply.code(400).send({ message: "该节点没有这个字段" });
+    }
+
     const userKey = userKeyOf(request);
     let hints: string[] = [];
-    await repository.mutate((draft) => {
-      const record = ensureProject(draft, userKey, input.module, input.projectId, input.caseNo);
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, input.module, input.projectId, caseNo, writeClassId(request));
       if (!record) return;
       const node = record.nodes[input.nodeIndex];
       node.hints[input.fieldKey] = true;
       record.updatedAt = new Date().toISOString();
       hints = Object.keys(node.hints);
+      repository.saveProject(userKey, caseNo, record);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: "使用字段提示",
+        classId: writeClassId(request),
+        moduleKey: input.module,
+        projectId: input.projectId,
+        detail: `节点 ${input.nodeIndex + 1} · 字段 ${input.fieldKey}`,
+      });
     });
     return { hints };
   });
@@ -838,23 +1867,54 @@ export async function trainingRoutes(
   app.post("/api/training/reset", async (request, reply) => {
     const parsed = trainingResetSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ message: "重置参数无效" });
-    const { module: moduleKey, projectId, nodeIndex, caseNo } = parsed.data;
-    if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供重置" });
+    const { module: moduleKey, projectId, nodeIndex } = parsed.data;
     const project = findProject(moduleKey, projectId);
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+    if (nodeIndex !== undefined && nodeIndex >= project.nodes.length) {
+      return reply.code(400).send({ message: "节点序号超出范围" });
+    }
+
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, parsed.data.caseNo ?? access.caseNo);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供重置" });
 
     const userKey = userKeyOf(request);
-    await repository.mutate((draft) => {
-      const record = ensureProject(draft, userKey, moduleKey, projectId, caseNo, request.user?.classId);
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
       if (!record) return;
       if (nodeIndex === undefined) {
-        record.nodes = project.nodes.map(emptyNode);
+        record.nodes = project.nodes.map((_, index) => resetNodeState(record.nodes[index]));
         record.rt = initialRuntime(moduleKey, projectId, caseNo);
+        clearHandoffs(repository, userKey, moduleKey, projectId, caseNo);
       } else {
-        record.nodes[nodeIndex] = emptyNode();
+        record.nodes[nodeIndex] = resetNodeState(record.nodes[nodeIndex]);
+        // 重做某节点会再次触发该节点的记账（余额累加、流水号递增等），
+        // 因此按办理顺序重放其余已办结节点，保证运行期数据与进度一致、不重复累加。
+        record.rt = initialRuntime(moduleKey, projectId, caseNo);
+        record.nodes.forEach((node, index) => {
+          if (node.done) runCompletion(moduleKey, projectId, index, record.rt, node.form, caseNo);
+        });
+        clearHandoffs(repository, userKey, moduleKey, projectId, caseNo, nodeIndex + 1);
       }
       record.updatedAt = new Date().toISOString();
-      recordSnapshot(draft, userKey, moduleKey, projectId, caseNo, project.nodes.length);
+      repository.saveProject(userKey, caseNo, record);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: nodeIndex === undefined ? "重置项目" : "重置节点",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        detail:
+          nodeIndex === undefined
+            ? "项目作答清零（尝试次数与提示记录保留）"
+            : `节点 ${nodeIndex + 1}「${project.nodes[nodeIndex][0]}」（尝试次数与提示记录保留）`,
+      });
     });
     return { success: true };
   });
@@ -862,19 +1922,29 @@ export async function trainingRoutes(
   app.post("/api/training/quiz/submit", async (request, reply) => {
     const parsed = trainingQuizSubmitSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ message: "检验提交参数无效" });
-    const { module: moduleKey, projectId, nodeIndex, caseNo, picks } = parsed.data;
+    const { module: moduleKey, projectId, nodeIndex, caseNo: requestedCase, picks } = parsed.data;
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
-    const questions = quizOf(moduleKey, projectId, nodeIndex, caseNo);
+
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    const feedback = feedbackOf(access);
+    const quizRound = readProject(repository, userKeyOf(request), moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.quiz?.round ?? 0;
+    const questions = quizOf(moduleKey, projectId, nodeIndex, caseNo, quizRound);
     if (!questions) return reply.code(404).send({ message: "本节点没有随堂检验" });
     if (Object.keys(picks).length < questions.length) {
       return reply.code(400).send({ message: "请先完成全部检验题再提交" });
     }
 
     const userKey = userKeyOf(request);
+    const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
     let result: Record<string, unknown> | null = null;
-    await repository.mutate((draft) => {
-      const record = ensureProject(draft, userKey, moduleKey, projectId, caseNo, request.user?.classId);
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
       if (!record) return;
       const node = record.nodes[nodeIndex];
       if (node.quiz?.done) return;
@@ -885,6 +1955,7 @@ export async function trainingRoutes(
         caseNo,
         picks,
         attempts: node.quiz?.attempts ?? {},
+        round: quizRound,
       });
       if (!evaluation) return;
       node.quiz = {
@@ -892,19 +1963,83 @@ export async function trainingRoutes(
         score: evaluation.score,
         picks,
         attempts: Object.fromEntries(evaluation.questions.map((question) => [String(question.index), question.attempts])),
-        result: evaluation.questions,
+        right: evaluation.right,
+        total: evaluation.total,
+        round: quizRound,
       };
       const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
       const fieldScore = Object.values(node.records).reduce((sum, item) => sum + (item.score ?? 0), 0);
       node.score = nodeScoreOf(fieldScore, spec?.fields.length ?? 0, evaluation.score, evaluation.total);
+      // 随堂检验补齐办结门槛：字段已全对且检验正确率达标时，本次提交直接办结节点。
+      const fieldsOk = spec ? Object.values(node.records).length === spec.fields.length && Object.values(node.records).every((item) => item.ok) : true;
+      const gate = quizGateOf(node.quiz, questions.length, caseNo);
+      if (fieldsOk && gate.passed && !node.done) {
+        node.done = true;
+        runCompletion(moduleKey, projectId, nodeIndex, record.rt, node.form, caseNo);
+        if (nodeIndex + 1 < project.nodes.length) {
+          const next = handoffRequirementOf(roles, nodeIndex + 1);
+          if (next.required) {
+            ensureHandoff(repository, {
+              userKey,
+              studentName: request.user?.name ?? "学生",
+              classId: writeClassId(request),
+              moduleKey,
+              projectId,
+              caseNo: caseNo as 1 | 2 | 3,
+              nodeIndex: nodeIndex + 1,
+              fromRole: next.fromRole,
+              toRole: next.toRole,
+              kind: next.kind,
+            });
+          }
+        }
+      }
       record.updatedAt = new Date().toISOString();
-      recordSnapshot(draft, userKey, moduleKey, projectId, caseNo, project.nodes.length);
+      repository.saveProject(userKey, caseNo, record);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record);
+      // 随堂检验也留下证据：掌握度看板与节点提交同源。
+      const attempt: TrainingAttempt = {
+        id: `attempt-${randomUUID().slice(0, 8)}`,
+        userKey,
+        studentName: request.user?.name ?? "学生",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        projectName: project.name,
+        caseNo: caseNo as 1 | 2 | 3,
+        nodeIndex,
+        nodeName: project.nodes[nodeIndex][0],
+        at: new Date().toISOString(),
+        kind: "quiz",
+        score: node.score,
+        effectiveScore: Math.round(node.score * tryFactor(node.tries)),
+        done: node.done,
+        tries: node.tries,
+        resets: node.resets ?? 0,
+        hintsUsed: Object.keys(node.hints ?? {}).length,
+        failedFields: [],
+        quizRight: evaluation.right,
+        quizTotal: evaluation.total,
+        skills: nodeSkillsOf(moduleKey, projectId, nodeIndex, caseNo, project.name, record.rt, node.form),
+      };
+      repository.appendAttempt(attempt);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: "提交随堂检验",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        detail: `节点 ${nodeIndex + 1} · 答对 ${evaluation.right}/${evaluation.total} 题${node.done ? " · 节点办结" : ""}`,
+      });
       result = {
         score: evaluation.score,
         right: evaluation.right,
         total: evaluation.total,
         nodeScore: node.score,
-        questions: evaluation.questions,
+        done: node.done,
+        questions: maskQuizResult(evaluation.questions, { feedback, caseNo, teacher: !access.gated }),
       };
     });
     if (!result) return reply.code(409).send({ message: "本组检验已提交，如需重做请先重做本组" });
@@ -914,27 +2049,51 @@ export async function trainingRoutes(
   app.post("/api/training/quiz/reset", async (request, reply) => {
     const parsed = trainingQuizResetSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ message: "重做参数无效" });
-    const { module: moduleKey, projectId, nodeIndex, caseNo } = parsed.data;
-    if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供重做" });
+    const { module: moduleKey, projectId, nodeIndex } = parsed.data;
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, parsed.data.caseNo ?? access.caseNo);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供重做" });
+
     const userKey = userKeyOf(request);
-    await repository.mutate((draft) => {
-      const record = ensureProject(draft, userKey, moduleKey, projectId, caseNo, request.user?.classId);
+    // 已办结的节点不提供重做：重做会把节点分按「无检验」重算、状态变成「已办结但检验未达标」，
+    // 随后重交还能提分。要重做须先重置节点（作答与检验一起清空）。
+    if (readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.done) {
+      return reply.code(409).send({ message: "该节点已办结，不可重做随堂检验；如需重做请先重置节点", code: "quiz-reset-done" });
+    }
+    repository.transaction(() => {
+      const record = ensureProject(repository, userKey, moduleKey, projectId, caseNo, writeClassId(request));
       if (!record) return;
       const node = record.nodes[nodeIndex];
+      // 重做换变式题：轮次加 1，下一轮的题库窗口与选项顺序随之轮换。
       node.quiz = {
         done: false,
         score: 0,
         picks: {},
         attempts: node.quiz?.attempts ?? {},
+        round: (node.quiz?.round ?? 0) + 1,
       };
       const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
       const fieldScore = Object.values(node.records).reduce((sum, item) => sum + (item.score ?? 0), 0);
       node.score = nodeScoreOf(fieldScore, spec?.fields.length ?? 0, 0, quizOf(moduleKey, projectId, nodeIndex, caseNo)?.length ?? 0);
       record.updatedAt = new Date().toISOString();
-      recordSnapshot(draft, userKey, moduleKey, projectId, caseNo, project.nodes.length);
+      repository.saveProject(userKey, caseNo, record);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record);
+      appendAudit(repository, {
+        actorId: userKey,
+        actorName: request.user?.name ?? "学生",
+        actorRole: request.user?.role ?? "student",
+        action: "重做随堂检验",
+        classId: writeClassId(request),
+        moduleKey,
+        projectId,
+        detail: `节点 ${nodeIndex + 1} · 第 ${node.quiz?.round ?? 0} 轮`,
+      });
     });
     return { success: true };
   });
@@ -965,10 +2124,11 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const state = repository.get();
-    const access = resolveAccess(state, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
-    const caseNo = access.gated ? access.caseNo : requestedCase;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
     if (!moduleRoles(moduleKey).includes(role)) {
       return reply.code(400).send({ message: `本模块没有「${role}」岗位角色` });
     }
@@ -980,8 +2140,8 @@ export async function trainingRoutes(
     const actorRole = request.user?.role ?? "student";
     const isTeacher = actorRole === "teacher" || actorRole === "admin";
     const requirement = handoffRequirementOf(roles, nodeIndex);
-    const existing = handoffOf(state, actorKey, moduleKey, projectId, caseNo, nodeIndex);
-    const previousRole = currentRoleOf(state, actorKey);
+    const existing = handoffOf(repository, actorKey, moduleKey, projectId, caseNo, nodeIndex);
+    const previousRole = currentRoleOf(repository, actorKey);
     // 只有切到本节点岗位时才算接手接力单。
     const needsHandoff = requirement.required && existing?.status === "pending" && role === nodeRole;
     if (needsHandoff && !isTeacher && access.settings.handoffMode !== "switch") {
@@ -989,11 +2149,11 @@ export async function trainingRoutes(
     }
 
     let handoff: TrainingHandoff | null = null;
-    await repository.mutate((draft) => {
-      draft.users[actorKey] ??= { projects: {} };
-      draft.users[actorKey].role = role;
+    repository.transaction(() => {
+      repository.saveUser(actorKey, { role });
       if (needsHandoff) {
-        const target = draft.handoffs?.[handoffKey(actorKey, moduleKey, projectId, caseNo, nodeIndex)];
+        const key = handoffKey(actorKey, moduleKey, projectId, caseNo, nodeIndex);
+        const target = repository.handoff(key);
         if (target && target.status === "pending") {
           target.status = "approved";
           target.decidedAt = new Date().toISOString();
@@ -1002,15 +2162,16 @@ export async function trainingRoutes(
           target.decidedByRole = actorRole;
           target.selfApproved = true;
           target.comment = "换岗接手";
+          repository.saveHandoff(key, target);
           handoff = target;
         }
       }
-      appendAudit(draft, {
+      appendAudit(repository, {
         actorId: actorKey,
         actorName,
         actorRole,
         action: needsHandoff ? "换岗接手" : "切换岗位角色",
-        classId: request.user?.classId,
+        classId: writeClassId(request),
         moduleKey,
         projectId,
         detail: `${previousRole || "未设岗位"} → ${role}（节点 ${nodeIndex + 1}）`,
@@ -1020,22 +2181,27 @@ export async function trainingRoutes(
     return { currentRole: role, handoff };
   });
 
-  /** 待确认的岗位接力单：学生看本人与同班同学，教师看全部。 */
+  /** 待确认的岗位接力单：学生看本人与同班同学，教师只看自己管辖的班级（另加本人）。 */
   app.get("/api/training/handoffs", async (request) => {
     const actorKey = userKeyOf(request);
     const user = request.user;
     const isTeacher = user?.role === "teacher" || user?.role === "admin";
-    const list = Object.values(repository.get().handoffs ?? {}).filter((handoff) => {
-      if (handoff.status !== "pending") return false;
-      if (isTeacher) return true;
-      if (handoff.userKey === actorKey) return true;
-      return user?.classId !== undefined && handoff.classId === user.classId;
-    });
+    const handoffMode = settingsForClass(repository, user?.classId ?? undefined).handoffMode;
+    // 只有「同学接力」模式才把全班的待确认单给学生看；默认的换岗模式只看自己的，
+    // 否则顶栏「待接力 N 单」会把同学的业务也算进来。
+    // 教师必须按所辖班级收口：不能看到、更不能处理别班学生的接力单。
+    const list = isTeacher
+      ? repository
+          .pendingHandoffs({})
+          .filter((item) => item.userKey === actorKey || identity.canManageClass(user, Number(item.classId)))
+      : handoffMode === "peer"
+        ? repository.pendingHandoffs({ userKey: actorKey, classId: user?.classId ?? undefined })
+        : repository.pendingHandoffs({ userKey: actorKey });
     return {
       handoffs: list,
       // 学生当前岗位与本班接力模式：供 3D 场景显示岗位身份并决定「换岗接手」是否可用。
-      currentRole: currentRoleOf(repository.get(), actorKey),
-      handoffMode: settingsForClass(repository.get(), user?.classId ?? undefined).handoffMode,
+      currentRole: currentRoleOf(repository, actorKey),
+      handoffMode,
     };
   });
 
@@ -1046,20 +2212,32 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const state = repository.get();
-    const access = resolveAccess(state, request.user, moduleKey, projectId);
-    if (!guardOperable(reply, access)) return;
-    const caseNo = access.gated ? access.caseNo : requestedCase;
-    const roles = nodeRolesOf(moduleKey, projectId, caseNo);
-    const requirement = handoffRequirementOf(roles, nodeIndex);
-    if (!requirement.required) return reply.code(400).send({ message: "本节点无需岗位接力" });
-
     const actorKey = userKeyOf(request);
     const actorName = request.user?.name ?? "用户";
     const actorRole = request.user?.role ?? "student";
     const isTeacher = actorRole === "teacher" || actorRole === "admin";
     const owner = ownerKey ?? actorKey;
-    const ownerRecord = readProject(state, owner, moduleKey, projectId, caseNo);
+    // 教师代学生处理：模块开关、项目可见 / 可操作、套次锁定、课堂冻结与接力模式一律按学生所在班级判定，
+    // 不能拿教师自己班级的课堂与项目权限去办别班学生的事。
+    const proxy = isTeacher && owner !== actorKey;
+    const ownerClass = Number(identity.findById(owner)?.classId ?? repository.user(owner)?.classId);
+    const ownerClassId = Number.isFinite(ownerClass) ? ownerClass : undefined;
+    const access = proxy
+      ? accessOf(settingsForClass(repository, ownerClassId), request.user, moduleKey, projectId, true)
+      : resolveAccess(repository, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (proxy) {
+      if (ownerClassId !== undefined && repository.classroom(ownerClassId)?.frozen) {
+        return reply.code(403).send({ message: "课堂已冻结：教师暂停了实训，请等待恢复后再办理" });
+      }
+    } else if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+    const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+    const requirement = handoffRequirementOf(roles, nodeIndex);
+    if (!requirement.required) return reply.code(400).send({ message: "本节点无需岗位接力" });
+
+    const ownerRecord = readProject(repository, owner, moduleKey, projectId, caseNo);
     const previousDone = nodeIndex === 0 || Boolean(ownerRecord?.nodes[nodeIndex - 1]?.done);
 
     if (action === "request") {
@@ -1068,11 +2246,11 @@ export async function trainingRoutes(
         return reply.code(403).send({ message: `请先办结上一节点「${project.nodes[nodeIndex - 1][0]}」` });
       }
       let handoff: TrainingHandoff | null = null;
-      await repository.mutate((draft) => {
-        handoff = ensureHandoff(draft, {
+      repository.transaction(() => {
+        handoff = ensureHandoff(repository, {
           userKey: owner,
           studentName: actorName,
-          classId: request.user?.classId,
+          classId: writeClassId(request),
           moduleKey,
           projectId,
           caseNo: caseNo as 1 | 2 | 3,
@@ -1081,12 +2259,12 @@ export async function trainingRoutes(
           toRole: requirement.toRole,
           kind: requirement.kind,
         });
-        appendAudit(draft, {
+        appendAudit(repository, {
           actorId: actorKey,
           actorName,
           actorRole,
           action: "发起岗位接力",
-          classId: request.user?.classId,
+          classId: writeClassId(request),
           moduleKey,
           projectId,
           detail: `${requirement.fromRole || "上一岗位"} → ${requirement.toRole}（节点 ${nodeIndex + 1}）`,
@@ -1095,7 +2273,7 @@ export async function trainingRoutes(
       return { handoff };
     }
 
-    const existing = handoffOf(state, owner, moduleKey, projectId, caseNo, nodeIndex);
+    const existing = handoffOf(repository, owner, moduleKey, projectId, caseNo, nodeIndex);
 
     if (owner === actorKey) {
       // 单人换岗：学生本人切换到目标岗位后确认接手，全流程可独自完成。
@@ -1104,10 +2282,16 @@ export async function trainingRoutes(
       }
     } else if (!isTeacher) {
       const peerClass = Number(request.user?.classId);
-      const ownerClass = Number(existing?.classId ?? state.users[owner]?.classId);
+      const ownerClass = Number(existing?.classId ?? repository.user(owner)?.classId);
       const sameClass = Number.isFinite(peerClass) && Number.isFinite(ownerClass) && peerClass === ownerClass;
       if (access.settings.handoffMode !== "peer" || !sameClass) {
         return reply.code(403).send({ message: "当前班级未开放同学接力" });
+      }
+    } else {
+      // 教师代学生处理：只能处理自己管辖班级的接力单，越权一律 403。
+      const ownerClass = Number(existing?.classId ?? repository.user(owner)?.classId);
+      if (!identity.canManageClass(request.user, ownerClass)) {
+        return reply.code(403).send({ message: "无权处理该班级的接力单" });
       }
     }
 
@@ -1116,8 +2300,9 @@ export async function trainingRoutes(
     }
 
     let decided: TrainingHandoff | null = null;
-    await repository.mutate((draft) => {
-      const target = draft.handoffs?.[handoffKey(owner, moduleKey, projectId, caseNo, nodeIndex)];
+    repository.transaction(() => {
+      const key = handoffKey(owner, moduleKey, projectId, caseNo, nodeIndex);
+      const target = repository.handoff(key);
       if (!target || target.status !== "pending") return;
       target.status = action === "approve" ? "approved" : "rejected";
       target.decidedAt = new Date().toISOString();
@@ -1126,13 +2311,13 @@ export async function trainingRoutes(
       target.decidedByRole = actorRole;
       target.selfApproved = owner === actorKey;
       target.comment = comment;
+      repository.saveHandoff(key, target);
       decided = target;
       // 确认接手即完成换岗：学生当前岗位切换到目标岗位，后续节点按新岗位身份办理。
       if (action === "approve" && owner === actorKey && target.toRole) {
-        draft.users[owner] ??= { projects: {} };
-        draft.users[owner].role = target.toRole;
+        repository.saveUser(owner, { role: target.toRole });
       }
-      appendAudit(draft, {
+      appendAudit(repository, {
         actorId: actorKey,
         actorName,
         actorRole,
@@ -1147,22 +2332,45 @@ export async function trainingRoutes(
     return { handoff: decided };
   });
 
-  app.get("/api/training/progress", async (request) => buildScores(repository.get(), userKeyOf(request), request.user));
+  app.get("/api/training/progress", async (request) => buildScores(repository, userKeyOf(request), request.user));
 
-  app.get("/api/training/scores", async (request) => buildScores(repository.get(), userKeyOf(request), request.user));
+  app.get("/api/training/scores", async (request) => buildScores(repository, userKeyOf(request), request.user));
+
+  /** 学生端：本人在本班的总评名次与班级人数（同分并列；还没有任何成绩证据的学生不参与排名）。 */
+  app.get("/api/training/rank", async (request) => {
+    const user = request.user;
+    const classId = user?.classId;
+    if (!user || user.role !== "student" || classId === undefined || classId === null) return { rank: null, classSize: 0 };
+    const classmates = identity.listStudentsByClass(classId);
+    // 「有成绩」与成绩单、班级均分同一判定（hasScoreEvidence）：只做了非默认套次或有考核日结算也算有成绩。
+    const mine = buildScores(repository, userKeyOf(request), user);
+    if (!hasScoreEvidence(mine)) return { rank: null, classSize: classmates.length };
+    let rank = 1;
+    for (const account of classmates) {
+      if (account.userId === user.id) continue;
+      const other = buildScores(repository, account.userId, null, classId);
+      if (hasScoreEvidence(other) && other.overall > mine.overall) rank += 1;
+    }
+    return { rank, classSize: classmates.length };
+  });
+
+  /** 学生端：教师发给我的反馈与辅导任务。 */
+  app.get("/api/training/notes", async (request) => {
+    const studentId = request.user?.id ?? "";
+    return { notes: repository.notesOf([studentId]) };
+  });
 
   /** 教师端学情：真实学生的实训进度、成绩、提交次数、提示使用、随堂检验与待接力单。 */
   app.get("/api/teacher/training/overview", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
-    const state = repository.get();
-    const classes = identity.listClasses();
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    const classes = identity.managedClasses(request.user);
     const students: Array<Record<string, unknown>> = [];
 
     for (const klass of classes) {
-      const settings = settingsForClass(state, klass.id);
+      const settings = settingsForClass(repository, klass.id);
       for (const account of identity.listStudentsByClass(klass.id)) {
         const userKey = account.userId;
-        const scores = buildScores(state, userKey, null, klass.id);
+        const scores = buildScores(repository, userKey, null, klass.id);
         const modules = scores.modules.map((item) => ({
           moduleKey: item.moduleKey,
           name: item.name,
@@ -1177,6 +2385,7 @@ export async function trainingRoutes(
 
         let attempts = 0;
         let hints = 0;
+        let resets = 0;
         let quizRight = 0;
         let quizTotal = 0;
         let lastActiveAt = "";
@@ -1184,44 +2393,63 @@ export async function trainingRoutes(
         let doneScoreCount = 0;
         const weakFields = new Map<string, number>();
 
+        const summaries = summaryMap(repository, userKey);
+        const nodesByProject = new Map<string, NodeAggregate[]>();
+        for (const node of repository.nodeAggregates(userKey)) {
+          const key = `${node.moduleKey}:${node.projectId}@${node.caseNo}`;
+          const list = nodesByProject.get(key) ?? [];
+          list.push(node);
+          nodesByProject.set(key, list);
+        }
+
         for (const meta of MODULES) {
           const moduleSetting = settings.modules[meta.key];
+          if (!moduleSetting.enabled) continue;
           for (const project of listProjects(meta.key)) {
-            const caseNo = moduleSetting.projects[String(project.id)]?.caseNo ?? moduleSetting.defaultCase;
-            const record = readProject(state, userKey, meta.key, project.id, caseNo);
-            if (!record) continue;
-            if (record.updatedAt && record.updatedAt > lastActiveAt) lastActiveAt = record.updatedAt;
-            record.nodes.forEach((node, index) => {
-              if (!node) return;
-              attempts += node.tries ?? 0;
-              hints += Object.keys(node.hints ?? {}).length;
+            // 活动统计与进度/成绩同口径：停用模块、隐藏项目不计入提交/提示/薄弱字段。
+            if (moduleSetting.projects[String(project.id)]?.visible === false) continue;
+            const caseNo = moduleSetting.projects[String(project.id)]?.caseNo ?? firstOpenCase(settings.openCases);
+            const key = `${meta.key}:${project.id}@${caseNo}`;
+            const summary = summaries.get(key);
+            if (!summary) continue;
+            if (summary.updatedAt && summary.updatedAt > lastActiveAt) lastActiveAt = summary.updatedAt;
+            for (const node of nodesByProject.get(key) ?? []) {
+              attempts += node.tries;
+              hints += node.hints;
+              resets += node.resets ?? 0;
               if (node.done) {
-                doneScoreSum += node.score ?? 0;
+                doneScoreSum += node.score;
                 doneScoreCount += 1;
               }
-              const quizResult = node.quiz?.result;
-              if (Array.isArray(quizResult)) {
-                quizTotal += quizResult.length;
-                quizRight += quizResult.filter((item) => item?.ok).length;
-              }
-              const rejected = Object.entries(node.records ?? {}).filter(([, item]) => item && item.ok === false);
-              if (!rejected.length) return;
+              quizTotal += node.quizTotal;
+              quizRight += node.quizRight;
+              if (!node.rejected.length) continue;
               // 只对有驳回记录的节点取字段标签，避免全量解析规格。
-              const spec = publicSpec(meta.key, project.id, index, caseNo);
-              const labels = new Map((spec?.fields ?? []).map((field) => [field.key, field.label]));
-              rejected.forEach(([fieldKey]) => {
+              const labels = fieldLabelsOf(meta.key, project.id, node.nodeIndex, caseNo);
+              for (const fieldKey of node.rejected) {
                 const label = labels.get(fieldKey) ?? fieldKey;
                 weakFields.set(label, (weakFields.get(label) ?? 0) + 1);
-              });
-            });
+              }
+            }
           }
         }
 
-        const pendingHandoffs = Object.values(state.handoffs ?? {}).filter(
-          (item) => item.userKey === userKey && item.status === "pending",
-        ).length;
+        const pendingHandoffs = repository.countPendingHandoffs(userKey);
         const progress = totalNodes ? Math.round((doneNodes / totalNodes) * 100) : 0;
         const active = lastActiveAt ? Date.now() - new Date(lastActiveAt).getTime() < 30 * 60 * 1000 : false;
+        // 卡住：最近一次提交未通过，且连续失败 ≥ 2 次或该节点已尝试 ≥ 3 次，并且发生在 14 天内。
+        // 进度低本身不算卡住（可能只是刚开始），避免把新生误判成需要干预。
+        const recentAttempts = repository.attemptsOfUser(userKey);
+        let consecutiveFails = 0;
+        for (const attempt of recentAttempts) {
+          if (attempt.done) break;
+          consecutiveFails += 1;
+        }
+        const latest = recentAttempts[0];
+        const latestRecent = latest ? Date.now() - new Date(latest.at).getTime() < 14 * 24 * 60 * 60 * 1000 : false;
+        const stuck = Boolean(
+          latest && !latest.done && latestRecent && (consecutiveFails >= 2 || (latest.tries ?? 0) >= 3),
+        );
 
         students.push({
           id: userKey,
@@ -1238,11 +2466,16 @@ export async function trainingRoutes(
           modules,
           attempts,
           hints,
+          resets,
           quizRight,
           quizTotal,
           pendingHandoffs,
           lastActiveAt,
-          status: active ? "online" : progress < 30 && attempts > 0 ? "stuck" : "idle",
+          // 在线与卡住并列输出：正在连续失败的学生既在线又卡住，前端不能互相覆盖。
+          status: active ? "online" : stuck ? "stuck" : "idle",
+          online: active,
+          stuck,
+          scored: hasScoreEvidence(scores),
           weakFields: [...weakFields.entries()]
             .map(([label, count]) => ({ label, count }))
             .sort((a, b) => b.count - a.count)
@@ -1251,11 +2484,12 @@ export async function trainingRoutes(
       }
     }
 
+    const metrics = scoreMetrics(students.map((item) => ({ overall: Number(item.score), scored: Boolean(item.scored) })));
     const summary = {
       students: students.length,
-      averageScore: students.length
-        ? Number((students.reduce((sum, item) => sum + Number(item.score), 0) / students.length).toFixed(1))
-        : 0,
+      scored: metrics.scored,
+      absent: metrics.absent,
+      averageScore: metrics.average,
       completionRate: students.length
         ? Math.round(students.reduce((sum, item) => sum + Number(item.progress), 0) / students.length)
         : 0,
@@ -1263,26 +2497,50 @@ export async function trainingRoutes(
       pendingHandoffs: students.reduce((sum, item) => sum + Number(item.pendingHandoffs), 0),
       submissions: students.reduce((sum, item) => sum + Number(item.attempts), 0),
       hints: students.reduce((sum, item) => sum + Number(item.hints), 0),
+      // 已办结节点的平均分：按办结节点数加权，只统计有办结的学生（总评含完成度，不能当节点分看）。
+      averageNodeScore: (() => {
+        const withDone = students.filter((item) => Number(item.doneNodes) > 0);
+        const doneTotal = withDone.reduce((sum, item) => sum + Number(item.doneNodes), 0);
+        return doneTotal
+          ? Math.round(withDone.reduce((sum, item) => sum + Number(item.avgNodeScore) * Number(item.doneNodes), 0) / doneTotal)
+          : 0;
+      })(),
     };
 
+    const studentIds = new Set(students.map((item) => String(item.id)));
     return {
       classes: classes.map((item) => ({ id: item.id, name: item.name })),
       students,
       summary,
-      notes: state.teachingNotes ?? [],
+      notes: repository.notesOf([...studentIds]),
     };
   });
 
   /** 教师反馈 / 辅导任务：写入真实学生的实训档案。 */
   app.post("/api/teacher/training/notes", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
-    const body = (request.body ?? {}) as { studentId?: string; kind?: string; message?: string };
-    const studentId = String(body.studentId ?? "");
-    const message = String(body.message ?? "").trim();
-    const kind: "feedback" | "coaching" = body.kind === "coaching" ? "coaching" : "feedback";
-    if (!studentId || message.length < 2) return reply.code(400).send({ message: "反馈内容无效" });
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    // 长度上限由契约统一约束（反馈 / 辅导任务正文 2—500 字），超长直接拒绝，不入库。
+    const parsed = createTeachingNoteSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "反馈内容无效", issues: parsed.error.issues });
+    const { studentId, kind, message } = parsed.data;
+    const body = (request.body ?? {}) as { target?: Partial<TrainingTarget> };
     const account = identity.findById(studentId);
     if (!account) return reply.code(404).send({ message: "学生不存在" });
+    if (!identity.canManageClass(request.user, account.classId)) {
+      return reply.code(403).send({ message: "无权管理该学生所在班级" });
+    }
+    // 跳转目标放在权限校验之后：越权请求先吃 403，不因参数不合法漏出 400。
+    const rawTarget = body.target;
+    const target = rawTarget
+      ? validateTrainingTarget({
+          moduleKey: rawTarget.moduleKey as TrainingModuleKey,
+          projectId: Number(rawTarget.projectId),
+          nodeIndex: Number(rawTarget.nodeIndex),
+        })
+      : null;
+    if (rawTarget && !target) {
+      return reply.code(400).send({ message: "跳转目标无效：项目不属于该模块或节点超出范围" });
+    }
     const note = {
       id: `note-${randomUUID().slice(0, 8)}`,
       studentId,
@@ -1291,23 +2549,30 @@ export async function trainingRoutes(
       kind,
       message,
       createdAt: new Date().toISOString(),
+      ...(target ? { target } : {}),
     };
-    await repository.mutate((draft) => {
-      draft.teachingNotes ??= [];
-      draft.teachingNotes.unshift(note);
+    repository.transaction(() => {
+      repository.addNote(note);
+      appendAudit(repository, {
+        actorId: request.user?.id ?? "",
+        actorName: request.user?.name ?? "教师",
+        actorRole: request.user?.role ?? "teacher",
+        action: kind === "coaching" ? "布置辅导任务" : "发送教师反馈",
+        classId: account.classId,
+        detail: `学生 ${account.userName}：${message.slice(0, 60)}`,
+      });
     });
     return { note };
   });
 
   app.get("/api/teacher/training/classes", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
     const identityState = identity.get();
-    const state = repository.get();
-    const classes = identity.listClasses().map((item) => {
+    const classes = identity.managedClasses(request.user).map((item) => {
       const students = Object.values(identityState.users).filter(
         (user) => !user.isDeleted && user.roleId === 4 && user.classId === item.id,
       );
-      const settings = settingsForClass(state, item.id);
+      const settings = settingsForClass(repository, item.id);
       const enabledModules = MODULES.filter((meta) => settings.modules[meta.key].enabled).length;
       return {
         ...item,
@@ -1320,28 +2585,28 @@ export async function trainingRoutes(
   });
 
   app.get("/api/teacher/training/settings", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
     const classId = Number((request.query as { classId?: string }).classId);
-    if (!Number.isInteger(classId)) return reply.code(400).send({ message: "班级参数无效" });
+    if (!guardTeacherClass(reply, request, identity, classId)) return;
     const classRecord = identity.classById(classId);
     if (!classRecord) return reply.code(404).send({ message: "班级不存在" });
-    return { classId, className: classRecord.name, settings: settingsForClass(repository.get(), classId) };
+    return { classId, className: classRecord.name, settings: settingsForClass(repository, classId) };
   });
 
   app.put("/api/teacher/training/settings", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    // 先判身份再校验参数：学生拿到的是 403，而不是「参数无效」这种误导性的 400。
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
     const parsed = teacherTrainingSettingsSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ message: "实训计划参数无效", issues: parsed.error.issues });
     }
     const { classId, settings } = parsed.data;
+    if (!guardTeacherClass(reply, request, identity, classId)) return;
     const classRecord = identity.classById(classId);
     if (!classRecord) return reply.code(404).send({ message: "班级不存在" });
 
-    const state = await repository.mutate((draft) => {
-      draft.classes ??= {};
-      draft.classes[String(classId)] = { ...settings, updatedAt: new Date().toISOString() };
-      appendAudit(draft, {
+    repository.transaction(() => {
+      repository.saveClassSettings(classId, { ...settings, updatedAt: new Date().toISOString() });
+      appendAudit(repository, {
         actorId: request.user?.id ?? "",
         actorName: request.user?.name ?? "教师",
         actorRole: request.user?.role ?? "teacher",
@@ -1350,73 +2615,250 @@ export async function trainingRoutes(
         detail: "模块启停、项目权限、案例套次与权重",
       });
     });
-    return { classId, className: classRecord.name, settings: settingsForClass(state, classId) };
+    return { classId, className: classRecord.name, settings: settingsForClass(repository, classId) };
   });
 
+  /**
+   * 班级成绩单：支持一次取多个班（classIds=1,2），均分与及格率由 scoreMetrics 统一计算，
+   * 前端只渲染；缺考（没有任何证据）的学生单独标记，不计入均分与及格率。
+   */
   app.get("/api/teacher/training/scores", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
-    const classId = Number((request.query as { classId?: string }).classId);
-    if (!Number.isInteger(classId)) return reply.code(400).send({ message: "班级参数无效" });
-    const classRecord = identity.classById(classId);
-    if (!classRecord) return reply.code(404).send({ message: "班级不存在" });
+    const query = request.query as { classId?: string; classIds?: string };
+    const raw = query.classIds ?? query.classId ?? "";
+    const classIds = [
+      ...new Set(
+        raw
+          .split(",")
+          .map((item) => Number(item.trim()))
+          .filter((item) => Number.isInteger(item) && item > 0),
+      ),
+    ];
+    if (!classIds.length) return reply.code(400).send({ message: "缺少班级" });
+    for (const classId of classIds) {
+      if (!guardTeacherClass(reply, request, identity, classId)) return;
+    }
 
-    const state = repository.get();
-    const settings = settingsForClass(state, classId);
-    const students = identity.listStudentsByClass(classId).map((account) => {
-      const user: User = {
-        id: account.userId,
-        name: account.userName,
-        role: "student",
-        username: account.studentId,
-        roleId: account.roleId,
+    const seen = new Set<string>();
+    const classes: Array<{ classId: number; className: string; moduleWeights: Record<string, number>; passLine: number }> = [];
+    const students: Array<{
+      userId: string;
+      name: string;
+      studentId: string;
+      classId: number;
+      className: string;
+      scores: TrainingProgressView;
+      scored: boolean;
+      passLine: number;
+    }> = [];
+    for (const classId of classIds) {
+      const classRecord = identity.classById(classId);
+      if (!classRecord) return reply.code(404).send({ message: "班级不存在" });
+      const settings = settingsForClass(repository, classId);
+      const passLine = DEFAULT_PASS_LINE;
+      classes.push({ classId, className: classRecord.name, moduleWeights: settings.moduleWeights, passLine });
+      for (const account of identity.listStudentsByClass(classId)) {
+        if (seen.has(account.studentId)) continue;
+        seen.add(account.studentId);
+        const user: User = {
+          id: account.userId,
+          name: account.userName,
+          role: "student",
+          username: account.studentId,
+          roleId: account.roleId,
+          studentId: account.studentId,
+          classId: account.classId,
+          className: account.className,
+          schoolId: account.schoolId,
+          schoolName: account.schoolName,
+          collegeId: account.collegeId,
+          majorId: account.majorId,
+        };
+        const scores = buildScores(repository, account.userId, user, classId);
+        students.push({
+          userId: account.userId,
+          name: account.userName,
+          studentId: account.studentId,
+          classId,
+          className: classRecord.name,
+          scores,
+          scored: hasScoreEvidence(scores),
+          passLine,
+        });
+      }
+    }
+    students.sort((left, right) => left.studentId.localeCompare(right.studentId));
+    const metrics = scoreMetrics(students.map((item) => ({ overall: item.scores.overall, scored: item.scored, passLine: item.passLine })));
+    const first = classes[0];
+    return {
+      classId: first.classId,
+      className: first.className,
+      moduleWeights: first.moduleWeights,
+      classIds,
+      classes,
+      students,
+      metrics,
+    };
+  });
+
+  /** 教师端：某学生有实训进度的项目清单（判分明细的入口）。 */
+  app.get("/api/teacher/training/students/:studentId/projects", async (request, reply) => {
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    const account = identity.findById(String((request.params as { studentId?: string }).studentId ?? ""));
+    if (!account || account.roleId !== 4) return reply.code(404).send({ message: "学生不存在" });
+    if (!guardTeacherClass(reply, request, identity, account.classId)) return;
+    const projects = repository.projectSummaries(account.userId).map((summary) => ({
+      moduleKey: summary.moduleKey,
+      projectId: summary.projectId,
+      projectName: findProject(summary.moduleKey, summary.projectId)?.name ?? `项目 ${summary.projectId}`,
+      caseNo: summary.caseNo,
+      nodeCount: summary.nodeCount,
+      doneNodes: summary.doneNodes,
+      updatedAt: summary.updatedAt,
+    }));
+    return {
+      student: {
+        userId: account.userId,
         studentId: account.studentId,
+        name: account.userName,
         classId: account.classId,
         className: account.className,
-        schoolId: account.schoolId,
-        schoolName: account.schoolName,
-        collegeId: account.collegeId,
-        majorId: account.majorId,
-      };
+      },
+      projects,
+    };
+  });
+
+  /**
+   * 教师端：某学生某项目各节点的判分明细。教师始终看全量信息——字段应有值、错因原文、
+   * 随堂检验的正确答案与解析都下发，供讲评与复核；学生端接口不含这些内容。
+   */
+  app.get("/api/teacher/training/students/:studentId/nodes", async (request, reply) => {
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    const account = identity.findById(String((request.params as { studentId?: string }).studentId ?? ""));
+    if (!account || account.roleId !== 4) return reply.code(404).send({ message: "学生不存在" });
+    if (!guardTeacherClass(reply, request, identity, account.classId)) return;
+    const query = request.query as { module?: string; projectId?: string; caseNo?: string };
+    const moduleKey = query.module as TrainingModuleKey;
+    if (!MODULES.some((meta) => meta.key === moduleKey)) return reply.code(400).send({ message: "模块无效" });
+    const projectId = Number(query.projectId);
+    const project = findProject(moduleKey, projectId);
+    if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+    const caseNo = Number(query.caseNo ?? 1);
+    if (caseNo !== 1 && caseNo !== 2 && caseNo !== 3) return reply.code(400).send({ message: "套次无效" });
+
+    const record = repository.project(account.userId, moduleKey, projectId, caseNo);
+    const roles = nodeRolesOf(moduleKey, projectId, caseNo);
+    const nodes = project.nodes.map((node, index) => {
+      const state = record?.nodes[index];
+      const spec = publicSpec(moduleKey, projectId, index, caseNo);
+      // 学生没交过的字段也给出应有值：讲评要能直接对照标准答案。
+      const answerKey = answerKeyOf(moduleKey, projectId, index, caseNo, record?.rt ?? {});
+      const fields = (spec?.fields ?? []).map((field) => {
+        const item = state?.records?.[field.key];
+        return {
+          key: field.key,
+          label: field.label,
+          submitted: Boolean(item),
+          got: item?.got ?? "",
+          ok: item?.ok ?? false,
+          score: item?.score ?? 0,
+          reason: item?.reason ?? "",
+          want: item?.want ?? answerKey[field.key] ?? "",
+          wrongs: item?.wrongs ?? 0,
+        };
+      });
+      const round = state?.quiz?.round ?? 0;
+      const quizCount = (quizOf(moduleKey, projectId, index, caseNo, round) ?? []).length;
+      const quiz = state?.quiz?.done
+        ? {
+            done: true,
+            right: state.quiz.right ?? 0,
+            total: state.quiz.total ?? quizCount,
+            score: state.quiz.score ?? 0,
+            round,
+            questions:
+              reviewQuiz({
+                moduleKey,
+                projectId,
+                nodeIndex: index,
+                caseNo,
+                picks: state.quiz.picks ?? {},
+                attempts: state.quiz.attempts ?? {},
+                round,
+              })?.questions ?? [],
+          }
+        : { done: false, right: 0, total: quizCount, score: 0, round, questions: [] };
       return {
-        userId: account.userId,
-        name: account.userName,
-        studentId: account.studentId,
-        scores: buildScores(state, account.userId, user, classId),
+        index,
+        name: node[0],
+        role: roles[index] ?? "",
+        done: Boolean(state?.done),
+        score: state?.score ?? 0,
+        tries: state?.tries ?? 0,
+        resets: state?.resets ?? 0,
+        hintFields: Object.keys(state?.hints ?? {}).map((key) => ({
+          key,
+          label: spec?.fields.find((field) => field.key === key)?.label ?? key,
+        })),
+        fields,
+        quiz,
       };
     });
-    const average = {
-      overall: students.length
-        ? Math.round(students.reduce((sum, student) => sum + student.scores.overall, 0) / students.length)
-        : 0,
-      modules: Object.fromEntries(
-        MODULES.map((meta) => [
-          meta.key,
-          students.length
-            ? Math.round(
-                students.reduce(
-                  (sum, student) => sum + (student.scores.modules.find((item) => item.moduleKey === meta.key)?.score ?? 0),
-                  0,
-                ) / students.length,
-              )
-            : 0,
-        ]),
-      ),
-    };
     return {
-      classId,
-      className: classRecord.name,
-      moduleWeights: settings.moduleWeights,
-      students,
-      average,
+      student: {
+        userId: account.userId,
+        studentId: account.studentId,
+        name: account.userName,
+        classId: account.classId,
+        className: account.className,
+      },
+      moduleKey,
+      projectId,
+      projectName: project.name,
+      caseNo,
+      nodes,
     };
   });
 
   app.get("/api/teacher/training/logs", async (request, reply) => {
-    if (!ensureTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
-    const classId = Number((request.query as { classId?: string }).classId);
-    const logs = (repository.get().auditLogs ?? []).filter(
-      (log) => !Number.isInteger(classId) || log.classId === classId,
-    );
-    return { logs };
+    if (!isTeacher(request)) return reply.code(403).send({ message: "需要教师权限" });
+    const query = request.query as { classId?: string; classIds?: string; action?: string; q?: string; page?: string; pageSize?: string };
+    const managed = new Set(identity.managedClassIds(request.user));
+    // 班级：一个（classId）或多个（classIds=101,102）；都不给时取全部授权班级 + 无班级归属的记录。
+    const requested: number[] = [];
+    const rawClasses = (query.classIds ?? query.classId ?? "").trim();
+    if (rawClasses) {
+      for (const token of rawClasses.split(",")) {
+        const classId = Number(token.trim());
+        if (!Number.isInteger(classId) || classId <= 0) return reply.code(400).send({ message: "班级参数无效" });
+        if (!requested.includes(classId)) requested.push(classId);
+      }
+    }
+    for (const classId of requested) {
+      if (!guardTeacherClass(reply, request, identity, classId)) return;
+    }
+    const logs =
+      requested.length === 0
+        ? repository.auditLogs({ managedClassIds: [...managed] })
+        : // 无班级归属的操作按班级查时也要看得见：教师只带本人的，管理员带全部。
+          repository.auditLogs({
+            classIds: requested,
+            includeUnscoped: true,
+            ...(request.user?.role === "admin" ? {} : { unscopedActorId: request.user?.id }),
+          });
+    // 动作下拉的候选来自整个范围（不受筛选与分页影响），否则翻页后下拉会越翻越少。
+    const actions = [...new Set(logs.map((log) => log.action))];
+    const action = (query.action ?? "").trim();
+    const keyword = (query.q ?? "").trim().toLowerCase();
+    const filtered = logs.filter((log) => {
+      if (action && log.action !== action) return false;
+      if (keyword && !`${log.actorName} ${log.action} ${log.detail ?? ""}`.toLowerCase().includes(keyword)) return false;
+      return true;
+    });
+    // 服务端分页：页码越界时停在最后一页，前端不用再处理空页。
+    const pageSize = Math.min(positiveInt(query.pageSize) ?? 10, AUDIT_LOG_LIMIT);
+    const total = filtered.length;
+    const page = Math.min(positiveInt(query.page) ?? 1, Math.max(1, Math.ceil(total / pageSize)));
+    const items = filtered.slice((page - 1) * pageSize, page * pageSize);
+    return { items, total, page, pageSize, actions, ...repository.auditLogRetention() };
   });
 }

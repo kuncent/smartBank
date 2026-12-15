@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import type { Role, Session } from "@smartbank/domain";
+import type { Session } from "@smartbank/domain";
 import { apiRequest } from "./api";
+import { clearTwinMode } from "../features/twin/mode";
 
 interface LoginInput {
   username?: string;
@@ -14,16 +15,9 @@ interface AuthContextValue {
   loading: boolean;
   login: (input: LoginInput) => Promise<void>;
   logout: () => Promise<void>;
-  switchRole: (role: Role) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const demoAccounts: Record<Role, LoginInput> = {
-  student: { username: "2023010101", password: "888888" },
-  teacher: { username: "T2023001", password: "888888" },
-  admin: { username: "admin", password: "888888" },
-};
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(() => {
@@ -47,6 +41,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const next = await apiRequest<Session>("/api/auth/login", { method: "POST", body: JSON.stringify(input) });
         localStorage.setItem("smartbank_token", next.token);
         localStorage.setItem("smartbank_session", JSON.stringify(next));
+        // 每次登录都重新选模式：上一次登录留下的选择不带进这一次。
+        clearTwinMode();
         setSession(next);
       } finally {
         setLoading(false);
@@ -56,16 +52,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await apiRequest("/api/auth/logout", { method: "POST" }).catch(() => undefined);
       localStorage.removeItem("smartbank_token");
       localStorage.removeItem("smartbank_session");
+      clearTwinMode();
       setSession(null);
-    },
-    switchRole: async (role) => {
-      const next = await apiRequest<Session>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify(demoAccounts[role]),
-      });
-      localStorage.setItem("smartbank_token", next.token);
-      localStorage.setItem("smartbank_session", JSON.stringify(next));
-      setSession(next);
     },
   }), [loading, session]);
 

@@ -146,6 +146,31 @@ const DOCS = {
       ['业务流水号', '#rt:seqNo', '登记日期', BIZDAY]
     ]
   },
+  fxAuthOut: {
+    org: ORG, en: 'FX AUTHENTICITY REVIEW', title: '汇出汇款外汇真实性审核单', seal: '审核专用章',
+    note: '付汇前须审核交易背景真实性：合同、发票、报关单等单证是否齐全且相互一致，企业是否在贸易外汇收支企业名录内。',
+    sign: ['国际业务员', '复核人'],
+    rows: [
+      ['合同号', '@contNo', '收款人', '@payee'],
+      ['汇款币种', '@remitCurrency', '汇款金额', '@remitAmount'],
+      ['交易背景单证', '@bgDocs'],
+      ['是否在名录内', '@inList', '单证是否一致', '@docConsist'],
+      ['审核结果', '@auditResult'],
+      ['真实性审核意见', '@fxAuthNote', '审核日期', BIZDAY]
+    ]
+  },
+  bopOut: {
+    org: ORG, en: 'BOP DECLARATION FOR OUTWARD PAYMENT', title: '境外汇款申报单', seal: '国际收支申报专用章',
+    note: '涉外付款须逐笔办理国际收支申报；交易编码按交易性质选择，申报金额与汇款金额一致，对手方国别按收款人所在国填写，附言须说明款项用途。',
+    sign: ['申报人签章', '经办柜员'],
+    rows: [
+      ['申报主体', '@declareName', '收款人', '@payee'],
+      ['收款银行代码', '@payeeBankCode', '对手方国别', '@counterCountry'],
+      ['交易编码', '@bopCode', '申报金额', '@declareAmt'],
+      ['申报币种', '@declareCurrency', '交易附言', '@declareNote'],
+      ['申报日期', BIZDAY, '—', '—']
+    ]
+  },
   remInNotice: {
     org: ORG, en: 'NOTICE OF WITHDRAWAL', title: '汇入汇款取款通知书', seal: '汇款业务专用章',
     note: '汇入款到账后通知收款人；解付方式按报文指示确定，无法解付的挂账处理。',
@@ -155,8 +180,9 @@ const DOCS = {
       ['汇款人', '@remitterName', '汇款人国别', '@remitterCountry'],
       ['汇款方式', '@remitWayIn', '汇款行', '@remitBank'],
       ['对公/对私', '@corpFlag', '处理方式', '@handleMode'],
-      ['收款人名址', '@payeeNameAddr', '客户签名', '@customerSign'],
-      ['入账账号', '#rt:account', '通知日期', BIZDAY]
+      ['收款人名址', '@payeeNameAddr', '收款人账号', '@payeeAcct'],
+      ['客户签名', '@customerSign', '入账账号', '#rt:account'],
+      ['通知日期', BIZDAY, '—', '—']
     ]
   },
   remInReceipt: {
@@ -180,8 +206,34 @@ const DOCS = {
     rows: [
       ['入账账号', '@creditAcct', '入账币种', '@creditCurrency'],
       ['入账金额', '@creditAmount', '起息日', '@valueDate'],
-      ['汇款人', '@remitterName', '入账日期', BIZDAY],
-      ['入账方式', '@creditMode', '业务流水号', '#rt:seqNo']
+      ['汇款人', '@remitterName', '是否申报', '@isDeclare'],
+      ['入账方式', '@creditMode', '入账日期', BIZDAY],
+      ['业务流水号', '#rt:seqNo', '—', '—']
+    ]
+  },
+  fxAuthIn: {
+    org: ORG, en: 'FX AUTHENTICITY REVIEW', title: '汇入汇款外汇真实性审核单', seal: '审核专用章',
+    note: '解付前须审核收汇真实性：收款人身份与账户资料是否一致，合同、发票、报关单等交易背景单证是否相符，收汇是否在账户收支范围内。',
+    sign: ['国际业务员', '复核人'],
+    rows: [
+      ['汇款人', '@remitterName', '汇款人国别', '@remitterCountry'],
+      ['汇入汇款币种', '@remitInCurrency', '汇入汇款金额', '@remitInAmount'],
+      ['交易背景单证', '@bgDocs'],
+      ['单证是否一致', '@docConsist', '收汇是否在账户收支范围内', '@scopeFit'],
+      ['审核结果', '@auditResult'],
+      ['真实性审核意见', '@fxAuthNote', '审核日期', BIZDAY]
+    ]
+  },
+  bopIn: {
+    org: ORG, en: 'BOP DECLARATION FOR INWARD RECEIPT', title: '涉外收入申报单', seal: '国际收支申报专用章',
+    note: '涉外收入须逐笔办理国际收支申报；申报主体为收款人，交易编码按交易性质选择，申报金额与汇入金额一致，对手方国别按汇款人所在国填写。',
+    sign: ['申报人签章', '经办柜员'],
+    rows: [
+      ['申报主体', '@declareName', '汇款人', '@remitterName'],
+      ['汇款银行代码', '@remitBank', '对手方国别', '@counterCountry'],
+      ['交易编码', '@bopCode', '申报金额', '@declareAmt'],
+      ['申报币种', '@declareCurrency', '交易附言', '@declareNote'],
+      ['申报日期', BIZDAY, '—', '—']
     ]
   },
   refundApply: {
@@ -459,6 +511,7 @@ const DOCS = {
     note: '开证申请须列明受益人、金额、有效期、装运期与单据要求；信用证条款须与合同一致。',
     sign: ['申请人签章', '经办柜员'],
     rows: [
+      ['信用证号', '@lcNo', '合同号', '@contNo'],
       ['申请人', '@applicant', '申请人名址', '@applicantAddr'],
       ['受益人', '@beneName', '受益人名址', '@beneAddrLc'],
       ['信用证币别', '@lcCurrency', '信用证金额', '@lcAmount'],
@@ -468,9 +521,10 @@ const DOCS = {
       ['分批发运', '@partialShip', '转运', '@tranship'],
       ['装运港', '@loadingPort', '到货港', '@destPort'],
       ['货物描述', '@goodsDescLc'],
+      ['单据要求', '@docReq'],
       ['价格条款', '@priceClause', '附加条款', '@addTerms'],
       ['保证金账号', '@marginAcct', '保证金比例', '@marginRatio'],
-      ['扣费账户', '@feeAcct', '合同号', '@contNo']
+      ['扣费账户', '@feeAcct', '—', '—']
     ]
   },
   lcAudit: {
@@ -478,10 +532,11 @@ const DOCS = {
     note: '审核开证额度、保证金比例与条款完整性；未经审核不得开立信用证。',
     sign: ['国际业务员', '复核人'],
     rows: [
-      ['申请人', '@applicant', '信用证金额', '@lcAmount'],
-      ['保证金比例', '@marginRatio', '保证方式', '@guaranteeMode'],
-      ['审核结果', '@auditResult', '审核意见', '@auditNote'],
-      ['审核日期', BIZDAY, '业务流水号', '#rt:seqNo']
+      ['信用证号', '@lcNo', '申请人', '@applicant'],
+      ['信用证金额', '@lcAmount', '保证金比例', '@marginRatio'],
+      ['保证方式', '@guaranteeMode', '审核结果', '@auditResult'],
+      ['审核意见', '@auditNote', '审核日期', BIZDAY],
+      ['业务流水号', '#rt:seqNo', '—', '—']
     ]
   },
   lcIssue: {
@@ -491,12 +546,16 @@ const DOCS = {
     rows: [
       ['信用证号', '@lcNo', '开证日期', '@issueDate'],
       ['申请人', '@applicant', '受益人', '@beneName'],
+      ['申请人名址', '@applicantAddr', '受益人名址', '@beneAddrLc'],
       ['信用证币别', '@lcCurrency', '信用证金额', '@lcAmount'],
       ['信用证类型', '@lcType', '开证方式', '@issueMode'],
       ['信用证有效期', '@expiryDate', '到期地点', '@expiryPlace'],
       ['最晚装运日', '@latestShip', '交单截止日', '@presentExpiry'],
       ['装运港', '@loadingPort', '到货港', '@destPort'],
       ['分批发运', '@partialAllow', '转运', '@transhipAllow'],
+      ['货物描述', '@goodsDescLc'],
+      ['单据要求', '@docReq'],
+      ['附加条款', '@addTerms'],
       ['通知行', '@advisingBank', '通知行名址', '@advisingBankAddr'],
       ['受益人所在地', '@benePlace', '是否为额度开证', '@lcNature']
     ]
@@ -522,6 +581,18 @@ const DOCS = {
       ['单据金额', '@billAmt', '币种', '@billCurrency'],
       ['单据种类数', '@docCount', '随附单据', '@docNames'],
       ['交单行代码', '@presentBank', '业务流水号', '#rt:seqNo']
+    ]
+  },
+  importCheck: {
+    org: ORG, en: 'IMPORT DOCUMENT CHECK', title: '进口审单记录', seal: '审核专用章',
+    note: '审单坚持单证一致、单单一致；不符点须一次列明。开证行须在交单次日起五个银行工作日内提出不符点，逾期视为接受。',
+    sign: ['审单员', '复核人'],
+    rows: [
+      ['信用证号', '@lcNo', '交单行代码', '@presentBank'],
+      ['单据金额', '@billAmt', '币种', '@billCurrency'],
+      ['单据种类数', '@docCount', '随附单据', '@docNames'],
+      ['不符点', '@discrepancy', '审单结论', '@auditResult'],
+      ['审单意见', '@importCheckNote', '审单日期', BIZDAY]
     ]
   },
   payAccept: {
@@ -561,9 +632,11 @@ const DOCS = {
     sign: ['经办柜员', '复核人'],
     rows: [
       ['信用证号', '@lcNo', '开证日期', '@issueDate'],
+      ['申请人', '@applicant', '受益人', '@beneName'],
       ['开证行', '@issuingBank', '开证行名址', '@issuingBankAddr'],
       ['信用证币别', '@lcCurrency', '信用证金额', '@lcAmount'],
       ['信用证类型', '@lcType', '即期/远期', '@sightUsance'],
+      ['信用证有效期', '@expiryDate', '到期地点', '@expiryPlace'],
       ['最晚装运日', '@latestShip', '交单截止日', '@presentExpiry'],
       ['通知行', '@advisingBank', '是否为压印核符', '@pressCheck']
     ]

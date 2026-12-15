@@ -1,0 +1,975 @@
+/* ============================================================================
+   实训中心（与关卡列表合并页）：v9 外壳里的页面专属样式。
+   关卡区（面包屑 / 搜索 / 关卡行 / 节点列表）在 ../twin/counter-training.css。
+   类名一律带 hb- 前缀，避免与 global.css 的历史类名冲突。
+   ========================================================================== */
+
+/* 提示条吸顶：内容区自己定高不滚动，窄屏整页滚动时提示仍然看得见。 */
+.hb-alerts {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.hb-alerts .v9-alert {
+  margin: 0;
+}
+
+.hb-alerts .v9-alert svg {
+  flex: none;
+}
+
+/* 指标卡的图标瓦片：比通用尺寸略大，但不再是最高的那一档（高度要让给关卡区）。 */
+.hb-kpis .v9-tile {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+}
+
+.hb-kpis .v9-tile svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* 说明文字允许折到两行：单行省略会把「当前职位」「同名同类型节点只计一次」这些关键信息截掉。 */
+.hb-kpis .v9-kpi .v9-nt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+/* 指标卡里的「重新加载」：行内文字按钮。 */
+.hb-inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v9-teal-3);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 搜索框的「清空」：有搜索词时才出现，一键回到全部关卡。 */
+.hb-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(12, 29, 48, 0.08);
+  color: var(--v9-ink-3);
+  cursor: pointer;
+}
+
+.hb-clear:hover {
+  background: rgba(12, 29, 48, 0.16);
+  color: var(--ink);
+}
+
+.hb-clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* 步骤编号圆点：业务领域层用。 */
+.hb-no {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 12px var(--v9-num);
+  font-style: normal;
+  color: #fff;
+  background: var(--v9-grad);
+}
+
+/* ---------- 主体：单张白色圆角容器，业务领域层横贯两区 ---------- */
+.hb-main.v9-card {
+  /* 业务选择区列宽与轮盘宽度：整块收窄，把页面宽度让给关卡卡片。 */
+  --hb-zone: 380px;
+  --hb-wheel: 330px;
+  /* 轮盘区的固定占高：领域条 + 上下内边距 + 标题 + 两行回显 + 三格条。
+     轮盘按剩下的高度收放，所以这里每一项都要和下面各自的样式对得上。 */
+  --hb-ringbar: 52px;
+  --hb-wz-pad-t: 14px;
+  --hb-wz-pad-b: 12px;
+  --hb-title: 28px;
+  --hb-echo-h: 42px;
+  --hb-echo-m: 4px;
+  --hb-echo-li: 20px;
+  --hb-cases-h: 46px;
+  --hb-cases-m: 6px;
+  /* 轮盘盒上沿（内边距 + 标题）与轮盘区自身的固定占高：轮盘尺寸与连接区定位都按它们算。 */
+  --hb-wz-top: calc(var(--hb-wz-pad-t) + var(--hb-title));
+  --hb-wz-chrome: calc(
+    var(--hb-wz-top) + var(--hb-wz-pad-b) + var(--hb-echo-h) + var(--hb-echo-m) + var(--hb-cases-h) + var(--hb-cases-m)
+  );
+  --hb-chrome: calc(var(--hb-ringbar) + var(--hb-wz-chrome));
+  /* 轮盘下限：再矮也不把轮盘压到标题与三格条上（放不下时轮盘区自己滚动）。 */
+  --hb-wheel-min: 260px;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--hb-zone) minmax(0, 1fr);
+  grid-template-rows: var(--hb-ringbar) minmax(0, 1fr);
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ≥1181px：面板高度确定，按面板高度算轮盘尺寸——窗口再矮，轮盘与下方三格条也不会被裁。 */
+@media (min-width: 1181px) {
+  .hb-main.v9-card {
+    /* 面板做尺寸容器：轮盘按可用高度收放，放不下时轮盘区自己滚动。 */
+    container-type: size;
+    /* 轮盘区给轮盘留的高度 = 面板高 − 轮盘区的全部固定占高（领域条 / 内边距 / 标题 / 回显 / 三格条）。 */
+    --hb-room: calc(100cqh - var(--hb-chrome));
+    --hb-wheel: max(var(--hb-wheel-min), min(330px, calc(var(--hb-room) * 440 / 424)));
+  }
+}
+
+.hb-main.v9-card:hover {
+  box-shadow: var(--v9-shadow);
+}
+
+.hb-ringbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 12px 0 20px;
+  background: #eef4fa;
+  border-bottom: 1px solid var(--v9-line-2);
+}
+
+/* 标签落在轮盘区上方：宽度加上间距与内边距正好等于轮盘区列宽，页签与关卡列表左对齐。 */
+.hb-ringlab {
+  flex: none;
+  width: calc(var(--hb-zone) - 24px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--v9-ink-2);
+  white-space: nowrap;
+}
+
+.hb-ringlab small {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v9-ink-3);
+}
+
+.hb-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 22px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hb-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.hb-dtab {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: 600 13px var(--v9-sans);
+  color: var(--v9-ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.3s, color 0.3s, box-shadow 0.3s;
+}
+
+.hb-dtab i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c, #8aaac5);
+  transition: background 0.3s;
+}
+
+.hb-dtab b {
+  font: 600 12px var(--v9-num);
+  color: var(--v9-ink-3);
+  transition: color 0.3s;
+}
+
+.hb-dtab:hover {
+  background: #fff;
+  color: var(--v9-teal-3);
+}
+
+.hb-dtab.is-hot {
+  background: #fff;
+  color: var(--v9-teal-3);
+  box-shadow: inset 0 0 0 1.5px rgba(46, 143, 214, 0.6);
+}
+
+.hb-dtab.is-active {
+  background: var(--v9-grad);
+  color: #fff;
+  box-shadow: 0 8px 16px -10px rgba(10, 111, 179, 0.9);
+}
+
+.hb-dtab.is-active b {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.hb-dtab.is-active i {
+  background: #fff;
+}
+
+/* ---------- 选择轮盘区 ---------- */
+.hb-wheelzone {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--hb-wz-pad-t) 20px var(--hb-wz-pad-b);
+  border-right: 1px solid var(--v9-line-2);
+  /* 很淡的冰蓝底：与右侧白色关卡区分开，伸进轮盘区的连接件（节点与丝线）才看得清。 */
+  background: #f1f7fd;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.hb-wheelzone .v9-hd {
+  flex: none;
+  height: var(--hb-title);
+}
+
+.hb-wheelzone .v9-hd .v9-pill {
+  margin-left: auto;
+}
+
+.hb-wheelbox {
+  flex: 1 1 auto;
+  /* 不让轮盘区把轮盘压扁：放不下时轮盘区自己滚动，轮盘不会压到标题与三格条上。 */
+  min-height: calc(var(--hb-wheel) * 424 / 440);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 轮盘按可用宽度等比缩放：宽高比与 SVG 一致，中心圆盘才对得上。 */
+.hb-wheelbox .v9-wheel {
+  flex: none;
+  width: min(var(--hb-wheel), 100%);
+  height: auto;
+  aspect-ratio: 440 / 424;
+  margin: 0;
+}
+
+/* ---------- 套次进度：轮盘下方的三格紧凑条（教学 / 练习 / 考试） ---------- */
+.hb-cases {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  height: var(--hb-cases-h);
+  margin-top: var(--hb-cases-m);
+}
+
+/* 未选中格更安静：半透明白底、字重与数值色降一档，把注意力留给轮盘与选中格。 */
+.hb-case {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 5px 5px 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 0 0 1px var(--v9-line-2);
+  overflow: hidden;
+  /* 只动 transform / opacity / box-shadow；底色、字重与文字色直接切换，不做补间。 */
+  transition: transform 0.3s var(--v9-ease), box-shadow 0.3s var(--v9-ease);
+}
+
+/* 顶部强调线：压在格子顶边、不占布局高度，只有选中格显形。 */
+.hb-case::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--v9-grad);
+  opacity: 0;
+  transition: opacity 0.3s var(--v9-ease);
+}
+
+/* 悬停未选中格：底色提亮、描边带一点蓝，不浮起。 */
+.hb-case:hover:not(.is-active) {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(46, 143, 214, 0.3);
+}
+
+/* 三格是按钮：抹掉按钮默认外观，沿用原来的卡片样式。 */
+button.hb-case {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.hb-case:focus-visible {
+  outline: 2px solid rgba(46, 143, 214, 0.55);
+  outline-offset: 1px;
+}
+
+/* 未开放套次：灰化降透明度，悬停不再提亮；点击只给提示，不出选中态。 */
+.hb-case.is-closed {
+  cursor: not-allowed;
+  opacity: 0.55;
+  filter: grayscale(0.7);
+}
+
+.hb-case.is-closed:hover:not(.is-active) {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 0 0 1px var(--v9-line-2);
+}
+
+/* 轮盘上未开放的套次段：底色与文字已由 v9.css 置灰，这里再降一档透明度，让「未开放」一眼可辨。 */
+.v9-wheel .v9-seg.is-disabled {
+  opacity: 0.55;
+}
+
+/* 选中格：轻微浮起 + 柔和投影 + 顶部强调线；三格仍等宽等高，抬起只走 transform。 */
+.hb-case.is-active {
+  background: #fff;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px rgba(46, 143, 214, 0.38),
+    0 10px 16px -12px rgba(10, 111, 179, 0.6),
+    0 2px 4px rgba(10, 74, 120, 0.06);
+}
+
+.hb-case.is-active::before {
+  opacity: 1;
+}
+
+.hb-case-hd,
+.hb-case-ft {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* 第一行：短名称 + 权重；窄轮盘区里放得下整词，不出现省略号。 */
+.hb-case-hd b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--v9-ink-2);
+}
+
+.hb-case-hd em {
+  margin-left: auto;
+  font: 600 11px/16px var(--v9-num);
+  font-style: normal;
+  color: var(--v9-ink-3);
+}
+
+/* 第二行：已办结 x/y · 得分（没有分数就显示「—」）；留足三位数分数的余量。 */
+.hb-case-ft {
+  gap: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--v9-ink-3);
+}
+
+.hb-case-ft > b {
+  margin-left: auto;
+  font: 600 11px/14px var(--v9-num);
+  color: var(--v9-ink-2);
+}
+
+.hb-case-ft > b::before {
+  content: "·";
+  font-weight: 400;
+  color: var(--v9-ink-4);
+}
+
+/* 选中格：名称加重，权重与得分换成品牌色。 */
+.hb-case.is-active .hb-case-hd b {
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.hb-case.is-active .hb-case-hd em,
+.hb-case.is-active .hb-case-ft > b {
+  font-weight: 700;
+  color: var(--v9-teal-3);
+}
+
+/* 细进度条：贴着格子底边，与案例套次环同为绿色调。 */
+.hb-case-bar {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: #e1ebf5;
+  overflow: hidden;
+}
+
+.hb-case-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(118deg, #2a9d74, #3fbf8f);
+}
+
+/* ---------- 选中项回显：轮盘下方的两行紧凑回显，一行一项 ---------- */
+.hb-echo {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: var(--hb-echo-h);
+  margin: var(--hb-echo-m) 0 0;
+  padding: 0;
+  border-top: 0;
+  list-style: none;
+}
+
+.hb-echo li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--hb-echo-li);
+  margin: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: var(--hb-echo-li);
+  white-space: nowrap;
+  transition: background 0.3s;
+}
+
+.hb-echo li.is-hot {
+  background: #e2eef9;
+}
+
+.hb-echo li span {
+  width: auto;
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+.hb-echo li b {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hb-echo li em {
+  margin: 0;
+  font: 600 12px/var(--hb-echo-li) var(--v9-num);
+  font-style: normal;
+  color: var(--v9-ink-2);
+}
+
+/* 「·」只做视觉停顿，不进读屏。 */
+.hb-echo li b::before,
+.hb-echo li em::before {
+  content: "·";
+  margin: 0 5px 0 1px;
+  font-weight: 400;
+  color: var(--v9-ink-4);
+}
+
+/* 选中项前面的色点：与对应环同色。 */
+.hb-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--v9-grad);
+}
+
+.hb-dot.is-green {
+  background: linear-gradient(118deg, #2a9d74, #3fbf8f);
+}
+
+/* ---------- 连接区：花括号把轮盘右侧括起来，尖角指向关卡区 ---------- */
+.hb-link {
+  position: absolute;
+  /* 与轮盘的 SVG 同盒同坐标（viewBox 440×424）：括号两臂才能贴着外环选中扇形的上下两端。 */
+  left: calc(20px - var(--hb-zone) + (var(--hb-zone) - 40px - var(--hb-wheel)) / 2);
+  /* 竖直方向跟着轮盘走：轮盘盒上沿 = 轮盘区上内边距 + 标题，轮盘盒中心 = 关卡区高的一半 − 轮盘区其余占高的一半；
+     轮盘盒放不下整只轮盘时退回上沿（轮盘区自己滚动），两臂仍然贴着外环。 */
+  top: calc(
+    var(--hb-wz-top) + max(calc(50% - var(--hb-wz-chrome) / 2), calc(var(--hb-wheel) * 0.4818)) - var(--hb-wheel) * 0.4818
+  );
+  width: var(--hb-wheel);
+  height: calc(var(--hb-wheel) * 424 / 440);
+  display: none;
+  pointer-events: none;
+  /* 节点色调：默认跟内环蓝；悬停外环时切到绿。 */
+  --hb-link-tone: #1f7fc8;
+}
+
+/* 窄屏上下排时关卡区不在轮盘右侧，连接区收起来。 */
+@media (min-width: 1181px) {
+  .hb-link {
+    display: block;
+  }
+}
+
+.hb-link svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* 月牙形连接区：括号两臂与轮盘外弧之间，向轮盘一侧淡出。 */
+.hb-crescent {
+  transition: opacity 0.35s;
+}
+
+/* 括号两臂：上臂外环绿（套次）、下臂内环蓝（模块）；靠近轮盘处淡、靠近尖角处实。 */
+.hb-arm {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.8;
+  transition: opacity 0.35s, stroke-width 0.35s;
+}
+
+/* 光点：沿两臂向尖角缓慢流动；静态（动画全停）时停在路径外，不留残影。 */
+.hb-spark {
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 12 600;
+  stroke-dashoffset: -320;
+  opacity: 0;
+}
+
+.hb-spark.is-green {
+  animation: hb-spark 2.6s linear infinite;
+}
+
+.hb-spark.is-blue {
+  animation: hb-spark 3.2s linear infinite -1.4s;
+}
+
+@keyframes hb-spark {
+  0% {
+    stroke-dashoffset: 16;
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: -300;
+    opacity: 0;
+  }
+}
+
+/* 切换时的光脉冲：更亮更长的一截，沿对应那一臂汇向尖角再冲进关卡区，只播一次。 */
+.hb-pulse {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 44 800;
+  stroke-dashoffset: 60;
+  opacity: 0;
+  animation: hb-pulse 0.55s var(--v9-ease) 0.08s 1 both;
+}
+
+@keyframes hb-pulse {
+  0% {
+    stroke-dashoffset: 60;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -330;
+    opacity: 0;
+  }
+}
+
+/* 切换时尖角节点荡开的涟漪：外扩淡出，只播一次。 */
+.hb-ripple {
+  fill: none;
+  stroke: var(--hb-link-tone);
+  stroke-width: 2;
+  transform-origin: 482px 224px;
+  opacity: 0;
+  animation: hb-ripple 0.62s var(--v9-ease) 1 both;
+}
+
+@keyframes hb-ripple {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.7);
+    opacity: 0;
+  }
+}
+
+/* 尖角处的节点：外圈细环 + 实心内芯 + 一层很淡的光晕。 */
+.hb-node-halo {
+  fill: var(--hb-link-tone);
+  opacity: 0.12;
+  transition: fill 0.35s, opacity 0.35s;
+}
+
+.hb-node-ring {
+  fill: #fff;
+  stroke: var(--hb-link-tone);
+  stroke-width: 2;
+  transition: stroke 0.35s;
+}
+
+.hb-node-core {
+  fill: var(--hb-link-tone);
+  transition: fill 0.35s;
+}
+
+/* 悬停某一段：对应色调的那一臂与节点提亮，另一臂安静。 */
+.hb-link.is-cases {
+  --hb-link-tone: #2a9d74;
+}
+
+.hb-link.is-cases .hb-arm.is-green,
+.hb-link.is-mods .hb-arm.is-blue {
+  opacity: 1;
+  stroke-width: 2.6;
+}
+
+.hb-link.is-cases .hb-arm.is-blue,
+.hb-link.is-mods .hb-arm.is-green {
+  opacity: 0.25;
+}
+
+.hb-link.is-cases .hb-spark.is-blue,
+.hb-link.is-mods .hb-spark.is-green {
+  animation: none;
+}
+
+.hb-link.is-cases .hb-node-halo,
+.hb-link.is-mods .hb-node-halo {
+  opacity: 0.22;
+}
+
+/* ---------- 岗位接力单：嵌在关卡区里，待办不藏在列表底下 ---------- */
+.hb-handoffs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hb-handoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--v9-line-2);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.hb-handoff b {
+  display: block;
+  font-size: 14px;
+}
+
+.hb-handoff small {
+  display: block;
+  margin-top: 2px;
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.hb-handoff-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+/* 「查看全部」：接力单超过一屏时展开剩余的单。 */
+.hb-more {
+  display: block;
+  width: 100%;
+  height: 34px;
+  margin-top: 10px;
+  border: 1px dashed #cfdcec;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--v9-teal-3);
+  font: 600 13px var(--v9-sans);
+  cursor: pointer;
+}
+
+.hb-more:hover {
+  border-color: var(--v9-teal);
+  background: #f4f8fc;
+}
+
+/* ---------- 窄屏：轮盘区与关卡区上下排 ---------- */
+@media (max-width: 1180px) {
+  .hb-main.v9-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+  }
+
+  .hb-ringbar {
+    grid-column: 1;
+    grid-row: 1;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .hb-ringlab {
+    width: auto;
+  }
+
+  .hb-tabs {
+    flex: 1 1 100%;
+    padding-left: 0;
+  }
+
+  .hb-wheelzone {
+    grid-column: 1;
+    grid-row: 2;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--v9-line-2);
+  }
+
+  .hb-wheelbox {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .hb-handoff {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ---------- 矮屏第一档（≤820px）：笔记本视口——收紧轮盘区占高，轮盘按剩下的高度收放 ---------- */
+@media (max-height: 820px) and (min-width: 1181px) {
+  .hb-main.v9-card {
+    --hb-ringbar: 46px;
+    --hb-wz-pad-t: 10px;
+    --hb-wz-pad-b: 8px;
+    --hb-title: 24px;
+    --hb-echo-h: 36px;
+    --hb-echo-li: 17px;
+    --hb-cases-h: 44px;
+    --hb-cases-m: 4px;
+    --hb-wheel-min: 230px;
+  }
+
+  /* 标题按 24px 收：v9-hd 自带 28px 下限，字号也要跟着降，否则文字会压到轮盘上。 */
+  .hb-wheelzone .v9-hd {
+    min-height: 0;
+  }
+
+  .hb-wheelzone .v9-hd > b {
+    font-size: 17px;
+    line-height: 1.4;
+  }
+}
+
+/* ---------- 矮屏第二档（≤700px）：13 寸本再开缩放后的视口——再收一档，轮盘下限放到 200px ---------- */
+@media (max-height: 700px) and (min-width: 1181px) {
+  .hb-main.v9-card {
+    --hb-ringbar: 42px;
+    --hb-wz-pad-t: 8px;
+    --hb-wz-pad-b: 6px;
+    --hb-title: 22px;
+    --hb-echo-h: 32px;
+    --hb-echo-li: 15px;
+    --hb-cases-h: 44px;
+    --hb-cases-m: 3px;
+    --hb-wheel-min: 200px;
+  }
+
+  .hb-wheelzone .v9-hd > b {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+
+  .hb-kpis .v9-kpi {
+    padding: 8px 16px;
+  }
+
+  .hb-kpis .v9-kpi .v9-nt {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .hb-kpis .v9-tile {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+  }
+
+  .hb-kpis .v9-tile svg {
+    width: 21px;
+    height: 21px;
+  }
+
+  .hb-kpis .v9-kpi .v9-val b {
+    font-size: 22px;
+  }
+}
+
+/* ---------- 矮屏 + 窄屏（上下堆叠）：轮盘收一档，首屏能看到整只轮盘 ---------- */
+@media (max-height: 700px) and (max-width: 1180px) {
+  .hb-main.v9-card {
+    --hb-wheel: 280px;
+    --hb-wz-pad-t: 10px;
+    --hb-wz-pad-b: 8px;
+    --hb-title: 24px;
+    --hb-echo-h: 36px;
+    --hb-echo-li: 17px;
+    --hb-cases-h: 44px;
+    --hb-cases-m: 4px;
+  }
+
+  .hb-wheelzone .v9-hd {
+    min-height: 0;
+  }
+
+  .hb-wheelzone .v9-hd > b {
+    font-size: 17px;
+    line-height: 1.4;
+  }
+
+  .hb-kpis .v9-kpi {
+    padding: 10px 16px;
+  }
+
+  .hb-kpis .v9-tile {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+  }
+
+  .hb-kpis .v9-tile svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* ---------- 冷启动：确认进入后的即时反馈层（外观与实训页的 .cp-opening 一致） ----------
+   实训页代码块没到之前 hub 还停在屏幕上，这一层在点击同帧罩上、实训页接上后撤掉。
+   整层不做淡入：反馈必须和点击同帧出现，进度感只交给转圈与进度条。 */
+
+.hb-opening {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483001;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 20, 34, 0.46);
+  backdrop-filter: blur(3px);
+}
+
+.hb-opening-box {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-width: 260px;
+  padding: 18px 26px 16px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--v9-shadow-2);
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.hb-opening-spin {
+  width: 26px;
+  height: 26px;
+  border: 3px solid rgba(46, 143, 214, 0.18);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: hb-opening-spin 0.8s linear infinite;
+}
+
+.hb-opening-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(46, 143, 214, 0.14);
+  overflow: hidden;
+}
+
+.hb-opening-bar i {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: hb-opening-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes hb-opening-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hb-opening-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}

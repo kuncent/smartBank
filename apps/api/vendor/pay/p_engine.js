@@ -202,7 +202,7 @@ const BUILD = {
       ['acct.pwd', '支取密码', 'pwd', '客户自设 6 位数字密码。'],
       ['same:acct.pwd', '确认支取密码', 'pwd2', '再次录入同一密码，两次须一致。']
     ],
-    prod: (rt, c) => { rt.account = pick(c, rt, 'acct.account'); rt.acctStatus = '账户已开立'; }
+    prod: rt => { rt.account = pick(c, rt, 'acct.account'); rt.acctStatus = '账户已开立'; }
   }),
   depP: c => ({
     d: 'depP', r: '临柜柜员',
@@ -215,18 +215,18 @@ const BUILD = {
       ['cust.name', '户名', 'text', '与客户档案姓名一致。'],
       ['acct.voucherNo', '凭证号码', 'text', '取该凭证号段内的号码，8 位数字。', RE.voucher8]
     ],
-    prod: (rt, c) => { rt.balance = fmt(num(pick(c, rt, 'acct.depAmt'))); rt.acctStatus = '已存款'; }
+    prod: rt => { rt.balance = fmt(num(pick(c, rt, 'acct.depAmt'))); rt.acctStatus = '已存款'; }
   }),
   custC: (c, opt) => {
     const CK = CORP_SIDE(opt);
     return {
       d: 'custC', r: '临柜柜员',
-      rules: ['公司客户证件号码即主证件号码，组织机构代码证为 74 开头 8 位数字。', '法人标志为「是」时须录入法人姓名与其身份证件号码，且须与证件一致。', '注册资本按登记证件金额填写；注册国家、登记币种按原文枚举选择。'],
+      rules: ['公司客户主证件号码按客户提交的登记证件原件逐位录入；组织机构代码证在本系统按 74 开头 8 位数字校验。', '法人标志为「是」时须录入法人姓名与其身份证件号码，且须与证件一致。', '注册资本按登记证件金额填写；注册国家、登记币种按原文枚举选择。'],
       f: [
         [CK + '.name', '中文名称', 'text', '与营业执照登记名称逐字一致。'],
         [CK + '.custType', '客户类型', 'select', '按登记证件类型选择。', OPT.custType],
         [CK + '.certType', '主证件类型', 'select', '按客户提交的登记证件选择。', OPT.certTypeC],
-        [CK + '.certNo', '主证件号码', 'text', '组织机构代码证为 74 开头 8 位数字。', RE.certNo],
+        [CK + '.certNo', '主证件号码', 'text', '按主证件原件逐位录入，组织机构代码证为 74 开头 8 位数字。', RE.certNo],
         [CK + '.issueOrg', '发证机关', 'text', '按登记证件发证机关填写。'],
         [CK + '.validFrom', '有效开始日', 'date', '按登记证件有效期起始日填写。'],
         [CK + '.validTo', '有效终止日', 'date', '按登记证件有效期截止日填写。'],
@@ -248,20 +248,21 @@ const BUILD = {
     const A = ACC_SIDE(opt);
     return {
       d: 'openC', r: '临柜柜员',
-      rules: ['开户须先取得客户号，客户号取上一节点「公司客户信息建立」生成值。', '基本存款账户只能开立一个；登记证为 J 加 13 位数字。', '开户提交后经授权柜员复核并打印开户通知书。'],
+      rules: ['开户须先取得客户号，客户号取上一节点「公司客户信息建立」生成值。', '基本存款账户只能开立一个；登记证（开户许可证核准号）按人民银行核发的证件录入，本系统按 J 加 13 位数字校验。', '开户提交后经授权柜员复核并打印开户通知书。'],
       f: [
         ['rt.customerNo', '客户号', 'text', '取该公司客户信息建立节点生成的客户号。'],
         [A + '.acctNature', '账户性质', 'select', '基本户用于日常转账收付与现金存取。', OPT.acctNatureC],
-        [A + '.regNo', '登记证', 'text', 'J 加 13 位数字，共 14 位。', RE.regNo],
+        [A + '.regNo', '登记证', 'text', '按人民银行核发的开户许可证核准号录入，J 加 13 位数字，共 14 位。', RE.regNo],
         [A + '.bank', '开户行', 'text', '本行开户网点行名。'],
         [A + '.depAmt', '开户金额', 'num', '开户时存入的备付资金。', RE.money],
-        ['rt.account', '账号', 'text', '开户办结后由系统生成。', null, 'newAcct']
+        [A + '.account', '账号', 'text', '本笔开立的账号，按案例「账户要素」录入；开户办结后该账号记入本笔记账数据，供后续节点引用。', null, 'newAcct']
       ],
-      prod: (rt, c2) => { rt.account = pick(c2, rt, A + '.account'); rt.acctStatus = '账户已开立'; }
+      prod: rt => { rt.account = pick(c, rt, A + '.account'); rt.acctStatus = '账户已开立'; }
     };
   },
   depC: (c, opt) => {
     const A = ACC_SIDE(opt);
+    const CK = CORP_SIDE(opt);
     return {
       d: 'depC', r: '临柜柜员',
       rules: ['凭证种类按实际提交的存款凭证选择（现金存款单或进账单）。', '凭证号码 8 位；单笔金额上限 69,999,999 元。', '存款须经授权，存款后核对账户余额。'],
@@ -271,22 +272,23 @@ const BUILD = {
         [A + '.voucherNo', '凭证号码', 'text', '8 位数字。', RE.voucher8],
         [A + '.depAmt', '存款金额', 'num', '按案例存款金额填写。', RE.money],
         [A + '.bank', '开户行', 'text', '与开户登记一致。'],
-        ['corp.name', '存款人名称', 'text', '按客户档案中文名称填写。', null, 'depName'],
+        [CK + '.name', '存款人名称', 'text', '按本笔存款账户所属单位的中文名称填写。', null, 'depName'],
         [(c) => '人民币', '币种', 'select', '本笔为人民币存款。', CUR, 'depCur', '节点业务类型']
       ],
-      prod: (rt, c2) => { rt.balance = fmt(num(pick(c2, rt, A + '.depAmt'))); rt.acctStatus = '已存款'; }
+      prod: rt => { rt.balance = fmt(num(pick(c, rt, A + '.depAmt'))); rt.acctStatus = '已存款'; }
     };
   },
 
   /* —— 票据签发 —— */
   baOpen: c => ({
     d: 'baOpen', r: '临柜柜员',
-    rules: ['银行承兑汇票须约定缴存保证金比例，出票人须在本行开立基本存款账户。', '出票日期与到期日期按约定期限顺推（本笔 6 个月），二者须与申请书一致。', '票据号码 8 位；出票行地址按案例填写。'],
+    rules: ['银行承兑汇票须有真实贸易背景（购销合同、发票）并约定缴存保证金比例，出票人须在承兑行开立存款账户。', '出票日期与到期日期按约定期限顺推（本笔 6 个月，纸质商业汇票最长期限 6 个月），二者须与申请书一致。', '票据号码 8 位；出票行地址按案例填写。'],
     f: [
       ['biz.txType', '交易类型', 'select', '同一银行系统内结算选本行交易。', OPT.txType],
       ...fDrawHead(c),
       ['bill.drawAddr', '出票行地址', 'text', '按案例「票据要素」填写。'],
       ...fPayeeHead(),
+      ['bill.contractNo', '合同编号', 'text', '按贸易背景对应的购销合同编号填写。'],
       ...fBillCore(c, OPT.billTypeBA, true, true)
 
     ],
@@ -294,19 +296,20 @@ const BUILD = {
   }),
   bcOpen: c => ({
     d: 'bcOpen', r: '临柜柜员',
-    rules: ['商业承兑汇票由出票人签发并承兑，付款人即出票人，无保证金栏。', '跨行交易须录入收款人行名；到期日按约定期限顺推（本笔 3 个月）。', '票据号码 8 位，出票行地址按案例填写。'],
+    rules: ['商业承兑汇票由出票人签发、付款人承兑；本笔出票人即付款人，由出票人签发并承兑，银行不承担付款责任，无保证金栏。', '跨行交易须录入收款人行名；到期日按约定期限顺推（本笔 3 个月，纸质商业汇票最长期限 6 个月）。', '票据号码 8 位，出票行地址按案例填写。'],
     f: [
       ['biz.txType', '交易类型', 'select', '收款人在其他银行开户选跨行交易。', OPT.txType],
       ...fDrawHead(c),
       ['bill.drawAddr', '出票行地址', 'text', '按案例「票据要素」填写。'],
       ...fPayeeHead(),
+      ['bill.contractNo', '合同编号', 'text', '按贸易背景对应的购销合同编号填写。'],
       ...fBillCore(c, OPT.billTypeBC, true, false)
     ],
     prod: rt => { rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); rt.origSeq = rt.seqNo; rt.billCount = String((num(rt.billCount) || 0) + 1); rt.lossStatus = '票据已签发'; }
   }),
   brOpen: c => ({
     d: 'brOpen', r: '临柜柜员',
-    rules: ['本票区分现金本票与转账本票，现金本票须注明「现金」字样。', '本票由出票行签发，无异地出票行地址栏。', '到期日按约定期限顺推（本笔 1 个月）；现金本票不得转让。'],
+    rules: ['本票区分现金本票与转账本票，现金本票须注明「现金」字样，且申请人与收款人须均为个人；向单位付款的应开转账本票。', '本票由出票行签发，无异地出票行地址栏。', '本票为见票即付票据，提示付款期限自出票日起最长 2 个月（本笔约定 1 个月）；现金本票不得转让。'],
     f: [
       ['biz.txType', '交易类型', 'select', '收款人在其他银行开户选跨行交易。', OPT.txType],
       [DRAW_PATH(c), '出票人账号', 'text', '出票人（申请人）在本行开立的活期结算账号。'],
@@ -319,7 +322,7 @@ const BUILD = {
   }),
   bdOpen: c => ({
     d: 'bdOpen', r: '临柜柜员',
-    rules: ['银行汇票区分现金汇票与转账汇票，现金汇票须注明「现金」字样。', '出票金额、出票日期、到期日期不得涂改。', '到期日按约定期限顺推（本笔 1 个月），是否转让按案例约定。'],
+    rules: ['银行汇票区分现金汇票与转账汇票，现金汇票须注明「现金」字样，且申请人与收款人须均为个人。', '票据金额、出票日期、到期日期与收款人名称不得更改，更改的票据无效。', '银行汇票提示付款期限自出票日起 1 个月；是否转让按案例约定。'],
     f: [
       ['biz.txType', '交易类型', 'select', '收款人在其他银行开户选跨行交易。', OPT.txType],
       [DRAW_PATH(c), '出票人账号', 'text', '出票人（申请人）在本行开立的活期结算账号。'],
@@ -332,32 +335,33 @@ const BUILD = {
   }),
   chequeSell: c => ({
     d: 'chequeSell', r: '临柜柜员',
-    rules: ['支票出售只登记票据号段与购票单位，不录金额；金额在兑付环节录入。', '转账支票用于账户间划转，现金支票用于支取现金。', '支票提示付款期限为 10 日，出售时登记到期日期。'],
+    rules: ['支票出售只登记票据号段（起止号码）与购票单位，不录金额；金额在兑付环节录入。', '转账支票用于账户间划转，现金支票用于支取现金。', '支票为见票即付票据，提示付款期限自出票日起 10 日；本节点登记的到期日期按提示付款期限届满日填写。'],
     f: [
       ['biz.txType', '交易类型', 'select', '同一银行系统内结算选本行交易。', OPT.txType],
       [DRAW_PATH(c), '出票人账号', 'text', '购票单位在本行开立的活期结算账号。'],
       ['corp.name', '出票人名称', 'text', '与客户档案名称一致。', null, 'drawName', '客户档案'],
       ['corp.bank', '出票人行名', 'text', '购票单位开户行。', null, 'drawBank', '客户档案'],
       ['bill.type', '票据类型', 'select', '按购买品种选择。', OPT.billTypeCK],
-      ['bill.no', '票据号码', 'text', '8 位票据号，逐位录入。', RE.billNo],
+      ['bill.no', '票据号码', 'text', '登记号段起号，8 位票据号，逐位录入。', RE.billNo],
+      ['bill.noEnd', '票据止号', 'text', '登记号段止号；单张领用时与起号相同，8 位数字。', RE.billNo],
       [APP_ID_TYPE(c), '申请人证件类型', 'select', '按购票单位提交的证件选择。', OPT.appIdType],
       [APP_ID_NO(c), '证件号码', 'text', '公司法人的身份证号，取自公司客户档案。', null, 'appIdNo', '客户档案'],
       ['bill.issueDate', '出票日期', 'date', '按案例出票日期填写。'],
-      ['bill.dueDate', '到期日期', 'date', '按案例选择的期限填写，须晚于出票日期。', RE.dueAfterIssue],
+      ['bill.dueDate', '到期日期', 'date', '按提示付款期限（自出票日起 10 日）届满日填写，须晚于出票日期。', RE.dueAfterIssue],
       ['bill.currency', '币种', 'select', '本币业务选人民币。', CUR]
     ],
     prod: rt => { rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); rt.origSeq = rt.seqNo; rt.billsSold = String((num(rt.billsSold) || 0) + 1); rt.lossStatus = '支票已出售'; }
   }),
   baPay: c => ({
-    d: 'baPay', r: '临柜柜员',
-    rules: ['兑付由收款人开户行办理，须录入出票人名称、出票人行名与出票行地址。', '票据要素须与票据实物逐项核对，金额与保证金比例不得错录。', '兑付提交后生成业务顺序号，供委托收款发出登记引用。'],
+    d: 'baPay', r: '承兑行临柜柜员',
+    rules: ['本节点由承兑行（付款行）办理：收款人开户行受理委托收款并提示付款后，承兑行审核出票人名称、出票人行名、出票行地址与票据要素，到期由承兑行付款。', '票据要素须与票据实物逐项核对，背书须连续，金额与到期日期不得错录。', '兑付提交后生成业务顺序号，供收款行办理委托收款入账登记时引用。'],
     f: [
-      ['biz.txType', '交易类型', 'select', '出票人在其他银行开户选跨行交易。', OPT.txType],
+      ['biz.txType', '交易类型', 'select', '收款人在其他银行开户选跨行交易。', OPT.txType],
       [DRAW_PATH(c), '出票人账号', 'text', '出票人在其开户行开立的账号。', null, 'drawAcct'],
       ['corp.name', '出票人名称', 'text', '与出票人单位名称一致。', null, 'drawName', '客户档案'],
-      ['corp.bank', '出票人行名', 'text', '出票人开户行行名。', null, 'drawBank', '客户档案'],
+      ['corp.bank', '出票人行名', 'text', '出票人开户行行名，即本节点办理兑付的承兑行。', null, 'drawBank', '客户档案'],
       ['bill.drawAddr', '出票行地址', 'text', '按案例「票据要素」填写。'],
-      [PEER_PATH, '收款人账号', 'text', '收款人（本行客户）账号，取自账户要素。', null, 'payeeAcct'],
+      [PEER_PATH, '收款人账号', 'text', '收款人在其开户行开立的账号，取自账户要素。', null, 'payeeAcct'],
       ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
       ...fBillCore(c, OPT.billTypeBA, true, true)
     ],
@@ -365,11 +369,12 @@ const BUILD = {
   }),
   chequePay: c => ({
     d: 'chequePay', r: '临柜柜员',
-    rules: ['兑付须核对出票人账号、票据号码与金额，三者须与出售登记一致。', '收款人账号、户名、开户行须与进账单一致后方可入账。', '支票金额不得超过出票人账户余额，不足支付的按退票处理。'],
+    rules: ['兑付须核对出票人账号、票据号码、金额与出票日期，出票日期须在提示付款期限（自出票日起 10 日）内。', '收款人账号、户名、开户行须与进账单一致，并核验预留印鉴与背书连续性后方可入账。', '支票金额不得超过出票人账户余额，不足支付的按退票处理。'],
     f: [
-      ['rt.seqNo', '业务顺序号', 'text', '取「银行支票出售」节点生成的业务顺序号。'],
+      ['rt.seqNo', '业务顺序号', 'text', '取上一节点办结后生成的业务顺序号，照抄右栏「本笔记账数据」（本行直接兑付的取「银行支票出售」节点，交换提回后兑付的取「同城交换提回借方登记」节点）。'],
       [DRAW_PATH(c), '出票人账号', 'text', '与出售登记一致。'],
       ['bill.no', '票据号码', 'text', '与出售登记的票据号码一致。', RE.billNo],
+      ['bill.issueDate', '出票日期', 'date', '与支票记载的出票日期一致，据以判断提示付款期限。'],
       [PEER_PATH, '收款人账号', 'text', '收款人在其开户行开立的账号。'],
       ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
       ['corp2.bank', '收款人行名', 'text', '收款人开户行行名。', null, 'payeeBank', '客户档案'],
@@ -381,11 +386,11 @@ const BUILD = {
   /* —— 挂失止付 / 解挂 —— */
   billLoss: c => ({
     d: 'billLoss', r: '临柜柜员',
-    rules: ['挂失止付须由失票人提交书面通知并签章，注明票据种类、号码、金额与出票日期。', '业务顺序号取「已开票」状态的原业务顺序号，不得取挂失环节的顺序号。', '银行受理后暂停支付，挂失期间票据不得兑付。'],
+    rules: ['挂失止付须由失票人提交书面通知并签章，注明票据种类、号码、金额、出票日期以及票据丧失的时间、地点与原因。', '业务顺序号取「已开票」状态的原业务顺序号，不得取挂失环节的顺序号。', '银行受理后暂停支付，挂失期间票据不得兑付。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取开票节点生成的业务顺序号（形如 PS+8 位日期+3 位序号）。', RE.seqNo],
-      ['proc.lossName', '挂失人名', 'text', '失票单位的经办人姓名。'],
-      ['proc.lossIdType', '挂失人证件类型', 'select', '按挂失人提交的证件选择。', OPT.appIdType],
+      ['proc.lossName', '挂失人名', 'text', '失票人姓名；单位票据为失票单位的经办人姓名。'],
+      ['proc.lossIdType', '挂失人证件类型', 'select', '按挂失人提交的证件选择，取值口径与客户档案证件类型一致。', OPT.appIdType],
       ['proc.lossIdNo', '挂失人证件号码', 'text', '按挂失人证件逐位录入。'],
       ['proc.phone', '联系电话', 'text', '11 位手机号，本笔为 183 开头。', RE.phone],
       ['proc.addr', '联系地址', 'text', '按案例联系地址填写。']
@@ -393,7 +398,9 @@ const BUILD = {
       ['bill.type', '票据类型', 'select', '与票据实物一致。', OPT.billTypeAll],
       ['bill.no', '票据号码', 'text', '与票据实物一致，8 位。', RE.billNo],
       ['bill.amount', '票据金额', 'num', '与票据金额一致。', RE.money],
+      ['bill.issueDate', '出票日期', 'date', '与票据记载的出票日期一致。'],
       ['bill.dueDate', '到期日期', 'date', '与票据记载的到期日一致。'],
+      ['proc.lossDate', '丧失时间', 'date', '按案例票据丧失的时间填写，须不晚于挂失受理日。'],
       ['proc.lossReason', '挂失原因', 'text', '按案例填写，如「票据丢失」。']
     ],
     prod: rt => { rt.lossStatus = '已挂失止付'; rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); }
@@ -488,15 +495,36 @@ const BUILD = {
     ],
     prod: rt => { rt.lossStatus = '已核销'; }
   }),
+  erAccept: c => ({
+    d: 'erAccept', r: '临柜柜员',
+    rules: ['本节点由收款人开户行办理：受理持票人提交的票据及委托收款凭证，须审核票据真实、要素完整、背书连续，并与委托收款凭证记载逐项一致。', '受理登记提交后生成业务顺序号，供「委托收款发出登记」节点引用。', '票据未到期、要素不符或委托收款凭证填写不全的不得受理。'],
+    f: [
+      ['biz.txType', '交易类型', 'select', '出票人在其他银行开户选跨行交易。', OPT.txType],
+      ['bill.type', '票据类型', 'select', '按持票人提交的票据实物选择。', OPT.billTypeAll],
+      ['bill.no', '票据号码', 'text', '与票据实物一致，8 位。', RE.billNo],
+      ['bill.issueDate', '出票日期', 'date', '与票据记载的出票日期一致。'],
+      ['bill.dueDate', '到期日期', 'date', '与票据记载的到期日一致；未到期不得提前提示付款。'],
+      ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
+      ['bill.amount', '金额', 'num', '与票据金额一致。', RE.money],
+      [DRAW_PATH(c), '出票人账号', 'text', '出票人在其开户行开立的账号。', null, 'drawAcct'],
+      ['corp.name', '出票人名称', 'text', '与票据记载的出票人名称一致。', null, 'drawName', '客户档案'],
+      ['corp.bank', '出票人行名', 'text', '出票人开户行行名，即提示付款的对象行（承兑行）。', null, 'drawBank', '客户档案'],
+      [PEER_PATH, '收款人账号', 'text', '收款人（委托收款申请人）在本行开立的账号。', null, 'payeeAcct'],
+      ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
+      ['corp2.bank', '收款人行名', 'text', '收款人开户行行名，本节点由收款人开户行办理。', null, 'payeeBank', '客户档案'],
+      ['biz.payMode', '划款方式', 'select', '按与付款行约定的清算通道选择。', OPT.payMode]
+    ],
+    prod: rt => { rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); rt.origSeq = rt.seqNo; rt.lossStatus = '已受理登记'; }
+  }),
   erSendReg: c => ({
     d: 'erSendReg', r: '临柜柜员',
-    rules: ['收款人开户行受理委托收款后登记发出，须核对票据号码与金额。', '业务顺序号取「已兑付」状态的票据顺序号。', '发出后由付款人开户行办理付款，逾期未收到款项须发出查询。'],
+    rules: ['收款人开户行受理委托收款后登记发出，向承兑行（付款行）提示付款，须核对票据号码与金额。', '业务顺序号取「已受理」状态的受理登记顺序号。', '发出后由付款人开户行办理付款，逾期未收到款项须发出查询。'],
     f: [
-      ['rt.seqNo', '业务顺序号', 'text', '取银行承兑汇票兑付节点生成的业务顺序号。', RE.seqNo],
+      ['rt.seqNo', '业务顺序号', 'text', '取委托收款受理登记节点生成的业务顺序号。', RE.seqNo],
       ['bill.no', '票据号码', 'text', '与票据实物一致。', RE.billNo],
       ['bill.amount', '金额', 'num', '与票据金额一致。', RE.money]
 ,
-      ['rt.origSeq', '原业务顺序号', 'text', '取兑付节点生成的业务顺序号。', RE.seqNo],
+      ['rt.origSeq', '原业务顺序号', 'text', '取委托收款受理登记节点生成的业务顺序号。', RE.seqNo],
       [PEER_PATH, '收款人账号', 'text', '收款人在其开户行开立的账号。', null, 'payeeAcct'],
       ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
       ['bill.type', '票据类型', 'select', '与票据实物一致。', OPT.billTypeAll],
@@ -506,9 +534,9 @@ const BUILD = {
   }),
   erInReg: c => ({
     d: 'erInReg', r: '临柜柜员',
-    rules: ['入账登记须确认付款人已付款，并登记划款方式。', '业务顺序号取「已发出」状态的发出登记顺序号。', '同城票据交换的款项按交换场次入账，人行支付系统按报文入账。'],
+    rules: ['入账登记由收款人开户行办理，须确认付款人（承兑行）已付款，并登记划款方式。', '业务顺序号取上一环节（承兑行兑付）生成的业务顺序号，据以确认款项已收妥。', '同城票据交换的款项按交换场次入账，人行支付系统按报文入账。'],
     f: [
-      ['rt.seqNo', '业务顺序号', 'text', '取委托收款发出登记节点生成的业务顺序号。', RE.seqNo],
+      ['rt.seqNo', '业务顺序号', 'text', '取上一节点「银行承兑汇票兑付」生成的业务顺序号。', RE.seqNo],
       ['biz.payFlag', '是否付款', 'select', '款项已收妥的选择是。', OPT.payFlag],
       ['biz.payMode', '划款方式', 'select', '与兑付环节一致。', OPT.payMode]
 ,
@@ -540,11 +568,11 @@ const BUILD = {
   /* —— 托收承付 —— */
   crRecv: c => ({
     d: 'crRecv', r: '临柜柜员',
-    rules: ['承付接收登记须核对票据与托收凭证、鉴别真伪。', '原业务顺序号取「已开票」状态的银行汇票顺序号。', '确认本行票据后登记，待到期日办理承付。'],
+    rules: ['托收承付是收款人根据购销合同发货后，委托开户行向付款人收取货款的结算方式，付款人开户行按验单付款或验货付款办理承付。', '接收登记须核对托收承付凭证与购销合同、发货凭证等依据；本案例按教材原文以银行汇票要素作为托收凭证的记载内容。', '原业务顺序号取「已开票」状态的银行汇票顺序号；确认要素齐备后登记，待承付期办理承付。'],
     f: [
       ['rt.origSeq', '原业务顺序号', 'text', '取银行汇票开票节点生成的业务顺序号。', RE.seqNo],
-      ['bill.no', '票据号码', 'text', '与票据实物一致。', RE.billNo],
-      ['bill.amount', '金额', 'num', '与票据金额一致。', RE.money],
+      ['bill.no', '票据号码', 'text', '与托收凭证记载的票据号码一致。', RE.billNo],
+      ['bill.amount', '金额', 'num', '与托收凭证记载的金额一致。', RE.money],
       ['biz.txType', '交易类型', 'select', '按出票人开户行是否本行选择。', OPT.txType],
       [DRAW_PATH(c), '付款人账号', 'text', '出票人（付款人）在本行开立的账号。', null, 'payerAcct'],
       ['corp.name', '付款人名称', 'text', '与付款人单位名称一致。', null, 'payerName', '客户档案'],
@@ -556,7 +584,7 @@ const BUILD = {
   }),
   crPayReg: c => ({
     d: 'crPayReg', r: '临柜柜员',
-    rules: ['承付付款须明确是否付款与划款方式，同城票据交换须录入对方交换号。', '业务顺序号取承付接收登记节点生成值。', '登记后进入复核，复核通过后款项划出。'],
+    rules: ['承付付款须明确是否付款与划款方式，同城票据交换须录入对方交换号。', '业务顺序号取承付接收登记节点生成值，原业务顺序号取开票节点生成值。', '登记后进入复核，复核通过后款项划出。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取承付接收登记节点生成的业务顺序号。', RE.seqNo],
       ['rt.origSeq', '原业务顺序号', 'text', '取开票节点生成的业务顺序号。', RE.seqNo],
@@ -571,17 +599,17 @@ const BUILD = {
   }),
   crPayAudit: c => ({
     d: 'crPayAudit', r: '复核柜员',
-    rules: ['复核须核对出票人、收款人、票据要素与金额，确认承付后款项划出。', '业务顺序号取承付付款登记节点，原业务顺序号与开票登记节点填入同一值。', '不得重复付款；发现要素不符须退回登记环节。'],
+    rules: ['复核须核对付款人、收款人、托收凭证要素与金额，确认承付后款项划出。', '本环节「业务顺序号」与「原业务顺序号」均取承付付款登记节点生成值，便于与登记环节勾对。', '不得重复付款；发现要素不符须退回登记环节。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取承付付款登记节点生成的业务顺序号。', RE.seqNo],
-      ['rt.seqNo', '原业务顺序号', 'text', '按要求与原业务顺序号栏目填入同一值。', RE.seqNo, 'origSeq'],
+      ['rt.seqNo', '原业务顺序号', 'text', '按要求与业务顺序号栏目填入同一值（均取承付付款登记节点生成值）。', RE.seqNo, 'origSeq'],
       ['biz.txType', '交易类型', 'select', '与开票环节一致。', OPT.txType],
       [DRAW_PATH(c), '付款人账号', 'text', '出票人（付款人）账号。'],
       [PEER_PATH, '收款人账号', 'text', '收款人在其开户行的账号。'],
       ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
       ['biz.oppExch', '对方交换号', 'text', '与付款登记一致。', RE.exchNo],
       ['corp2.bank', '收款人行名', 'text', '收款人开户行行名。', null, 'payeeBank', '客户档案'],
-      ['bill.type', '票据类型', 'select', '按票据实物选择。', OPT.billTypeAll],
+      ['bill.type', '票据类型', 'select', '按托收凭证记载的票据种类选择。', OPT.billTypeAll],
       ['bill.no', '票据号码', 'text', '与票据实物一致。', RE.billNo],
       [APP_ID_TYPE(c), '申请人证件类型', 'select', '按出票人法人证件选择。', OPT.appIdType],
       ['corp.legalIdNo', '证件号码', 'text', '出票人法人的身份证号。', null, 'appIdNo', '客户档案'],
@@ -601,6 +629,7 @@ const BUILD = {
     f: [
       ['biz.txType', '交易类型', 'select', '同一金融机构内结算选本行交易。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '4 位交换区域号码。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '按交换所当日场次选择。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '付款人（出票人）在本行开立的账号。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '9 位交换号，按案例填写。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '收款人在其开户行的账号。'],
@@ -614,11 +643,12 @@ const BUILD = {
   }),
   ldOutAudit: c => ({
     d: 'ldOutAudit', r: '复核柜员',
-    rules: ['复核提出借方登记要素，确认交换号、票据号码与金额无误。', '业务顺序号取提出借方登记节点生成值。', '复核通过后提交人行票据交换所，不得修改已提出数据。'],
+    rules: ['复核提出借方登记要素，确认交换区域、交换场次、交换号、票据号码与金额无误。', '业务顺序号取提出借方登记节点生成值。', '复核通过后提交人行票据交换所，不得修改已提出数据。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提出借方登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与登记环节一致。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '与登记环节一致。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '与登记环节一致。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '与登记环节一致。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '与登记环节一致。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '与登记环节一致。'],
@@ -636,6 +666,7 @@ const BUILD = {
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提出借方复核节点生成的业务顺序号。', RE.seqNo],
       ['bill.no', '票据号码', 'text', '与交换清单一致。', RE.billNo],
+      ['biz.exchSession', '交换场次', 'select', '与提出行交换清单记载的场次一致。', OPT.exchSession],
       ['bill.amount', '金额', 'num', '与交换清单一致。', RE.money],
       ['bill.type', '票据类型', 'select', '按交换清单记载的票据种类选择。', OPT.billTypeAll],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
@@ -652,6 +683,7 @@ const BUILD = {
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提回借方登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与提出环节一致。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '与提出环节一致。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '与提出环节一致。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '与提出环节一致。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '与提出环节一致。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '与提出环节一致。'],
@@ -670,11 +702,12 @@ const BUILD = {
     f: [
       ['biz.txType', '交易类型', 'select', '同一金融机构内结算选本行交易。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '4 位交换区域号码。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '按交换所当日场次选择。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '付款人在本行开立的账号。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '9 位交换号。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '收款人在其开户行的账号。'],
       ['biz.payeeExch', '收款人交换号', 'text', '9 位交换号。', RE.exchNo],
-      ['bill.type', '票据类型', 'select', '按原文该步骤选择「其他」。', OPT.billTypeAll],
+      ['bill.type', '票据类型', 'select', '按付款凭证记载的票据种类选择，本笔为转账支票。', OPT.billTypeAll],
       ['bill.no', '票据号码', 'text', '与票据实物一致。', RE.billNo],
       ['bill.amount', '金额', 'num', '与票据金额一致。', RE.money],
       ['bill.issueDate', '出票日期', 'date', '与票据记载一致。']
@@ -688,6 +721,7 @@ const BUILD = {
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提出贷方登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与登记环节一致。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '与登记环节一致。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '与登记环节一致。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '与登记环节一致。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '与登记环节一致。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '与登记环节一致。'],
@@ -705,6 +739,7 @@ const BUILD = {
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提出贷方复核节点生成的业务顺序号。', RE.seqNo],
       ['bill.no', '票据号码', 'text', '与交换清单一致。', RE.billNo],
+      ['biz.exchSession', '交换场次', 'select', '与提出行交换清单记载的场次一致。', OPT.exchSession],
       ['bill.amount', '金额', 'num', '与交换清单一致。', RE.money],
       ['bill.type', '票据类型', 'select', '按交换清单记载的票据种类选择。', OPT.billTypeAll],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
@@ -721,11 +756,12 @@ const BUILD = {
       ['rt.seqNo', '业务顺序号', 'text', '取同城交换提回贷方登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与提出环节一致。', OPT.txType],
       ['biz.exchArea', '交换区域', 'text', '与提出环节一致。', RE.exchArea],
+      ['biz.exchSession', '交换场次', 'select', '与提出环节一致。', OPT.exchSession],
       [DRAW_PATH(c), '付款人账号', 'text', '与提出环节一致。', null, 'payerAcct', '账户要素'],
       ['biz.payerExch', '付款人交换号', 'text', '与提出环节一致。', RE.exchNo],
       [PEER_PATH, '收款人账号', 'text', '与提出环节一致。'],
       ['biz.payeeExch', '收款人交换号', 'text', '与提出环节一致。', RE.exchNo],
-      ['bill.type', '票据类型', 'select', '按原文该步骤选择「银行支票」。', OPT.billTypeAll],
+      ['bill.type', '票据类型', 'select', '与提出环节一致，本笔为转账支票。', OPT.billTypeAll],
       ['bill.no', '票据号码', 'text', '与提出环节一致。', RE.billNo],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
       ['bill.amount', '金额', 'num', '与提出环节一致。', RE.money],
@@ -736,30 +772,31 @@ const BUILD = {
 
   /* —— 资金汇划 —— */
   msgInReg: c => ({
-    d: 'msgInReg', r: '临柜柜员',
-    rules: ['来账登记须核对报文性质、收付款人联行号与金额。', '联行号为 10 位，收付款行名须与联行号一一对应。', '登记后进入复核，复核通过后入账。'],
+    d: 'msgInReg', r: '收款行临柜柜员',
+    rules: ['本节点由收款人开户行办理：收到付款行发来的汇划报文后登记，须核对报文性质、收付款人联行号、金额与汇款用途。', '联行号为 10 位，收付款行名须与联行号一一对应。', '登记后进入复核，复核通过后入账。'],
     f: [
       ['biz.txType', '交易类型', 'select', '跨系统汇划选跨行交易。', OPT.txType],
       ['biz.reportType', '报文性质', 'select', '正常汇划选正常报文。', OPT.reportType],
       [DRAW_PATH(c), '付款人账号', 'text', '付款人在其开户行开立的账号。', null, 'payerAcct', '账户要素'],
       ['corp.name', '付款人名称', 'text', '与付款人单位名称一致。', null, 'payerName', '客户档案'],
       ['corp.bankNo', '付款人联行号', 'text', '10 位联行号，须与付款人行名对应。', RE.bankNo, 'payerBankNo'],
-      ['corp.bank', '付款人行名', 'text', '付款人开户行行名。', null, 'payerBank', '客户档案'],
-      [PEER_PATH, '收款人账号', 'text', '收款人在其开户行开立的账号。'],
+      ['corp.bank', '付款人行名', 'text', '付款人开户行行名，即发出报文的付款行。', null, 'payerBank', '客户档案'],
+      [PEER_PATH, '收款人账号', 'text', '收款人在本行开立的账号，须与本行账户信息一致。'],
       ['corp2.name', '收款人名称', 'text', '与收款人单位名称一致。', null, 'payeeName', '客户档案'],
-      ['corp2.bank', '收款人行名', 'text', '收款人开户行行名。', null, 'payeeBank', '客户档案'],
+      ['corp2.bank', '收款人行名', 'text', '收款人开户行行名，本节点由收款人开户行办理。', null, 'payeeBank', '客户档案'],
       ['corp2.bankNo', '收款人联行号', 'text', '10 位联行号，与付款人联行号不同。', RE.bankNo, 'payeeBankNo'],
       ['bill.type', '票据类型', 'select', '资金汇划按结算方式选择。', OPT.remitType],
       ['biz.voucherNo', '凭证号码', 'text', '8 位电汇凭证号。', RE.voucher8],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
       ['bill.amount', '金额', 'num', '与汇划金额一致。', RE.money],
-      ['bill.issueDate', '出票日期', 'date', '按案例出票日期填写。']
+      ['biz.purpose', '汇款用途', 'text', '按汇划凭证记载的用途填写，如「货款」。'],
+      ['bill.issueDate', '汇款日期', 'date', '按案例汇款日期填写。']
     ],
     prod: rt => { rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); rt.lossStatus = '已登记来账'; }
   }),
   msgInAudit: c => ({
-    d: 'msgInAudit', r: '复核柜员',
-    rules: ['来账复核须逐项核对收付款人账号、名称、联行号与金额。', '业务顺序号取来账登记节点生成值。', '核对无误后入账；报文性质为退汇报文的按退回处理。'],
+    d: 'msgInAudit', r: '收款行复核柜员',
+    rules: ['本节点由收款人开户行复核岗办理：逐项核对收付款人账号、名称、联行号、金额与汇款用途。', '业务顺序号取来账登记节点生成值。', '核对无误后入账；报文性质为退汇报文的按退回处理。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取来账登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与登记环节一致。', OPT.txType],
@@ -775,13 +812,14 @@ const BUILD = {
       ['bill.type', '票据类型', 'select', '与登记环节一致。', OPT.remitType],
       ['biz.inVoucherNo', '凭证号码', 'text', '收款行收到的来报报文号，8 位。', RE.voucher8],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
-      ['bill.amount', '金额', 'num', '与登记环节一致。', RE.money]
+      ['bill.amount', '金额', 'num', '与登记环节一致。', RE.money],
+      ['biz.purpose', '汇款用途', 'text', '与登记环节一致。']
     ],
     prod: rt => { rt.lossStatus = '来账已入账'; }
   }),
   msgOutReg: c => ({
     d: 'msgOutReg', r: '临柜柜员',
-    rules: ['往账登记由付款人开户行发起，须录入付款人联行号与收款人联行号。', '凭证号码取电汇凭证号，8 位。', '登记后进入复核，复核通过后报文发出。'],
+    rules: ['本节点由付款人开户行（本行）发起，须录入付款人联行号、收款人联行号与汇款用途。', '凭证号码取电汇凭证号，8 位。', '登记后进入复核，复核通过后报文发出，收款行收到报文后办理来账登记。'],
     f: [
       ['biz.txType', '交易类型', 'select', '跨系统汇划选跨行交易。', OPT.txType],
       ['biz.reportType', '报文性质', 'select', '正常汇划选正常报文。', OPT.reportType],
@@ -794,13 +832,14 @@ const BUILD = {
       ['bill.type', '票据类型', 'select', '资金汇划按结算方式选择。', OPT.remitType],
       ['biz.voucherNo', '凭证号码', 'text', '8 位电汇凭证号。', RE.voucher8],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
-      ['bill.amount', '金额', 'num', '与汇划金额一致。', RE.money]
+      ['bill.amount', '金额', 'num', '与汇划金额一致。', RE.money],
+      ['biz.purpose', '汇款用途', 'text', '按汇划凭证记载的用途填写，如「货款」。']
     ],
     prod: rt => { rt.seqNo = 'PS' + BIZDAY.replace(/-/g, '') + pad(++rt.__seq, 3); rt.lossStatus = '已登记往账'; }
   }),
   msgOutAudit: c => ({
     d: 'msgOutAudit', r: '复核柜员',
-    rules: ['往账复核须核对联行号、收款人信息与金额。', '业务顺序号取往账登记节点生成值。', '复核通过后报文发出，不得重复发送。'],
+    rules: ['往账复核由付款人开户行（本行）复核岗办理，须核对联行号、收款人信息、金额与汇款用途。', '业务顺序号取往账登记节点生成值。', '复核通过后报文发出，不得重复发送。'],
     f: [
       ['rt.seqNo', '业务顺序号', 'text', '取往账登记节点生成的业务顺序号。', RE.seqNo],
       ['biz.txType', '交易类型', 'select', '与登记环节一致。', OPT.txType],
@@ -814,7 +853,8 @@ const BUILD = {
       ['bill.type', '票据类型', 'select', '与登记环节一致。', OPT.remitType],
       ['biz.voucherNo', '凭证号码', 'text', '与登记环节一致，8 位。', RE.voucher8],
       ['bill.currency', '币种', 'select', '本笔为人民币。', CUR],
-      ['bill.amount', '金额', 'num', '与登记环节一致。', RE.money]
+      ['bill.amount', '金额', 'num', '与登记环节一致。', RE.money],
+      ['biz.purpose', '汇款用途', 'text', '与登记环节一致。']
     ],
     prod: rt => { rt.lossStatus = '往账已发出'; }
   })

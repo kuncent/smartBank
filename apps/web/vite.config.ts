@@ -26,7 +26,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           "react-vendor": ["react", "react-dom", "react-router-dom"],
-          charts: ["recharts"],
           three: ["three", "@react-three/fiber", "@react-three/drei"],
         },
       },

@@ -3,13 +3,17 @@ import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { stationOf, twinAssets, twinStations } from "../../twin-assets";
 import type { TwinModuleKey, TwinStation } from "../../twin-assets";
-import { createAdvisoryTexture, createCounterSignTexture, createFloorLabelTexture, createLiveTexture, createModuleScreenTexture, createOneMeterLineTexture, createProcessTexture, createReceptionTexture, createSmartTellerTexture, createStationSignTexture, drawModuleScreen, drawKioskScreen, drawQueueBoard, drawTellerBoard } from "../screens";
-import { customerRigLooks, staffLooks } from "../people";
+import { createAdvisoryTexture, createFloorLabelTexture, createLiveTexture, createModuleScreenTexture, createOneMeterLineTexture, createStationSignTexture, drawModuleScreen, drawKioskScreen, drawQueueBoard, drawTellerBoard } from "../screens";
+import { customerRigLooks } from "../people";
+import { staffLooks } from "../../roles";
 import type { TheaterState } from "../theater";
 import type { Props, StationState, StationStatus } from "./types";
 import { moduleScreenInput } from "./station-screen";
 import { AssetModel } from "./asset";
 import { CounterChair, ScenePerson, creditManagerLook, customerLooks } from "./cast";
+
+/** 洽谈桌放大 1.5 倍后的实际台面高度（AssetModel 取最小比例缩放，高度由桌面直径决定）。 */
+const ADVISORY_TABLE_TOP = 0.623;
 
 export function LoungeZone({ shadows }: { shadows: boolean }) {
   return (
@@ -18,7 +22,6 @@ export function LoungeZone({ shadows }: { shadows: boolean }) {
       <AssetModel asset={twinAssets.coffeeTable} position={[0, 0, 0.15]} shadows={shadows} />
       <AssetModel asset={twinAssets.armchair} position={[-2.05, 0, 0.45]} rotation={[0, Math.PI / 2, 0]} shadows={shadows} />
       <AssetModel asset={twinAssets.armchair} position={[2.05, 0, 0.45]} rotation={[0, -Math.PI / 2, 0]} shadows={shadows} />
-      <AssetModel asset={twinAssets.vase} position={[0.32, 0.45, 0.15]} rotation={[0, 0.4, 0]} shadows={shadows} />
       {/* 等候区沙发上坐着一位等候办理业务的客户：沙发座面比柜台椅低，骨盆高度单独指定。 */}
       <ScenePerson
         pose="seated"
@@ -26,6 +29,8 @@ export function LoungeZone({ shadows }: { shadows: boolean }) {
         look={customerRigLooks.lounge}
         fallback={customerLooks[2]}
         seatHeight={0.5}
+        posture="lounge"
+        gaze={[-6.2, 1.15, 2.4]}
       />
     </group>
   );
@@ -64,7 +69,6 @@ export function AdvisoryZone({ shadows, stations }: { shadows: boolean; stations
         <AssetModel asset={twinAssets.armchair} position={[-1.45, 0, 0]} rotation={[0, Math.PI / 2, 0]} shadows={shadows} />
         <AssetModel asset={twinAssets.armchair} position={[1.45, 0, 0]} rotation={[0, -Math.PI / 2, 0]} shadows={shadows} />
         <AssetModel asset={twinAssets.armchair} position={[0, 0, 1.32]} rotation={[0, Math.PI, 0]} shadows={shadows} />
-        <AssetModel asset={twinAssets.vase} position={[-0.5, 0.74, 0.18]} rotation={[0, 0.2, 0]} shadows={shadows} />
         {/* 信贷客户经理坐在电脑后，客户坐在对面沙发上办理业务。 */}
         <CounterChair position={[0.45, 0, -0.8]} />
         <ScenePerson
@@ -72,6 +76,9 @@ export function AdvisoryZone({ shadows, stations }: { shadows: boolean; stations
           position={[0.45, 0, -0.78]}
           look={staffLooks.creditManager}
           fallback={creditManagerLook}
+          posture="desk"
+          rest={{ height: ADVISORY_TABLE_TOP + 0.08, reach: 0.36 }}
+          gaze={[-7.2, 1.0, -4.3]}
         />
         <ScenePerson
           pose="seated"
@@ -80,30 +87,9 @@ export function AdvisoryZone({ shadows, stations }: { shadows: boolean; stations
           look={customerRigLooks.advisory}
           fallback={customerLooks[1]}
           seatHeight={0.47}
+          posture="lounge"
+          gaze={[-6.75, 1.2, -6.1]}
         />
-      </group>
-      <AssetModel
-        asset={twinAssets.shelf}
-        position={[-10.9, 0, -5.2]}
-        rotation={[0, Math.PI / 2, 0]}
-        shadows={shadows}
-      />
-      <group position={[-3.9, 0, -5.35]}>
-        <mesh position={[0, 1.45, 0]} castShadow>
-          <boxGeometry args={[0.035, 2.9, 4.1]} />
-          <meshPhysicalMaterial
-            color="#d7e7ee"
-            roughness={0.08}
-            transparent
-            opacity={0.2}
-            envMapIntensity={1.2}
-            depthWrite={false}
-          />
-        </mesh>
-        <mesh position={[0, 2.9, 0]}>
-          <boxGeometry args={[0.06, 0.06, 4.1]} />
-          <meshStandardMaterial color="#9da3a8" metalness={0.85} roughness={0.25} />
-        </mesh>
       </group>
     </group>
   );
@@ -112,10 +98,7 @@ export function AdvisoryZone({ shadows, stations }: { shadows: boolean; stations
 export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; glow: boolean; theater?: TheaterState }) {
   const { invalidate } = useThree();
   const advisoryScreen = useMemo(() => createAdvisoryTexture(), []);
-  const receptionScreen = useMemo(() => createReceptionTexture(), []);
   const kioskScreen = useMemo(() => createLiveTexture(558, 980), []);
-  const smartTellerScreen = useMemo(() => createSmartTellerTexture(), []);
-  const processBoard = useMemo(() => createProcessTexture(), []);
   const oneMeterLine = useMemo(() => createOneMeterLineTexture(), []);
   // 业务看板与叫号屏是动态屏：按真实时钟与叫号进度重绘，而不是一张固定贴图。
   const tellerBoard = useMemo(() => createLiveTexture(1024, 340), []);
@@ -173,13 +156,6 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
     invalidate();
   }, [board, queueBoard, kioskScreen, tellerBoard, invalidate]);
 
-  const counterSigns = useMemo(    () => [
-      { x: 6.1, texture: createCounterSignTexture("01 现金业务", "CASH SERVICE") },
-      { x: 8.0, texture: createCounterSignTexture("02 非现金业务", "NON-CASH SERVICE") },
-      { x: 9.9, texture: createCounterSignTexture("03 智能柜台", "SMART TELLER") },
-    ],
-    [],
-  );
   const floorLabels = useMemo(
     () => [
       { position: [0, 0.028, 7.9] as [number, number, number], size: [2.1, 0.84] as [number, number], texture: createFloorLabelTexture("入口", "ENTRANCE") },
@@ -187,23 +163,16 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
       { position: [-7.3, 0.028, 3.9] as [number, number, number], size: [1.9, 0.76] as [number, number], texture: createFloorLabelTexture("等候", "WAITING") },
       { position: [7.8, 0.028, -2.5] as [number, number, number], size: [1.9, 0.76] as [number, number], texture: createFloorLabelTexture("柜台", "TELLER") },
       { position: [-7.2, 0.028, -3.2] as [number, number, number], size: [1.9, 0.76] as [number, number], texture: createFloorLabelTexture("理财洽谈", "ADVISORY") },
-      { position: [9.9, 0.028, 3.4] as [number, number, number], size: [1.9, 0.76] as [number, number], texture: createFloorLabelTexture("自助服务", "SELF SERVICE") },
     ],
     [],
   );
 
   return (
     <group>
-      <ScreenPanel texture={tellerBoard.texture} position={[8.8, 2.95, -9.3]} size={[5.9, 1.95]} />
+      {/* 业务看板抬到工位牌之上：两者垂直错开，看板不再被工位牌切成一条蓝边。
+          高度 3.45：含边框的顶边在 4.27，低于后墙吊顶梁底 4.40，不会穿出房顶。 */}
+      <ScreenPanel texture={tellerBoard.texture} position={[9.0, 3.45, -9.35]} size={[4.6, 1.53]} />
       <ScreenPanel texture={advisoryScreen} position={[-7.2, 2.32, -9.3]} size={[2.75, 1.55]} />
-      <ScreenPanel texture={receptionScreen} position={[0, 0.88, -5.96]} size={[1.92, 0.38]} depth={0.03} />
-      <ScreenPanel
-        texture={processBoard}
-        position={[12.42, 2.16, 4.6]}
-        rotation={[0, -Math.PI / 2, 0]}
-        size={[4.2, 1.26]}
-        depth={0.05}
-      />
       <Kiosk texture={kioskScreen.texture} position={[3.0, 0, 1.4]} rotation={[0, -0.28, 0]} />
       {/* 取号机前站着一位正在取号的客户。 */}
       <ScenePerson
@@ -212,6 +181,8 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
         rotation={[0, Math.PI - 0.28, 0]}
         look={customerRigLooks.kiosk}
         fallback={customerLooks[1]}
+        posture="stand"
+        gaze={[2.96, 1.5, 1.53]}
       />
 
       {[6.1, 8.0, 9.9].map((x) => (
@@ -225,8 +196,6 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
         // 只给最大的业务看板补一盏屏幕溢光，其余屏幕靠自发光材质本身提亮。
         <pointLight position={[8.8, 2.7, -8.9]} intensity={1.8} distance={5} color="#7fc4f0" />
       ) : null}
-      <Kiosk texture={smartTellerScreen} position={[11.15, 0, 2.1]} rotation={[0, -Math.PI / 2, 0]} />
-      <Kiosk texture={smartTellerScreen} position={[11.15, 0, 0.2]} rotation={[0, -Math.PI / 2, 0]} />
 
       <group position={[-7.2, 0, -2.2]}>
         <mesh position={[0, 4.3, 0]}>
@@ -241,17 +210,6 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
         ))}
         <ScreenPanel texture={queueBoard.texture} position={[0, 3.15, 0]} size={[1.95, 0.76]} />
       </group>
-
-      {counterSigns.map((sign) => (
-        <ScreenPanel
-          key={sign.x}
-          texture={sign.texture}
-          // 贴在柜台上方白色隔断墙面上，不再悬空在通道里。
-          position={[sign.x, 2.42, -4.4]}
-          size={[1.06, 0.36]}
-          depth={0.03}
-        />
-      ))}
 
       {floorLabels.map((label) => (
         <mesh
@@ -286,11 +244,6 @@ export function BusinessLayer({ shadows, glow, theater }: { shadows: boolean; gl
           ) : null}
         </group>
       ))}
-
-      <group position={[10.35, 0, -1.1]}>
-        <AssetModel asset={twinAssets.armchair} position={[0, 0, 0]} rotation={[0, -Math.PI / 2, 0]} shadows={shadows} />
-        <AssetModel asset={twinAssets.armchair} position={[0, 0, -1.5]} rotation={[0, -Math.PI / 2, 0]} shadows={shadows} />
-      </group>
 
       <group position={[3.4, 0, 4.0]}>
         <AssetModel asset={twinAssets.coffeeTable} position={[0, 0, 0]} shadows={shadows} />
@@ -358,23 +311,23 @@ export function StationBeacon({
         }}
       >
         <mesh>
-          <boxGeometry args={[1.52, 0.58, 0.03]} />
+          <boxGeometry args={[1.34, 0.5, 0.03]} />
           <meshStandardMaterial color="#0a2236" metalness={0.5} roughness={0.42} />
         </mesh>
         <mesh position={[0, 0, 0.017]}>
-          <planeGeometry args={[1.46, 0.535]} />
+          <planeGeometry args={[1.29, 0.46]} />
           <meshBasicMaterial map={texture} toneMapped={false} />
         </mesh>
         <mesh position={[0, 0, -0.017]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[1.46, 0.535]} />
+          <planeGeometry args={[1.29, 0.46]} />
           <meshBasicMaterial map={texture} toneMapped={false} />
         </mesh>
-        <mesh position={[0, -0.36, 0]}>
-          <cylinderGeometry args={[0.008, 0.008, 0.14, 6]} />
+        <mesh position={[0, -0.3, 0]}>
+          <cylinderGeometry args={[0.008, 0.008, 0.12, 6]} />
           <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.6} roughness={0.3} />
         </mesh>
-        <mesh position={[0, 0.38, 0]}>
-          <octahedronGeometry args={[0.055, 0]} />
+        <mesh position={[0, 0.32, 0]}>
+          <octahedronGeometry args={[0.05, 0]} />
           <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.8} roughness={0.25} metalness={0.2} />
         </mesh>
       </group>

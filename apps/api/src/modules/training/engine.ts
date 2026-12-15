@@ -7,7 +7,9 @@ import type {
   TrainingMaterialGroup,
   TrainingModuleKey,
   TrainingNodeSpec,
+  TrainingTarget,
 } from "@smartbank/domain";
+import { amountToCells, amountToChinese, skillsOfNode } from "@smartbank/domain";
 import { buildCaseVariant } from "./caseplan";
 
 interface LegacyQuizQuestion {
@@ -65,8 +67,14 @@ interface LegacyContext {
   ) => { key: string; label: string; got: string; want: string; ok: boolean; reason: string };
   initRT: (project: LegacyProject, rt: Record<string, unknown>) => Record<string, unknown>;
   PROJECTS: LegacyProject[];
+  /** 单据字典：节点类型代码 → 正式单据名称等。 */
+  docs?: Record<string, { title?: string }>;
   quiz?: Record<string, LegacyQuizQuestion[]>;
   exam?: Record<string, LegacyQuizQuestion[]>;
+  /** 网点授权员账号（旧引擎数据层里的 AUTH 常量）。 */
+  supervisor?: { u: string; p: string } | null;
+  /** 经办柜员账号（旧引擎数据层里的 TELLER 常量）。 */
+  operator?: { no: string; pwd: string } | null;
 }
 
 const VENDOR: Record<TrainingModuleKey, { dir: string; files: string[] }> = {
@@ -117,18 +125,29 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
       removeItem: (key: string) => storage.delete(key),
     },
     document: { querySelector: () => null, getElementById: () => null, body: {} },
+    // 旧引擎的金额大写 / 分位格取自全局 FK，缺失时这两栏的期望值为空、永远判不过。
+    // 只提供 upper / cellStr，amtPaperOk 仍走自带粗判，栏位范围不变。
+    FK: { upper: amountToChinese, cellStr: amountToCells },
   };
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
 
-  const epilogue = `globalThis.__BANK__ = { PROJECTS, specOf, pick, checkField, initRT, QUIZ: typeof QUIZ !== 'undefined' ? QUIZ : null, EXAM: typeof EXAM !== 'undefined' ? EXAM : null };`;
+  const epilogue = `globalThis.__BANK__ = { PROJECTS, specOf, pick, checkField, initRT, DOCS: typeof DOCS !== 'undefined' ? DOCS : null, QUIZ: typeof QUIZ !== 'undefined' ? QUIZ : null, EXAM: typeof EXAM !== 'undefined' ? EXAM : null, AUTH: typeof AUTH !== 'undefined' ? AUTH : null, TELLER: typeof TELLER !== 'undefined' ? TELLER : null };`;
   const context = vm.createContext(sandbox);
   vm.runInContext(`${source}\n${epilogue}`, context, {
     filename: `vendor/${moduleKey}.js`,
     timeout: 30_000,
   });
 
-  const bank = (context as unknown as { __BANK__: LegacyContext & { QUIZ?: Record<string, LegacyQuizQuestion[]>; EXAM?: Record<string, LegacyQuizQuestion[]> } }).__BANK__;
+  const bank = (context as unknown as {
+    __BANK__: LegacyContext & {
+      DOCS?: Record<string, { title?: string }>;
+      QUIZ?: Record<string, LegacyQuizQuestion[]>;
+      EXAM?: Record<string, LegacyQuizQuestion[]>;
+      AUTH?: { u: string; p: string } | null;
+      TELLER?: { no: string; pwd: string } | null;
+    };
+  }).__BANK__;
   if (!bank || !Array.isArray(bank.PROJECTS)) {
     throw new Error(`实训引擎加载失败：${moduleKey}`);
   }
@@ -139,8 +158,11 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
     checkField: bank.checkField,
     initRT: bank.initRT,
     PROJECTS: bank.PROJECTS,
+    docs: bank.DOCS ?? undefined,
     quiz: bank.QUIZ ?? undefined,
     exam: bank.EXAM ?? undefined,
+    supervisor: bank.AUTH ?? null,
+    operator: bank.TELLER ?? null,
   };
   contextCache.set(moduleKey, loaded);
   return loaded;
@@ -152,6 +174,35 @@ export function listProjects(moduleKey: TrainingModuleKey): LegacyProject[] {
 
 export function findProject(moduleKey: TrainingModuleKey, projectId: number): LegacyProject | undefined {
   return loadContext(moduleKey).projects.find((project) => project.id === projectId);
+}
+
+/**
+ * 校验消息 / 教师反馈的跳转目标：项目必须属于该模块，节点序号必须在范围内。
+ * 无效（模块未知、项目不存在、节点越界）返回 null，由调用方回 400。
+ */
+export function validateTrainingTarget(target: TrainingTarget | undefined | null): TrainingTarget | null {
+  if (!target) return null;
+  if (!["counter", "pay", "credit", "itl"].includes(target.moduleKey)) return null;
+  if (!Number.isInteger(target.projectId) || !Number.isInteger(target.nodeIndex)) return null;
+  const project = findProject(target.moduleKey, target.projectId);
+  if (!project) return null;
+  if (target.nodeIndex < 0 || target.nodeIndex >= project.nodes.length) return null;
+  return { moduleKey: target.moduleKey, projectId: target.projectId, nodeIndex: target.nodeIndex };
+}
+
+/**
+ * 网点授权员与经办柜员账号：取自案例数据层的 AUTH / TELLER 常量。
+ * 授权校验只认这里的账号，学生无法用任意柜员号自我授权。
+ */
+export function authAccountsOf(moduleKey: TrainingModuleKey): {
+  supervisor: { no: string; pwd: string };
+  operator: { no: string; pwd: string };
+} {
+  const context = loadContext(moduleKey);
+  return {
+    supervisor: { no: context.supervisor?.u ?? "", pwd: context.supervisor?.p ?? "" },
+    operator: { no: context.operator?.no ?? "", pwd: context.operator?.pwd ?? "" },
+  };
 }
 
 /** 按套次派生案例：套次 1 为教材原案例，2/3 由确定性算法换要素。 */
@@ -167,12 +218,13 @@ export function projectForCase(moduleKey: TrainingModuleKey, project: LegacyProj
   return { ...project, case: variant.case, story: variant.story };
 }
 
-/** 随堂检验题：第 1/2 套取基础题库，第 3 套取 3 道基础 + 2 道情景应用。 */
+/** 随堂检验题：第 1/2 套取基础题库，第 3 套取 3 道基础 + 2 道情景应用；round 为重做轮次。 */
 export function quizOf(
   moduleKey: TrainingModuleKey,
   projectId: number,
   nodeIndex: number,
   caseNo = 1,
+  round = 0,
 ): LegacyQuizQuestion[] | null {
   const context = loadContext(moduleKey);
   const project = context.projects.find((item) => item.id === projectId);
@@ -182,16 +234,57 @@ export function quizOf(
   const own = project.quiz?.[type];
   const base = own && own.length ? own : context.quiz?.[type];
   if (!base || !base.length) return null;
+  let h = 0;
+  for (let i = 0; i < type.length; i += 1) h = (h * 31 + type.charCodeAt(i)) % 997;
+  const safeRound = Math.max(0, Math.floor(round));
+  let picked: LegacyQuizQuestion[];
   if (caseNo === 3) {
     const exam = context.exam?.[type];
     if (exam && exam.length) {
-      let h = 0;
-      for (let i = 0; i < type.length; i += 1) h = (h * 31 + type.charCodeAt(i)) % 997;
-      const picked = [0, 1, 2].map((k) => base[(h + k) % base.length]);
-      return picked.concat(exam.slice(0, 2));
+      picked = [0, 1, 2].map((k) => base[(h + k + safeRound * 2) % base.length]).concat(rotate(exam, safeRound).slice(0, 2));
+    } else {
+      picked = rotate(base, safeRound);
     }
+  } else {
+    picked = rotate(base, safeRound);
   }
-  return base;
+  // 第 1 轮保持原题原选项，已存档的作答才能继续复盘；重做轮次才换窗口与选项顺序。
+  if (safeRound === 0) return picked;
+  return picked.map((question, index) => permuteOptions(question, h + safeRound * 7 + index));
+}
+
+function rotate<T>(items: T[], offset: number): T[] {
+  if (items.length <= 1) return [...items];
+  const start = ((offset % items.length) + items.length) % items.length;
+  if (start === 0) return [...items];
+  return [...items.slice(start), ...items.slice(0, start)];
+}
+
+/** xorshift32：同一种子永远得到同一个置换，保证重做轮次的题目顺序可复现。 */
+function nextRandom(state: number) {
+  let x = state | 0 || 0x9e3779b9;
+  x ^= x << 13;
+  x ^= x >>> 17;
+  x ^= x << 5;
+  return x >>> 0;
+}
+
+/** 确定性置换选项顺序，并同步修正正确项下标。 */
+function permuteOptions(question: LegacyQuizQuestion, seed: number): LegacyQuizQuestion {
+  const count = question.o?.length ?? 0;
+  if (count <= 1) return question;
+  const order = Array.from({ length: count }, (_, index) => index);
+  let state = seed;
+  for (let i = count - 1; i > 0; i -= 1) {
+    state = nextRandom(state);
+    const j = state % (i + 1);
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return {
+    ...question,
+    o: order.map((from) => question.o[from]),
+    a: order.indexOf(question.a),
+  };
 }
 
 function toPublicField(field: LegacyField): TrainingFieldSpec {
@@ -218,7 +311,10 @@ export function publicSpec(
   if (!baseProject || nodeIndex < 0 || nodeIndex >= baseProject.nodes.length) return null;
   const project = projectForCase(moduleKey, baseProject, caseNo);
   const spec = context.specOf(project, nodeIndex);
-  const document = spec.title || (/[\u4e00-\u9fa5]/.test(spec.d ?? "") ? spec.d : "") || "";
+  // 单据名称优先取节点自带标题，其次取单据字典（DOCS）里的正式名称，
+  // 最后才退回节点类型代码；避免页面上出现 custP / openP 这类内部代码。
+  const docTitle = context.docs?.[spec.d ?? ""]?.title ?? "";
+  const document = spec.title || docTitle || (/[\u4e00-\u9fa5]/.test(spec.d ?? "") ? spec.d : "") || "";
   return {
     index: nodeIndex,
     name: spec.name,
@@ -266,6 +362,13 @@ export function handoffRequirementOf(roles: string[], nodeIndex: number): Handof
   return { required, fromRole, toRole, kind: REVIEW_ROLE.test(toRole) ? "review" : "role" };
 }
 
+/** 名为客户档案的资料分组：只应放客户本人的信息。 */
+const CUSTOMER_FILE_GROUP = /客户档案|客户资料|客户信息|申请人资料|开户资料/;
+/** 票据与汇款的对方当事人栏位。 */
+const COUNTERPARTY_LABEL = /收款人|付款人|汇款人|出票人|买方|卖方|对方|承兑人|被背书人|受益人|持票人/;
+/** 对方当事人单列的分组名。 */
+const COUNTERPARTY_GROUP = "对方当事人资料";
+
 export function materialsOf(
   moduleKey: TrainingModuleKey,
   projectId: number,
@@ -292,13 +395,189 @@ export function materialsOf(
     }
     if (field.type === "pwd" && !value) value = form[field.key] ?? "";
     const source = field.src || "案例资料";
-    const group = groups.get(source) ?? { source, items: [] };
+    // 「客户档案」里混进了票据与汇款的对方当事人：按当事人单列一组，分组名与内容才对得上。
+    const groupName =
+      CUSTOMER_FILE_GROUP.test(source) && COUNTERPARTY_LABEL.test(field.label) ? COUNTERPARTY_GROUP : source;
+    const group = groups.get(groupName) ?? { source: groupName, items: [] };
     if (!group.items.some((item) => item.label === field.label)) {
       group.items.push({ label: field.label, value });
     }
-    groups.set(source, group);
+    groups.set(groupName, group);
   }
-  return [...groups.values()];
+  // 对方当事人排在客户资料之后，学生先看客户本人再看单据另一方。
+  return [...groups.values()].sort(
+    (left, right) => Number(left.source === COUNTERPARTY_GROUP) - Number(right.source === COUNTERPARTY_GROUP),
+  );
+}
+
+/** 资料里明确写明「这位客户」的栏位。 */
+const CUSTOMER_LABEL = /客户签名|客户姓名|客户名称|存款人名称|企业名称|中文名称/;
+/** 资料里由客户本人或经办签署的栏位；命中值必须与案例客户名一致才采用。 */
+const SIGNER_LABEL = /户名|姓名|申请人|持卡人|开户人|缴款人|委托人/;
+/** 挂失类单据的签署人就是失票人本人，案例里没有其所属单位，按单据事实签署。 */
+const REPORTER_LABEL = /挂失人/;
+/** 对方当事人与银行内部人员的栏位不能当客户签名。 */
+const NOT_CUSTOMER_LABEL =
+  /收款人|付款人|对方|汇款人|出票人|买方|卖方|经办|复核|授权|柜员|主管|会计|出纳|操作员|联系人|法定代表人|法人|收款单位|付款单位|保证人|担保人|共同借款人|配偶|证件|号码|类型|日期|地址|电话|金额|账号|编号|代码|标志|方式|原因|说明|账户|币种|比例|期限|时间/;
+/** 付款方 / 收款方栏位：多主体项目里靠它们判断本节点服务的是哪一方。 */
+const PAYER_LABEL = /出票人|付款人|汇款人|申请人|缴款人|购买人/;
+const PAYEE_LABEL = /收款人|持票人|受益人/;
+/** 建档、开户与客户信息类节点：字段引用哪个主体，客户就是哪个主体。 */
+const SUBJECT_NODE = /开立|建立|建档|信息|补录|修改/;
+/** 柜员内部事务（签到、凭证与钱箱管理、轧账）：单据上没有客户，不签客户名。 */
+const INTERNAL_NODE = /签到|登录|钱箱|轧账|库管|凭证申请|凭证下发|凭证领用|凭证调出|凭证上缴|尾箱|日终|结账|对账/;
+/** 各模块的模拟银行：主体开户行含该关键字即为本行客户。 */
+const OUR_BANK: Partial<Record<TrainingModuleKey, string>> = { pay: "中国商业银行", itl: "中国银行" };
+/** 主体标识字段：账号、行号、交换号、证件号等，用于把资料里的当事人还原成案例主体。 */
+const PARTY_ID_KEY = /^(account|acct|acctRmb|acctFx|bankNo|exchNo|swift|idNo|certNo)$/;
+
+interface CaseParty {
+  key: "cust" | "corp" | "corp2";
+  name: string;
+  bank: string;
+  ids: string[];
+}
+
+function partyOf(key: CaseParty["key"], source: unknown, accounts: unknown[]): CaseParty | null {
+  if (!source || typeof source !== "object") return null;
+  const data = source as Record<string, unknown>;
+  const name = String(data.cn ?? data.name ?? "").trim();
+  if (!name) return null;
+  const ids = new Set<string>();
+  for (const holder of [data, ...accounts]) {
+    if (!holder || typeof holder !== "object") continue;
+    for (const [field, value] of Object.entries(holder as Record<string, unknown>)) {
+      // 法人证件号属于法定代表人个人，不能用来认主体。
+      if (!PARTY_ID_KEY.test(field) || typeof value !== "string") continue;
+      const id = value.trim();
+      if (id.length >= 6) ids.add(id);
+    }
+  }
+  return { key, name, bank: String(data.bank ?? data.bankEn ?? "").trim(), ids: [...ids] };
+}
+
+function collectParties(caseData: Record<string, unknown>): CaseParty[] {
+  const at = (key: string) => caseData[key];
+  return [
+    partyOf("cust", at("cust"), [at("acct")]),
+    partyOf("corp", at("corp"), [at("acctC")]),
+    partyOf("corp2", at("corp2"), [at("acctC2")]),
+  ].filter((party): party is CaseParty => Boolean(party));
+}
+
+function resolveParty(value: string, parties: CaseParty[]): CaseParty | null {
+  const text = value.trim();
+  if (!text) return null;
+  return parties.find((party) => party.name === text) ?? parties.find((party) => party.ids.includes(text)) ?? null;
+}
+
+/**
+ * 节点资料末尾「申请人签名」的取值：本节点的客户（个人姓名或单位名称）。
+ * 先认资料里写明的客户名，再认节点字段引用的案例主体；多主体项目按本节点所在的银行侧别判断，
+ * 判不出来时返回 null，由页面改签经办柜员，绝不拿账号、柜员号或对方当事人充数。
+ */
+export function customerOf(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo = 1,
+  materials: TrainingMaterialGroup[] = [],
+): string | null {
+  const context = loadContext(moduleKey);
+  const baseProject = context.projects.find((item) => item.id === projectId);
+  if (!baseProject) return null;
+  const project = projectForCase(moduleKey, baseProject, caseNo);
+  let spec: LegacySpec;
+  try {
+    spec = context.specOf(project, nodeIndex);
+  } catch {
+    return null;
+  }
+  const parties = collectParties((project.case ?? {}) as Record<string, unknown>);
+  if (INTERNAL_NODE.test(spec.name ?? "")) return null;
+  const names = new Set(parties.map((party) => party.name));
+  const items = materials.flatMap((group) => group.items.map((item) => ({ label: item.label, value: item.value.trim() })));
+  const first = (test: (item: { label: string; value: string }) => boolean) => items.find((item) => item.value && test(item));
+
+  const explicit = first((item) => CUSTOMER_LABEL.test(item.label));
+  if (explicit) return explicit.value;
+  const signer = first((item) => SIGNER_LABEL.test(item.label) && !NOT_CUSTOMER_LABEL.test(item.label) && names.has(item.value));
+  if (signer) return signer.value;
+  const reporter = first((item) => REPORTER_LABEL.test(item.label) && !NOT_CUSTOMER_LABEL.test(item.label));
+  if (reporter) return reporter.value;
+
+  // 建档、开户类节点：字段引用哪个主体，客户就是哪个主体。
+  const nodeName = spec.name ?? "";
+  if (SUBJECT_NODE.test(nodeName)) {
+    const prefixes = new Set(
+      (spec.fields ?? [])
+        .map((field) => (typeof field.path === "string" ? field.path.split(".")[0].replace(/^same:/, "") : ""))
+        .filter(Boolean),
+    );
+    const referenced = [
+      prefixes.has("cust") ? "cust" : "",
+      prefixes.has("corp") || prefixes.has("acctC") ? "corp" : "",
+      prefixes.has("corp2") || prefixes.has("acctC2") ? "corp2" : "",
+    ].filter(Boolean);
+    if (referenced.length === 1) {
+      const party = parties.find((item) => item.key === referenced[0]);
+      if (party) return party.name;
+    }
+  }
+  if (parties.length === 1) return parties[0].name;
+  if (!parties.length) return null;
+
+  // 多主体：先看本节点是不是站在对方行办理，再看谁的开户行是本行。
+  const station = `${spec.r ?? ""} ${nodeName}`;
+  let side: "payer" | "payee" | null = /承兑行|付款行|出票行|汇出行/.test(station)
+    ? "payer"
+    : /收款行|代收行/.test(station)
+      ? "payee"
+      : null;
+  if (!side) {
+    const ours = parties.filter((party) => OUR_BANK[moduleKey] && party.bank.includes(OUR_BANK[moduleKey] as string));
+    if (ours.length === 1) return ours[0].name;
+    // 双方都在本行开户：按节点名称判断本笔业务由哪一方提交。
+    side = /开票|出售|往账|提出贷方|提回借方/.test(nodeName)
+      ? "payer"
+      : /提出借方|提回贷方|兑付|入账|受理|发出|接收|来账/.test(nodeName)
+        ? "payee"
+        : null;
+  }
+  if (side) {
+    const pattern = side === "payer" ? PAYER_LABEL : PAYEE_LABEL;
+    const match = first((item) => pattern.test(item.label) && Boolean(resolveParty(item.value, parties)));
+    if (match) return resolveParty(match.value, parties)?.name ?? null;
+  }
+  // 兜底：本行客户里优先对公主体，其次个人。
+  return parties.find((party) => party.key === "corp")?.name ?? parties.find((party) => party.key === "cust")?.name ?? null;
+}
+
+/** 某个节点承载的技能点：节点名 + 单据名 + 岗位 + 是否带客户资料。 */
+export function nodeSkillsOf(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo: number,
+  projectName: string,
+  rt: Record<string, unknown>,
+  form: Record<string, string>,
+): string[] {
+  // 技能点只是派生标签：个别节点取规格会抛错，此时按空处理，不影响办理主流程。
+  try {
+    const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+    const materials = materialsOf(moduleKey, projectId, nodeIndex, rt, form, caseNo);
+    return skillsOfNode({
+      moduleKey,
+      nodeName: spec?.name ?? "",
+      document: spec?.document,
+      projectName,
+      role: spec?.role,
+      hasMaterials: materials.length > 0,
+    });
+  } catch {
+    return [];
+  }
 }
 
 export interface EvaluatedField {
@@ -309,6 +588,7 @@ export interface EvaluatedField {
   ok: boolean;
   reason: string;
   score: number;
+  /** 本次提交后该字段的累计答错次数（答对时不增加）。 */
   attempts: number;
   hinted: boolean;
 }
@@ -321,8 +601,7 @@ export interface NodeEvaluation {
   spec: LegacySpec;
 }
 
-const factor = (attempts: number, hinted: boolean) => {
-  if (hinted) return 0.4;
+const factor = (attempts: number) => {
   if (attempts <= 1) return 1;
   if (attempts === 2) return 0.8;
   return 0.6;
@@ -349,7 +628,12 @@ export function evaluateNode(input: {
 
   const fields: EvaluatedField[] = (spec.fields ?? []).map((field) => {
     const result = context.checkField(field, caseData, input.rt, input.form);
-    const attempts = (input.attempts[field.key] ?? 0) + 1;
+    // 未填写的栏位不消耗作答次数：误点提交不应把首次满分系数白白降档。
+    const raw = String(input.form[field.key] ?? "").trim();
+    const filled = field.type === "amtCells" ? /[0-9]/.test(raw) : raw.length > 0;
+    // 作答次数只累计答错：改对别的字段后重交，已对的字段不应被降档。
+    const wrongBefore = input.attempts[field.key] ?? 0;
+    const tryNo = wrongBefore + (filled ? 1 : 0);
     const hinted = Boolean(input.hints[field.key]);
     return {
       key: field.key,
@@ -358,8 +642,8 @@ export function evaluateNode(input: {
       want: result.want,
       ok: result.ok,
       reason: result.reason,
-      score: result.ok ? factor(attempts, hinted) : 0,
-      attempts,
+      score: result.ok ? factor(tryNo) : 0,
+      attempts: result.ok ? wrongBefore : tryNo,
       hinted,
     };
   });
@@ -409,19 +693,47 @@ export function evaluateQuiz(input: {
   caseNo: number;
   picks: Record<string, number>;
   attempts: Record<string, number>;
+  round?: number;
 }): QuizEvaluation | null {
-  const questions = quizOf(input.moduleKey, input.projectId, input.nodeIndex, input.caseNo);
+  const questions = quizOf(input.moduleKey, input.projectId, input.nodeIndex, input.caseNo, input.round ?? 0);
   if (!questions) return null;
+  return gradeQuiz(questions, input.picks, input.attempts, true);
+}
+
+/**
+ * 复盘已提交的随堂检验：按题库与已存作答重算判分明细，不增加作答次数。
+ * 提交时判分结果不再入库，读时用它在允许解析时还原题干、选项与解析。
+ */
+export function reviewQuiz(input: {
+  moduleKey: TrainingModuleKey;
+  projectId: number;
+  nodeIndex: number;
+  caseNo: number;
+  picks: Record<string, number>;
+  attempts: Record<string, number>;
+  round?: number;
+}): QuizEvaluation | null {
+  const questions = quizOf(input.moduleKey, input.projectId, input.nodeIndex, input.caseNo, input.round ?? 0);
+  if (!questions) return null;
+  return gradeQuiz(questions, input.picks, input.attempts, false);
+}
+
+function gradeQuiz(
+  questions: LegacyQuizQuestion[],
+  picks: Record<string, number>,
+  storedAttempts: Record<string, number>,
+  countAttempt: boolean,
+): QuizEvaluation {
   let score = 0;
   let right = 0;
   const evaluated = questions.map((question, index) => {
     const key = String(index);
-    const attempts = (input.attempts[key] ?? 0) + 1;
-    const picked = Object.prototype.hasOwnProperty.call(input.picks, key) ? Number(input.picks[key]) : null;
+    const attempts = (storedAttempts[key] ?? 0) + (countAttempt ? 1 : 0);
+    const picked = Object.prototype.hasOwnProperty.call(picks, key) ? Number(picks[key]) : null;
     const ok = picked === question.a;
     if (ok) {
       right += 1;
-      score += factor(attempts, false);
+      score += factor(attempts);
     }
     return {
       index,
@@ -431,7 +743,7 @@ export function evaluateQuiz(input: {
       correct: question.a,
       picked,
       ok,
-      score: ok ? factor(attempts, false) : 0,
+      score: ok ? factor(attempts) : 0,
       attempts,
       explanation: question.x ?? "",
     };
@@ -470,9 +782,102 @@ export function quizAnswerKeyOf(
   projectId: number,
   nodeIndex: number,
   caseNo = 1,
+  round = 0,
 ): Record<string, number> {
-  const questions = quizOf(moduleKey, projectId, nodeIndex, caseNo) ?? [];
+  const questions = quizOf(moduleKey, projectId, nodeIndex, caseNo, round) ?? [];
   return Object.fromEntries(questions.map((question, index) => [String(index), question.a]));
+}
+
+/** 直接给出应有值、或在示例里夹带本案答案的句式：命中即整句删除，不做局部替换。 */
+const ANSWER_CLAUSE = /(应为|应填|应选|应录入|应勾选|应写作|应填成|本案为|本案由|本笔为|本题为|选择为)/;
+
+function normalizeAnswer(text: string) {
+  return text.replace(/[\s，,。；;、（）()「」]/g, "").toLowerCase();
+}
+
+/**
+ * 这一句是否可能泄露标准答案：命中答案句式，或出现答案本身
+ * （含去空格与分词变体，如「01 营业执照」里的「营业执照」、「5 年期以上 LPR」）。
+ */
+function leaksAnswer(sentence: string, want: string): boolean {
+  if (ANSWER_CLAUSE.test(sentence)) return true;
+  const target = normalizeAnswer(want);
+  if (!target) return false;
+  const text = normalizeAnswer(sentence);
+  if (text.includes(target)) return true;
+  return want
+    .split(/[\s/、,，]+/)
+    .some((token) => token.length >= 2 && text.includes(normalizeAnswer(token)));
+}
+
+/**
+ * 错因脱敏：判分引擎的错因里常直接写出应有值（「应为 xxx」「本案为 xxx」「如「xxx」」），
+ * 学生端按句删除可能泄题的分句，只保留不含答案的填写要点；首句被删时补一句「与案例资料不符」。
+ * 不做局部替换：单字答案（是 / 0 / 1）会把无关文字改坏，残留的「？」也会被当成系统占位符。
+ */
+export function maskReasonText(reason: string, want?: string, label = ""): string {
+  if (!reason) return "";
+  const fallback = `${label ? `【${label}】` : ""}与案例资料不符。`;
+  // 不知道应有值时无法判断哪一句夹带答案，只能整条收成一句通用提示。
+  if (want === undefined) return fallback;
+  const sentences = reason
+    .split("。")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!sentences.length) return "";
+  const safe = sentences.filter((sentence) => !leaksAnswer(sentence, want));
+  if (safe.length === sentences.length) return reason;
+  const head = sentences[0];
+  const kept = safe.includes(head) ? safe : [`${label ? `【${label}】` : ""}与案例资料不符`, ...safe];
+  return `${kept.join("。")}。`;
+}
+
+/** 字段填写要点脱敏：夹带本案答案的分句整句删除，删光或不知道应有值时不给提示（前端不再显示提示按钮）。 */
+export function maskTipText(tip: string, want?: string): string {
+  if (!tip || want === undefined) return "";
+  const safe = tip
+    .split("。")
+    .map((item) => item.trim())
+    .filter((item) => item && !leaksAnswer(item, want));
+  return safe.length ? `${safe.join("。")}。` : "";
+}
+
+/** 静态节点索引的一项：模块 → 项目 → 节点的名称、岗位与技能点。 */
+export interface NodeSkillEntry {
+  projectId: number;
+  projectName: string;
+  nodeIndex: number;
+  nodeName: string;
+  role: string;
+  skills: string[];
+}
+
+const skillIndexCache = new Map<TrainingModuleKey, NodeSkillEntry[]>();
+
+/**
+ * 静态节点技能索引：与节点内容无关，只算一次。
+ * 同名节点去重、强化池变式推荐与证据补录都以它为依据。
+ */
+export function nodeSkillIndex(moduleKey: TrainingModuleKey): NodeSkillEntry[] {
+  const cached = skillIndexCache.get(moduleKey);
+  if (cached) return cached;
+  const entries: NodeSkillEntry[] = [];
+  for (const project of listProjects(moduleKey)) {
+    const rt = initialRuntime(moduleKey, project.id, 1);
+    const roles = nodeRolesOf(moduleKey, project.id, 1);
+    project.nodes.forEach((node, index) => {
+      entries.push({
+        projectId: project.id,
+        projectName: project.name,
+        nodeIndex: index,
+        nodeName: node[0],
+        role: (roles[index] ?? "").trim(),
+        skills: nodeSkillsOf(moduleKey, project.id, index, 1, project.name, rt, {}),
+      });
+    });
+  }
+  skillIndexCache.set(moduleKey, entries);
+  return entries;
 }
 
 export function initialRuntime(moduleKey: TrainingModuleKey, projectId: number, caseNo = 1): Record<string, unknown> {  const context = loadContext(moduleKey);

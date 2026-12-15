@@ -3,17 +3,19 @@ import { useAnimations, useGLTF } from "@react-three/drei";
 import { Component, useEffect, useMemo, useRef, type ReactNode } from "react";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import type { NpcAnimKey, NpcModelKey, RiggedLook } from "../roles";
 /* ---------- 写实人物角色 ----------
  * 模型来源：Microsoft Rocketbox（MIT 许可，github.com/microsoft/Microsoft-Rocketbox）。
  * - 人物：Professions/Business_*（银行职员）与 Adults/*（客户），带 Bip01 骨骼；
  * - 动作：同仓库 all_animations_max_motextr_static 里的待机 / 坐姿片段，
  *   已剔除末端骨骼与多余位移轨道，按骨骼名重定向到任意人物。
- * 场景按需渲染，默认只取片段首帧作为静态姿态；角色选择器里才持续播放待机动画。
+ * 场景按需渲染，默认只取片段首帧作为静态姿态。
+ * 岗位与形象的对应关系在 ../roles（纯数据，网页端也用它）。
  */
 const modelBase = "/assets/twin/models/npc";
 const animBase = "/assets/twin/models/npc/anim";
 
-export const npcModels = {
+export const npcModels: Record<NpcModelKey, string> = {
   bm01: `${modelBase}/business_male_01.glb`,
   bm02: `${modelBase}/business_male_02.glb`,
   bm03: `${modelBase}/business_male_03.glb`,
@@ -30,9 +32,9 @@ export const npcModels = {
   fa05: `${modelBase}/female_adult_05.glb`,
   fa07: `${modelBase}/female_adult_07.glb`,
   fa11: `${modelBase}/female_adult_11.glb`,
-} as const;
+};
 
-export const npcAnims = {
+export const npcAnims: Record<NpcAnimKey, string> = {
   idleM: `${animBase}/idle_m.glb`,
   idleF: `${animBase}/idle_f.glb`,
   sitTableM: `${animBase}/sit_table_m.glb`,
@@ -41,20 +43,6 @@ export const npcAnims = {
   sitChairF: `${animBase}/sit_chair_f.glb`,
   walkM: `${animBase}/walk_m.glb`,
   walkF: `${animBase}/walk_f.glb`,
-} as const;
-
-export type RiggedLook = {
-  model: keyof typeof npcModels;
-  /** 站立姿态用的动画片段。 */
-  stand: keyof typeof npcAnims;
-  /** 坐姿用的动画片段；缺省时坐姿回退到站姿。 */
-  sit?: keyof typeof npcAnims;
-  /** 走路用的动画片段（原地走）；缺省时走动仍用待机动画。 */
-  walk?: keyof typeof npcAnims;
-  /** 头像缩略图，用于角色卡片。 */
-  avatar?: string;
-  /** 目标身高（米）。不填则保留模型原始身高。 */
-  height?: number;
 };
 
 export const SEAT_HIPS_Y = 0.56;
@@ -130,101 +118,293 @@ function levelSeatedLegs(model: THREE.Object3D, lateral: THREE.Vector3) {
 }
 
 /**
- * 把腿部修正后的姿态写回动画轨道，返回四条腿的轨道是否都找得到。
+ * 把骨骼当前姿态写回动画轨道，返回这些骨骼的轨道是否都找得到。
  * 插值器直接引用轨道的 values 数组，原地改写即可生效。
  */
-function bakeLegTracks(clip: THREE.AnimationClip, model: THREE.Object3D) {
+function bakeTracks(clip: THREE.AnimationClip, model: THREE.Object3D, names: string[]) {
   let complete = true;
-  for (const [thighName, calfName] of LEG_BONES) {
-    for (const boneName of [thighName, calfName]) {
-      const bone = model.getObjectByName(boneName);
-      const track = clip.tracks.find((item) => item.name === `${boneName}.quaternion`);
-      if (!bone || !track) {
-        complete = false;
-        continue;
-      }
-      const values = track.values;
-      for (let index = 0; index + 3 < values.length; index += 4) {
-        values[index] = bone.quaternion.x;
-        values[index + 1] = bone.quaternion.y;
-        values[index + 2] = bone.quaternion.z;
-        values[index + 3] = bone.quaternion.w;
-      }
+  for (const boneName of names) {
+    const bone = model.getObjectByName(boneName);
+    const track = clip.tracks.find((item) => item.name === `${boneName}.quaternion`);
+    if (!bone || !track) {
+      complete = false;
+      continue;
+    }
+    const values = track.values;
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      values[index] = bone.quaternion.x;
+      values[index + 1] = bone.quaternion.y;
+      values[index + 2] = bone.quaternion.z;
+      values[index + 3] = bone.quaternion.w;
     }
   }
   return complete;
 }
 
-/** 岗位形象：每个岗位一套写实人物，站立与坐姿各配一段动作。 */
-const staffRoster = {
-  tellerA: {
-    name: "临柜柜员",
-    uniform: "黑色行服 · 红色领带",
-    look: { model: "bm01", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm01.webp` },
-  },
-  tellerB: {
-    name: "国际结算柜员",
-    uniform: "藏青行服 · 蓝色领带",
-    look: { model: "bm02", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm02.webp` },
-  },
-  tellerC: {
-    name: "电子银行柜员",
-    uniform: "深灰行服 · 条纹领带",
-    look: { model: "bm03", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm03.webp` },
-  },
-  serviceTeller: {
-    name: "账户服务柜员",
-    uniform: "酒红外套 · 黑色长裤",
-    look: { model: "bf02", stand: "idleF", sit: "sitTableF", avatar: `${modelBase}/avatar/bf02.webp` },
-  },
-  accountManager: {
-    name: "客户经理",
-    uniform: "藏青西装套裙",
-    look: { model: "bf01", stand: "idleF", sit: "sitTableF", avatar: `${modelBase}/avatar/bf01.webp` },
-  },
-  vaultKeeper: {
-    name: "总营库管员",
-    uniform: "灰色行服 · 深色领带",
-    look: { model: "bm04", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm04.webp` },
-  },
-  cardTeller: {
-    name: "信用卡柜员",
-    uniform: "浅灰职业套裙",
-    look: { model: "bf03", stand: "idleF", sit: "sitTableF", avatar: `${modelBase}/avatar/bf03.webp` },
-  },
-  lobbyManager: {
-    name: "大堂经理",
-    uniform: "白衬衫 · 领带（无外套）",
-    look: { model: "bm06", stand: "idleM", avatar: `${modelBase}/avatar/bm06.webp` },
-  },
-  wealthManager: {
-    name: "理财经理",
-    uniform: "黑色西装套裙",
-    look: { model: "bf04", stand: "idleF", sit: "sitTableF", avatar: `${modelBase}/avatar/bf04.webp` },
-  },
-  creditManager: {
-    name: "信贷员",
-    uniform: "白衬衫 · 深色西裤",
-    look: { model: "bm07", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm07.webp` },
-  },
-  auditor: {
-    name: "审核员",
-    uniform: "深色职业装",
-    look: { model: "fa11", stand: "idleF", sit: "sitTableF", avatar: `${modelBase}/avatar/fa11.webp` },
-  },
-  reviewer: {
-    name: "复核 / 授权柜员",
-    uniform: "黑色行服 · 紫色领带",
-    look: { model: "bm05", stand: "idleM", sit: "sitTableM", avatar: `${modelBase}/avatar/bm05.webp` },
-  },
-} satisfies Record<string, { name: string; uniform: string; look: RiggedLook }>;
+/**
+ * 把片段首帧直接套到骨骼上。
+ * 首帧渲染时动作还没开始播放（效果回调晚于第一帧），直接在绑定姿态上做对齐会把误差烘进轨道。
+ */
+function applyClipPose(clip: THREE.AnimationClip, model: THREE.Object3D) {
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf(".");
+    const bone = model.getObjectByName(track.name.slice(0, dot));
+    if (!bone) continue;
+    const property = track.name.slice(dot + 1);
+    if (property === "quaternion") bone.quaternion.fromArray(track.values, 0);
+    else if (property === "position") bone.position.fromArray(track.values, 0);
+  }
+}
 
-export type StaffKey = keyof typeof staffRoster;
-export type StaffProfile = { key: StaffKey; name: string; uniform: string; look: RiggedLook };
+/* ---------- 姿态微调 ----------
+ * 动作素材只有「高脚凳坐姿」与「立正站姿」：直接用会显得僵硬、克隆感重。
+ * 这里按人物所处的场景补上自然体态，全部基于世界坐标轴旋转骨骼（与坐姿腿部修正同一原则），
+ * 调整结果烘进动画轨道，走动中的人物不受影响。
+ */
 
-export const staffLooks = Object.fromEntries(
-  Object.entries(staffRoster).map(([key, profile]) => [key, profile.look]),
-) as unknown as Record<StaffKey, RiggedLook>;
+/**
+ * - desk：坐在桌前，躯干坐直；
+ * - lounge：坐在沙发 / 扶手椅上，略微后靠；
+ * - stand：放松站姿，重心落在一条腿上、手臂自然微屈；
+ * - welcome：迎宾站姿，双手交叠于身前。
+ */
+export type Posture = "desk" | "lounge" | "stand" | "welcome";
+
+/** 双手交叠搭放的台面：台面高度（世界坐标）与前伸距离（沿人物自身前后方向，米）。 */
+export type HandRest = { height: number; reach: number };
+
+const DEG = Math.PI / 180;
+const SPINE_BONES = ["Bip01_Spine", "Bip01_Spine1", "Bip01_Spine2"];
+const HEAD_BONES = ["Bip01_Neck", "Bip01_Head"];
+const ARM_BONES = ["Bip01_L_UpperArm", "Bip01_L_Forearm", "Bip01_R_UpperArm", "Bip01_R_Forearm"];
+const HAND_BONES = ["Bip01_L_Hand", "Bip01_R_Hand"];
+const FOOT_BONES = ["Bip01_L_Foot", "Bip01_R_Foot"];
+const LEG_TRACK_BONES = LEG_BONES.flatMap(([thigh, calf]) => [thigh, calf]);
+/** 视线偏航 / 俯仰上限：超过这个幅度头颈会显得僵硬。 */
+const MAX_YAW = 65 * DEG;
+const MAX_PITCH = 40 * DEG;
+/** 颈部承担的转动比例，其余由头部完成。 */
+const NECK_SHARE = 0.4;
+/** 交叠双手的手腕间距。 */
+const HANDS_GAP = 0.035;
+/** 搭在台面上的双手：左手压在右手上面，两只手错开的高度。 */
+const HAND_STACK = 0.025;
+/** 迎宾站姿：手腕落在骨盆前上方。 */
+const WELCOME_REACH = 0.17;
+const WELCOME_LIFT = 0.09;
+/** 坐姿躯干后仰角：桌前坐直、沙发后靠。 */
+const DESK_LEAN = 9 * DEG;
+const LOUNGE_LEAN = 6 * DEG;
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+/** 按世界空间四元数旋转骨骼：等价于 rotateBoneWorld，但不依赖轴与角度的拆分。 */
+function rotateBoneBy(bone: THREE.Object3D, worldQuat: THREE.Quaternion) {
+  const parent = bone.parent;
+  if (!parent) return;
+  const parentQuat = parent.getWorldQuaternion(new THREE.Quaternion());
+  bone.quaternion.premultiply(parentQuat.clone().invert().multiply(worldQuat).multiply(parentQuat));
+  bone.updateWorldMatrix(false, true);
+}
+
+/** 把骨骼的世界朝向直接设为给定四元数（用于让脚掌保持贴地朝向）。 */
+function setBoneWorldQuaternion(bone: THREE.Object3D, worldQuat: THREE.Quaternion) {
+  const parent = bone.parent;
+  if (!parent) return;
+  bone.quaternion.copy(parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(worldQuat));
+  bone.updateWorldMatrix(false, true);
+}
+
+/** 头部朝向：Bip01 骨骼的局部 X 沿骨骼向上、Y 朝前。 */
+function headForward(head: THREE.Object3D) {
+  return new THREE.Vector3(0, 1, 0).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+}
+
+/**
+ * 视线：让头颈转向目标点。颈部与头部按比例分担，绕最小旋转不引入歪头；
+ * 偏航与俯仰相对人物自身朝向计算并限幅，避免拧头过猛。
+ */
+function aimHead(model: THREE.Object3D, group: THREE.Object3D, gaze: [number, number, number], changed: string[]) {
+  const head = model.getObjectByName("Bip01_Head");
+  const neck = model.getObjectByName("Bip01_Neck");
+  if (!head || !neck) return;
+  group.updateWorldMatrix(true, false);
+  const local = group.worldToLocal(new THREE.Vector3(...gaze));
+  const from = group.worldToLocal(head.getWorldPosition(new THREE.Vector3()));
+  const dx = local.x - from.x;
+  const dy = local.y - from.y;
+  const dz = local.z - from.z;
+  const yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -MAX_YAW, MAX_YAW);
+  const pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz)), -MAX_PITCH, MAX_PITCH);
+  const target = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+    .applyQuaternion(group.getWorldQuaternion(new THREE.Quaternion()));
+  const first = new THREE.Quaternion().setFromUnitVectors(headForward(head), target);
+  rotateBoneBy(neck, new THREE.Quaternion().slerp(first, NECK_SHARE));
+  rotateBoneBy(head, new THREE.Quaternion().setFromUnitVectors(headForward(head), target));
+  changed.push(...HEAD_BONES);
+}
+
+/** 躯干后仰：脊柱三节均分角度，绕人物左右轴转回。 */
+function leanBack(model: THREE.Object3D, lateral: THREE.Vector3, angle: number, changed: string[]) {
+  for (const name of SPINE_BONES) {
+    const bone = model.getObjectByName(name);
+    if (bone) rotateBoneWorld(bone, lateral, -angle / SPINE_BONES.length);
+  }
+  model.updateWorldMatrix(true, true);
+  changed.push(...SPINE_BONES);
+}
+
+/** 两段骨骼 IK：把上臂与前臂转到「肩 → 肘 → 腕」指向目标，肘部朝 pole 方向弯曲。 */
+function reachArm(upper: THREE.Object3D, fore: THREE.Object3D, hand: THREE.Object3D, target: THREE.Vector3, pole: THREE.Vector3) {
+  const shoulder = upper.getWorldPosition(new THREE.Vector3());
+  const elbow = fore.getWorldPosition(new THREE.Vector3());
+  const wrist = hand.getWorldPosition(new THREE.Vector3());
+  const upperLength = shoulder.distanceTo(elbow);
+  const foreLength = elbow.distanceTo(wrist);
+  const axis = target.clone().sub(shoulder);
+  // 目标够不着时手臂伸直即可，不拉伸骨骼。
+  const distance = THREE.MathUtils.clamp(axis.length(), Math.abs(upperLength - foreLength) + 0.01, upperLength + foreLength - 0.005);
+  axis.normalize();
+  const bend = pole.clone().addScaledVector(axis, -pole.dot(axis)).normalize();
+  const cos = THREE.MathUtils.clamp((upperLength ** 2 + distance ** 2 - foreLength ** 2) / (2 * upperLength * distance), -1, 1);
+  const elbowTarget = shoulder
+    .clone()
+    .addScaledVector(axis, upperLength * cos)
+    .addScaledVector(bend, upperLength * Math.sqrt(1 - cos * cos));
+  const wristTarget = shoulder.clone().addScaledVector(axis, distance);
+  rotateBoneBy(upper, new THREE.Quaternion().setFromUnitVectors(elbow.clone().sub(shoulder).normalize(), elbowTarget.sub(shoulder).normalize()));
+  const elbowNow = fore.getWorldPosition(new THREE.Vector3());
+  const wristNow = hand.getWorldPosition(new THREE.Vector3());
+  rotateBoneBy(fore, new THREE.Quaternion().setFromUnitVectors(wristNow.sub(elbowNow).normalize(), wristTarget.sub(elbowNow).normalize()));
+}
+
+/**
+ * 把手掌摆到指定朝向：手指方向（骨骼局部 X）与掌心朝向（局部 Y）给定，掌心方向按手指方向正交化。
+ * Bip01 手骨的局部 X 沿手指、Y 朝掌心，两只手一致。
+ */
+function aimHand(hand: THREE.Object3D, finger: THREE.Vector3, palm: THREE.Vector3) {
+  const x = finger.clone().normalize();
+  const y = palm.clone().addScaledVector(x, -palm.dot(x)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  setBoneWorldQuaternion(hand, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)));
+}
+
+/**
+ * 双手交叠：两只手腕送到身前同一处，肘部朝外下方弯曲。
+ * fingers 给出各手的手指方向时，手腕到位后再把手指摆正：
+ * 前臂是斜着伸过来的，不摆正的话手指会朝内下方戳进台面。
+ */
+function foldHands(
+  model: THREE.Object3D,
+  group: THREE.Object3D,
+  wristTarget: (side: number) => THREE.Vector3,
+  changed: string[],
+  fingers?: (side: number) => THREE.Vector3,
+) {
+  const orientation = group.getWorldQuaternion(new THREE.Quaternion());
+  for (const side of [1, -1]) {
+    const tag = side > 0 ? "L" : "R";
+    const upper = model.getObjectByName(`Bip01_${tag}_UpperArm`);
+    const fore = model.getObjectByName(`Bip01_${tag}_Forearm`);
+    const hand = model.getObjectByName(`Bip01_${tag}_Hand`);
+    if (!upper || !fore || !hand) continue;
+    const pole = new THREE.Vector3(side * 0.6, -0.5, -0.6).applyQuaternion(orientation);
+    reachArm(upper, fore, hand, wristTarget(side), pole);
+    const want = fingers?.(side);
+    if (want) aimHand(hand, want, DOWN);
+  }
+  changed.push(...ARM_BONES, ...HAND_BONES);
+}
+
+/** 按站位生成稳定的个体差异：同一个人每次进店体态一致，不同位置的人不会像复制粘贴。 */
+function stanceVariant(position: [number, number, number]) {
+  const base = Math.sin(position[0] * 12.9898 + position[2] * 78.233) * 43758.5453;
+  const pick = (offset: number) => {
+    const value = Math.sin(base + offset * 37.31) * 9631.73;
+    return value - Math.floor(value);
+  };
+  return {
+    /** 重心落在哪一侧（1 = 左腿支撑）。 */
+    side: pick(1) > 0.5 ? 1 : -1,
+    /** 骨盆侧倾（度）。 */
+    sway: 2.4 + pick(2) * 1.2,
+    /** 骨盆侧移（米）。 */
+    shift: 0.012 + pick(3) * 0.008,
+    /** 放松腿膝盖微屈（度）。 */
+    knee: 7 + pick(4) * 4,
+    /** 左右前臂前屈（度）。 */
+    elbow: [12 + pick(5) * 7, 12 + pick(6) * 7] as [number, number],
+    /** 上臂内收（度）：让手贴近大腿。 */
+    adduct: 3 + pick(7) * 2,
+  };
+}
+
+/** 放松站姿：重心落在一条腿上，脊柱反向倾斜，手臂自然微屈，脚掌保持贴地朝向。 */
+function relaxedStance(
+  model: THREE.Object3D,
+  lateral: THREE.Vector3,
+  forward: THREE.Vector3,
+  variant: ReturnType<typeof stanceVariant>,
+  changed: string[],
+) {
+  const pelvis = model.getObjectByName(PELVIS);
+  if (!pelvis?.parent) return;
+  const feet = FOOT_BONES.map((name) => model.getObjectByName(name));
+  const footQuats = feet.map((bone) => bone?.getWorldQuaternion(new THREE.Quaternion()));
+  const sway = variant.sway * DEG * variant.side;
+  const knee = variant.knee * DEG;
+  const support = variant.side > 0 ? "L" : "R";
+  const relaxed = variant.side > 0 ? "R" : "L";
+  model.updateWorldMatrix(true, true);
+  rotateBoneWorld(pelvis, forward, sway);
+  const moved = pelvis.getWorldPosition(new THREE.Vector3()).addScaledVector(lateral, variant.shift * variant.side);
+  pelvis.position.copy(pelvis.parent.worldToLocal(moved));
+  model.updateWorldMatrix(true, true);
+  for (const name of SPINE_BONES) {
+    const bone = model.getObjectByName(name);
+    if (bone) rotateBoneWorld(bone, forward, (-1.4 * sway) / SPINE_BONES.length);
+  }
+  const supportThigh = model.getObjectByName(`Bip01_${support}_Thigh`);
+  const relaxedThigh = model.getObjectByName(`Bip01_${relaxed}_Thigh`);
+  const relaxedCalf = model.getObjectByName(`Bip01_${relaxed}_Calf`);
+  if (supportThigh) rotateBoneWorld(supportThigh, forward, -sway);
+  if (relaxedThigh) {
+    rotateBoneWorld(relaxedThigh, forward, -sway);
+    rotateBoneWorld(relaxedThigh, lateral, -knee * 0.45);
+  }
+  if (relaxedCalf) rotateBoneWorld(relaxedCalf, lateral, knee);
+  model.updateWorldMatrix(true, true);
+  feet.forEach((bone, index) => {
+    const worldQuat = footQuats[index];
+    if (bone && worldQuat) setBoneWorldQuaternion(bone, worldQuat);
+  });
+  changed.push(
+    PELVIS,
+    ...SPINE_BONES,
+    `Bip01_${support}_Thigh`,
+    `Bip01_${relaxed}_Thigh`,
+    `Bip01_${relaxed}_Calf`,
+    ...FOOT_BONES,
+  );
+}
+
+/** 放松站姿的手臂：上臂内收、前臂微屈，让手自然垂在大腿两侧。 */
+function relaxedArms(
+  model: THREE.Object3D,
+  lateral: THREE.Vector3,
+  forward: THREE.Vector3,
+  variant: ReturnType<typeof stanceVariant>,
+  changed: string[],
+) {
+  [1, -1].forEach((side, index) => {
+    const tag = side > 0 ? "L" : "R";
+    const upper = model.getObjectByName(`Bip01_${tag}_UpperArm`);
+    const fore = model.getObjectByName(`Bip01_${tag}_Forearm`);
+    if (upper) rotateBoneWorld(upper, forward, -side * variant.adduct * DEG);
+    if (fore) rotateBoneWorld(fore, lateral, -variant.elbow[index] * DEG);
+    model.updateWorldMatrix(true, true);
+  });
+  changed.push(...ARM_BONES);
+}
 
 export const customerRigLooks = {
   desk: { model: "fa05", stand: "idleF", sit: "sitTableF", walk: "walkF" },
@@ -241,6 +421,9 @@ export function RiggedPerson({
   animate = false,
   moving = false,
   seatHeight = SEAT_HIPS_Y,
+  posture,
+  rest,
+  gaze,
 }: {
   pose: "seated" | "standing";
   position: [number, number, number];
@@ -252,6 +435,12 @@ export function RiggedPerson({
   moving?: boolean;
   /** 坐姿骨盆高度：不同座椅（柜台椅 / 沙发 / 扶手椅）座面高度不同。 */
   seatHeight?: number;
+  /** 姿态微调：按所处场景补上自然体态（走动时不生效）。 */
+  posture?: Posture;
+  /** 坐姿时双手交叠搭放的台面。 */
+  rest?: HandRest;
+  /** 视线目标（世界坐标）：头颈转向这个点。 */
+  gaze?: [number, number, number];
 }) {
   const group = useRef<THREE.Group>(null);
   const fit = useRef<THREE.Group>(null);
@@ -299,8 +488,9 @@ export function RiggedPerson({
   // 每次重渲染都重建会把动作重置回第 0 帧并重算贴地对齐，走动中的人物会一顿一顿、忽高忽低。
   const clips = useMemo(() => (clip ? [clip] : []), [clip]);
   const { actions, mixer } = useAnimations(clips, group);
-  const aligned = useRef(false);
+  const alignedClip = useRef<THREE.AnimationClip | null | undefined>(undefined);
   const bakedLegs = useRef(false);
+  const variant = useMemo(() => stanceVariant(position), [position]);
 
   // 身高归一化：模型本身以米为单位，默认保留原始身高；需要统一时按骨骼高度换算。
   const factor = useMemo(() => {
@@ -330,7 +520,6 @@ export function RiggedPerson({
       action.time = 0;
     }
     mixer.update(0);
-    aligned.current = false;
     invalidate();
   }, [actions, mixer, clip, animate, invalidate]);
 
@@ -338,41 +527,87 @@ export function RiggedPerson({
   // 站立时脚底贴地，坐姿把骨盆放到对应座椅的高度。
   useFrame(() => {
     if (!fit.current || !group.current) return;
-    if (!aligned.current) {
-      fit.current.position.set(0, 0, 0);
-      fit.current.updateWorldMatrix(true, true);
-      const pelvis = model.getObjectByName(PELVIS);
-      if (pelvis) {
-        const world = pelvis.getWorldPosition(scratchA);
-        const local = group.current.worldToLocal(scratchB.copy(world));
-        fit.current.position.x = -local.x;
-        fit.current.position.z = -local.z;
-        if (pose === "seated") {
-          fit.current.position.y = seatHeight - world.y;
-        } else {
-          fit.current.position.y = SOLE - lowestFootY(model);
-        }
-      }
-      aligned.current = true;
-      if (pose === "seated") {
+    // 每个片段只对齐一次：效果回调晚于首帧渲染，回调里不再重置对齐标记，
+    // 否则同一片段会被对齐两次，姿态微调叠加成外展手臂。
+    if (alignedClip.current === clip) {
+      // 轨道里缺腿部旋转轨道时的兜底：仍然每帧修正一次。
+      if (pose === "seated" && !bakedLegs.current) {
         const lateral = scratchLateral
           .set(1, 0, 0)
           .applyQuaternion(group.current.getWorldQuaternion(scratchQuat));
         levelSeatedLegs(model, lateral);
-        // 把修正结果烘进动画轨道：mixer 每帧都会重新套用动作，
-        // 烘进轨道后就不用每帧再解一遍，动画动起来时腿部也不会抖。
-        bakedLegs.current = clip ? bakeLegTracks(clip, model) : false;
       }
-      invalidate();
       return;
     }
-    // 轨道里缺腿部旋转轨道时的兜底：仍然每帧修正一次。
-    if (pose === "seated" && !bakedLegs.current) {
-      const lateral = scratchLateral
-        .set(1, 0, 0)
-        .applyQuaternion(group.current.getWorldQuaternion(scratchQuat));
-      levelSeatedLegs(model, lateral);
+    // 对齐前先把片段首帧套到骨骼上：首帧渲染时动作可能还没开始播放。
+    if (clip) applyClipPose(clip, model);
+    fit.current.position.set(0, 0, 0);
+    fit.current.updateWorldMatrix(true, true);
+    const pelvis = model.getObjectByName(PELVIS);
+    if (pelvis) {
+      const world = pelvis.getWorldPosition(scratchA);
+      const local = group.current.worldToLocal(scratchB.copy(world));
+      fit.current.position.x = -local.x;
+      fit.current.position.z = -local.z;
+      if (pose === "seated") {
+        fit.current.position.y = seatHeight - world.y;
+      } else {
+        fit.current.position.y = SOLE - lowestFootY(model);
+      }
     }
+    alignedClip.current = clip;
+    const orientation = group.current.getWorldQuaternion(new THREE.Quaternion());
+    const lateral = scratchLateral.set(1, 0, 0).applyQuaternion(orientation);
+    if (pose === "seated") {
+      levelSeatedLegs(model, lateral);
+      // 把修正结果烘进动画轨道：mixer 每帧都会重新套用动作，
+      // 烘进轨道后就不用每帧再解一遍，动画动起来时腿部也不会抖。
+      bakedLegs.current = clip ? bakeTracks(clip, model, LEG_TRACK_BONES) : false;
+    }
+    // 姿态微调：走动时保留原始走路动作，只在站定 / 落座后补体态。
+    if (clip && !walking) {
+      const changed: string[] = [];
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation);
+      // 锁骨挂在颈椎下面，转脖子会带着肩膀和手臂一起动：
+      // 先定躯干与视线，最后才摆手臂，手才能落在目标位置。
+      if (posture === "stand") {
+        relaxedStance(model, lateral, forward, variant, changed);
+      } else if (pose === "seated" && posture) {
+        leanBack(model, lateral, posture === "desk" ? DESK_LEAN : LOUNGE_LEAN, changed);
+      }
+      if (gaze) aimHead(model, group.current, gaze, changed);
+      if (posture === "stand") {
+        relaxedArms(model, lateral, forward, variant, changed);
+      } else if (posture === "welcome") {
+        const lift = pelvis ? pelvis.getWorldPosition(scratchA).y + WELCOME_LIFT * factor : 0;
+        foldHands(
+          model,
+          group.current,
+          (side) => {
+            const target = group.current!.localToWorld(new THREE.Vector3(side * HANDS_GAP, 0, WELCOME_REACH));
+            target.y = lift;
+            return target;
+          },
+          changed,
+        );
+      } else if (posture === "desk" && rest && pose === "seated") {
+        foldHands(
+          model,
+          group.current,
+          (side) => {
+            const target = group.current!.localToWorld(new THREE.Vector3(side * HANDS_GAP, 0, rest.reach));
+            // 左手压在右手上面，两只手才不会互相穿插。
+            target.y = rest.height + (side > 0 ? HAND_STACK : 0);
+            return target;
+          },
+          changed,
+          // 手指朝内、略向前、略微下压：两只手在台面上交叠，指尖贴着台面。
+          (side) => forward.clone().multiplyScalar(0.4).addScaledVector(lateral, -side * 0.8).addScaledVector(DOWN, 0.14),
+        );
+      }
+      if (changed.length) bakeTracks(clip, model, changed);
+    }
+    invalidate();
   });
 
   return (
@@ -397,46 +632,7 @@ export class PersonBoundary extends Component<{ fallback: ReactNode; children: R
   }
 }
 
-/** 岗位角色 → 形象：先按岗位语义匹配，未收录的角色按名称稳定散列，保证不同角色形象不同。 */
-const roleLookKeys: Array<{ match: RegExp; key: StaffKey }> = [
-  { match: /总营|库管|凭证/, key: "vaultKeeper" },
-  { match: /信用卡/, key: "cardTeller" },
-  { match: /电子银行|网银/, key: "tellerC" },
-  { match: /账户服务/, key: "serviceTeller" },
-  { match: /客户经理/, key: "accountManager" },
-  { match: /大堂/, key: "lobbyManager" },
-  { match: /理财|财富/, key: "wealthManager" },
-  { match: /信贷|授信|调查/, key: "creditManager" },
-  { match: /审核|审批|审查|风控/, key: "auditor" },
-  { match: /复核|授权|主管/, key: "reviewer" },
-  { match: /国际|外汇|结算/, key: "tellerB" },
-  { match: /临柜|柜员/, key: "tellerA" },
-];
-
-const fallbackKeys: StaffKey[] = [
-  "tellerA",
-  "serviceTeller",
-  "accountManager",
-  "vaultKeeper",
-  "cardTeller",
-  "reviewer",
-  "auditor",
-  "wealthManager",
-];
-
-function hashRole(role: string) {
-  let hash = 0;
-  for (const char of role) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  return hash;
-}
-
-export function roleProfile(role: string): StaffProfile {
-  const key = roleLookKeys.find((item) => item.match.test(role))?.key ?? fallbackKeys[hashRole(role) % fallbackKeys.length];
-  const profile = staffRoster[key];
-  return { key, name: profile.name, uniform: profile.uniform, look: profile.look };
-}
-
-// 场景里常驻的人物与全部动作：进店时由 preloadPeople() 触发，角色选择器里的人物按需加载。
+// 场景里常驻的人物与全部动作：进店时由 preloadPeople() 触发。
 const sceneModels = ["bm01", "bm02", "bm03", "bm04", "bm06", "bm07", "bf02", "bf03", "fa05", "fa11", "ma03", "fa07", "ma08"] as const;
 
 /** 预加载场景常驻人物与动作；登录门脸阶段不调用，避免登录页就下载十几 MB。 */

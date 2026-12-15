@@ -10,10 +10,13 @@ export function BankExterior({
   tier,
   shadows,
   departing,
+  inside = false,
 }: {
   tier: QualityTier;
   shadows: boolean;
   departing: boolean;
+  /** 进店后为 true：室内机位用不到外景灯光，卸载以省掉全场景逐片元的点光源开销。 */
+  inside?: boolean;
 }) {
   const rich = tier !== "performance";
   const profile = qualityProfiles[tier];
@@ -152,10 +155,15 @@ export function BankExterior({
         )),
       )}
 
-      {/* 外景灯光：性能档只留 1 盏 */}
-      <pointLight position={[0, 3.85, 12.3]} intensity={1.8} distance={11} color="#dfeeff" />
-      {rich ? <pointLight position={[5.6, 3.3, 11.2]} intensity={1.2} distance={8} color="#cfe4f8" /> : null}
-      <pointLight position={[0, 1.1, 1]} intensity={0.4} distance={6} color="#dfe9f5" />
+      {/* 外景灯光：进店后室内机位卸载。三盏灯都只照室外与入口，对室内的贡献每盏不超过 3%，
+          透过玻璃看到的室外也只暗约 3%；但前向渲染下每盏灯都要参与全场景标准材质的逐片元计算。 */}
+      {inside ? null : (
+        <>
+          <pointLight position={[0, 3.85, 12.3]} intensity={1.8} distance={11} color="#dfeeff" />
+          {rich ? <pointLight position={[5.6, 3.3, 11.2]} intensity={1.2} distance={8} color="#cfe4f8" /> : null}
+          <pointLight position={[0, 1.1, 1]} intensity={0.4} distance={6} color="#dfe9f5" />
+        </>
+      )}
 
       <ContactShadows
         position={[0, 0.02, 13.4]}

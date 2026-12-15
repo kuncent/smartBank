@@ -3,7 +3,7 @@ import { RoundedBox, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import { twinAssets, twinEnvironment } from "../../twin-assets";
 import type { QualityTier } from "../../twin-assets";
-import { staffLooks } from "../people";
+import { staffLooks } from "../../roles";
 import type { TheaterState } from "../theater";
 import { AssetModel } from "./asset";
 import { ScenePerson, lobbyManagerLook } from "./cast";
@@ -48,41 +48,10 @@ export function Ceiling({ rich: _rich }: { rich: boolean }) {
           <meshBasicMaterial color="#cfe9ff" toneMapped={false} />
         </mesh>
       ))}
-      <CeilingDownlights />
-      {/* 筒灯与灯带本身是自发光面，光照交给半球光 + 主光 + 环境贴图：
+      {/* 灯带本身是自发光面，光照交给半球光 + 主光 + 环境贴图：
           每盏点光源都会让所有标准材质的片元多跑一轮循环，这里不再为装饰灯补光。 */}
     </group>
   );
-}
-
-/** 28 个筒灯合并为一个 InstancedMesh，减少 27 次 draw call 与材质切换。 */
-export function CeilingDownlights() {
-  const positions = useMemo(() => {
-    const list: Array<[number, number, number]> = [];
-    [-9, -6, -3, 0, 3, 6, 9].forEach((x) => {
-      [-7.4, -4.6, -1.8, 1].forEach((z) => list.push([x, 4.44, z]));
-    });
-    return list;
-  }, []);
-  const geometry = useMemo(() => new THREE.CircleGeometry(0.14, 16), []);
-  const material = useMemo(() => new THREE.MeshBasicMaterial({ color: "#f2f8ff", toneMapped: false }), []);
-  const mesh = useRef<THREE.InstancedMesh>(null);
-
-  useEffect(() => {
-    if (!mesh.current) return;
-    const matrix = new THREE.Matrix4();
-    const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-    const scale = new THREE.Vector3(1, 1, 1);
-    const position = new THREE.Vector3();
-    positions.forEach(([x, y, z], index) => {
-      position.set(x, y, z);
-      matrix.compose(position, quaternion, scale);
-      mesh.current?.setMatrixAt(index, matrix);
-    });
-    mesh.current.instanceMatrix.needsUpdate = true;
-  }, [positions]);
-
-  return <instancedMesh ref={mesh} args={[geometry, material, positions.length]} />;
 }
 
 export function GroundAndPlinth() {
@@ -490,15 +459,6 @@ export function SideWalls() {
         <boxGeometry args={[0.3, 4.6, 20]} />
         <meshStandardMaterial color="#f2f7fb" roughness={0.72} />
       </mesh>
-      {/* 白色墙面加入浅蓝竖向分缝，增加石材立面的尺度感 */}
-      {[-12.43, 12.43].map((x) =>
-        [-8.2, -4.9, -1.6, 1.7, 5.0, 8.3].map((z) => (
-          <mesh key={`flute-${x}-${z}`} position={[x, 2.62, z]}>
-            <boxGeometry args={[0.035, 3.5, 0.06]} />
-            <meshStandardMaterial color="#dce7f2" metalness={0.25} roughness={0.35} />
-          </mesh>
-        )),
-      )}
       {[-12.46, 12.46].map((x) => (
         <group key={`wainscot-${x}`}>
           <mesh position={[x, 1.0, 0]} receiveShadow>
@@ -646,10 +606,6 @@ export function BrandWall() {
       <mesh position={[0, 0, 0.02]}>
         <planeGeometry args={[7.15, 2.22]} />
         <meshBasicMaterial map={texture} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, -1.32, 0.03]}>
-        <boxGeometry args={[7.5, 0.035, 0.06]} />
-        <meshBasicMaterial color="#2e8fd6" toneMapped={false} />
       </mesh>
       <pointLight position={[0, 0.1, 1.4]} intensity={2.4} distance={6.5} color="#8fd0ff" />
     </group>
@@ -838,29 +794,6 @@ export function ReceptionZone({ shadows }: { shadows: boolean }) {
         <boxGeometry args={[4.0, 0.035, 0.02]} />
         <meshBasicMaterial color="#cfe9ff" toneMapped={false} />
       </mesh>
-      <mesh position={[0, 0.62, 0.48]}>
-        <planeGeometry args={[2.4, 0.3]} />
-        <meshBasicMaterial color="#0e3a5f" />
-      </mesh>
-      <AssetModel asset={twinAssets.laptop} position={[0.9, 1.13, -0.1]} rotation={[0, -0.35, 0]} shadows={shadows} />
-      <AssetModel asset={twinAssets.vase} position={[-1.2, 1.13, -0.12]} rotation={[0, 0.3, 0]} shadows={shadows} />
-      <mesh position={[0, 1.75, 0.12]} castShadow>
-        <boxGeometry args={[3.4, 0.9, 0.04]} />
-        <meshPhysicalMaterial
-          color="#d9ecf5"
-          roughness={0.06}
-          transparent
-          opacity={0.18}
-          envMapIntensity={1.4}
-          depthWrite={false}
-        />
-      </mesh>
-      {[-1.7, 1.7].map((x) => (
-        <mesh key={x} position={[x, 1.45, 0.12]}>
-          <boxGeometry args={[0.035, 1.1, 0.05]} />
-          <meshStandardMaterial color="#b9bcc0" metalness={0.9} roughness={0.2} />
-        </mesh>
-      ))}
       <AssetModel
         asset={twinAssets.armchair}
         position={[0, 0, -1.35]}
@@ -868,13 +801,15 @@ export function ReceptionZone({ shadows }: { shadows: boolean }) {
         scaleMultiplier={0.95}
         shadows={shadows}
       />
-      {/* 大堂经理站在接待台前迎客。 */}
+      {/* 大堂经理站在接待台前迎客：双手交叠于身前，视线朝向入口。 */}
       <ScenePerson
         pose="standing"
         position={[1.55, 0, 1.2]}
         rotation={[0, 0.3, 0]}
         look={staffLooks.lobbyManager}
         fallback={lobbyManagerLook}
+        posture="welcome"
+        gaze={[0, 1.55, 4]}
       />
     </group>
   );

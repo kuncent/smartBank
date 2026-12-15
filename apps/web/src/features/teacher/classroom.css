@@ -1,0 +1,734 @@
+/* 教师课堂页：卡片、按钮、药丸与吸顶控制条按 v9 观感重排；
+   掌握度矩阵与结算表保持信息密度，弹层与新手引导挂在 body 上仍走各自的样式。 */
+
+.tc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tc-desc {
+  margin: 6px 0 14px;
+  font-size: 13px;
+  color: var(--v9-ink-3);
+}
+
+.tc-refreshed {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+/* 班级卡：白色小卡，选中时描品牌边。 */
+.tc-classes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tc-class {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 150px;
+  padding: 10px 14px;
+  border: 1.5px solid transparent;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--v9-shadow);
+  color: var(--v9-ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.3s, background 0.3s, color 0.3s;
+}
+
+.tc-class b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.tc-class small {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-class:hover {
+  background: #f2f8fd;
+}
+
+.tc-class.is-active {
+  border-color: rgba(46, 143, 214, 0.6);
+  background: #e8f3fb;
+  color: var(--v9-teal-3);
+}
+
+/* ---------- 吸顶课堂控制条 ---------- */
+.tc-control-bar {
+  position: sticky;
+  /* 贴住内容区上沿：留缝的话滚动的内容会从缝里露出来。 */
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 22px;
+  /* 吸顶后底下的内容会滚到它后面：底色要够实，矩阵文字不能从毛玻璃里透出来。 */
+  background: rgba(255, 255, 255, 0.985);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--v9-shadow);
+}
+
+.tc-control-bar .tc-broadcast {
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+
+.tc-control-bar a.v9-btn {
+  text-decoration: none;
+}
+
+/* 锚点跳转不被吸顶控制条遮住：留出控制条高度 + 一点间隙。 */
+#tc-control {
+  scroll-margin-top: 76px;
+}
+
+@media print {
+  .tc-control-bar {
+    display: none !important;
+  }
+}
+
+.tc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  background: #dcf5ea;
+  color: #2a9d74;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tc-state.is-frozen {
+  background: #d7ecfb;
+  color: var(--v9-teal-3);
+}
+
+.tc-state.is-idle {
+  background: #eef2f6;
+  color: var(--v9-ink-3);
+}
+
+.tc-state.is-ended {
+  background: #f0eafc;
+  color: #6b4fb8;
+}
+
+.tc-state.is-error {
+  background: #fde8ea;
+  color: #d64550;
+}
+
+/* 状态条旁的时间：只读信息，不抢按钮的位置。 */
+.tc-session-span {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 班级卡片右上角的本节课状态。 */
+.tc-class-state {
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #eef2f6;
+  color: var(--v9-ink-3);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tc-class-state.is-live {
+  background: #dcf5ea;
+  color: #2a9d74;
+}
+
+.tc-class-state.is-frozen {
+  background: #d7ecfb;
+  color: var(--v9-teal-3);
+}
+
+.tc-class-state.is-ended {
+  background: #f0eafc;
+  color: #6b4fb8;
+}
+
+.tc-broadcast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 19px;
+  background: #eef4fa;
+  color: var(--v9-ink-3);
+}
+
+.tc-broadcast input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* 输入框没有自己的边框，焦点环画在容器上。 */
+.tc-broadcast:focus-within {
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(79, 163, 224, 0.28);
+}
+
+.tc-select {
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 17px;
+  background: #eef4fa;
+  color: var(--v9-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 课堂控制 ---------- */
+.tc-chip {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #eef4fa;
+  color: var(--v9-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.3s, color 0.3s;
+}
+
+.tc-chip:hover:not(:disabled) {
+  background: #dcedfb;
+  color: var(--v9-teal-3);
+}
+
+.tc-chip.is-on {
+  background: #dcedfb;
+  color: var(--v9-teal-3);
+}
+
+.tc-inject strong,
+.tc-live strong {
+  color: var(--v9-ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tc-inject > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 同一张卡片里的表：左右出血到卡片边缘（v9 卡片内边距 22px / 18px），表格样式全部交给 .data-table。 */
+.v9-card .tc-table-wrap {
+  margin: 0 -22px -18px;
+}
+
+.v9-card .tc-table-wrap + .tc-table-wrap {
+  margin-top: 16px;
+}
+
+.tc-table-wrap small {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: #edf3f8;
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tc-tag.is-ok {
+  background: #dcf5ea;
+  color: #2a9d74;
+}
+
+/* ---------- 掌握度矩阵 ----------
+   固定表格布局：技能列等宽、学生列定宽；技能列多时表格自己横向滚动，学生列 sticky 在左。
+   --tc-cols 由 TSX 注入技能列数，min-width 保证窄屏下技能列不被挤扁、不把卡片撑破。 */
+.tc-matrix {
+  --tc-name-w: 176px;
+  --tc-skill-w: 58px;
+  --tc-cols: 1;
+}
+
+.tc-matrix .data-table {
+  table-layout: fixed;
+  min-width: calc(var(--tc-name-w) + var(--tc-cols) * var(--tc-skill-w));
+}
+
+/* 表头：技能名横排折行、高度固定、底对齐（名字贴着各自那一列），红点压在名字正上方。 */
+.tc-matrix .data-table th {
+  height: 62px;
+  padding: 8px 5px 9px;
+  border-right: 1px solid var(--v9-line-2);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  vertical-align: bottom;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* 窄列里把折行匀开：五字名不再落单一个字。 */
+  text-wrap: balance;
+}
+
+.tc-matrix .data-table th.is-hot {
+  background: #e2effb;
+  color: var(--v9-teal-3);
+}
+
+/* 表格出血到卡片边缘：最后一列不再往卡片边线上多描一条。 */
+.tc-matrix .data-table th:last-child,
+.tc-matrix .data-table td:last-child {
+  border-right: 0;
+}
+
+.tc-matrix .data-table td.tc-sticky,
+.tc-matrix .data-table th.tc-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--tc-name-w);
+  padding: 9px 12px;
+  border-right: 1px solid var(--v9-line-2);
+  background: #fff;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.tc-matrix .data-table th.tc-sticky {
+  background: #f5f9fd;
+}
+
+/* 左上角斜线表头：右上「技能点」、左下「学生」，不留给它一整块空白。 */
+.tc-matrix .data-table th.tc-corner {
+  background:
+    linear-gradient(
+      to bottom right,
+      transparent calc(50% - 0.5px),
+      var(--v9-line) calc(50% - 0.5px),
+      var(--v9-line) calc(50% + 0.5px),
+      transparent calc(50% + 0.5px)
+    ),
+    #f5f9fd;
+}
+
+.tc-corner span {
+  position: absolute;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--v9-ink-3);
+}
+
+.tc-corner span:first-child {
+  top: 8px;
+  right: 10px;
+}
+
+.tc-corner span:last-child {
+  bottom: 9px;
+  left: 12px;
+}
+
+/* 横向滚动后 sticky 列右缘补一条线 + 渐变投影：塌边表格的边框不会跟着 sticky 走，投影得自己画。 */
+.tc-matrix.is-scrolled .data-table td.tc-sticky,
+.tc-matrix.is-scrolled .data-table th.tc-sticky {
+  box-shadow: inset -1px 0 0 var(--v9-line);
+}
+
+.tc-matrix.is-scrolled .data-table .tc-sticky::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 14px;
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(12, 29, 48, 0.16), rgba(12, 29, 48, 0));
+}
+
+.tc-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tc-sticky b {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.tc-who small {
+  font-size: 11px;
+}
+
+.tc-tally {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tc-tally .is-skilled {
+  color: #2a9d74;
+}
+
+.tc-tally .is-basic {
+  color: #b7791f;
+}
+
+.tc-tally .is-none {
+  color: var(--v9-ink-3);
+}
+
+.tc-dot-red {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef5f6b;
+}
+
+.tc-matrix .data-table th .tc-dot-red {
+  display: block;
+  margin: 0 auto 4px;
+}
+
+/* 卡片头右侧图例：色块与红点的含义不再只写在说明文字里。 */
+.tc-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v9-ink-3);
+}
+
+.tc-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.tc-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--v9-line);
+  border-radius: 4px;
+}
+
+.tc-swatch.is-none {
+  background: #fff;
+}
+
+.tc-swatch.is-basic {
+  background: #fdf0cf;
+}
+
+.tc-swatch.is-skilled {
+  background: #dcf5ea;
+}
+
+/* 单元格：等级文字 + 三段进度条；未掌握只留淡灰占位，整张表仍然读得出网格。 */
+.tc-matrix .data-table td.tc-level {
+  padding: 8px 4px;
+  border-right: 1px solid var(--v9-line-2);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.tc-lv {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tc-meter {
+  position: relative;
+  display: block;
+  width: 30px;
+  height: 4px;
+  margin: 5px auto 0;
+  background: repeating-linear-gradient(90deg, rgba(12, 29, 48, 0.13) 0 8px, transparent 8px 10px);
+}
+
+.tc-meter::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--tc-lv, 0) * 10px);
+  background: repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 10px);
+}
+
+.tc-matrix .data-table td.is-basic {
+  --tc-lv: 2;
+  background: #fdf0cf;
+  color: #b7791f;
+}
+
+.tc-matrix .data-table td.is-skilled {
+  --tc-lv: 3;
+  background: #dcf5ea;
+  color: #2a9d74;
+}
+
+/* 行悬停与列联动：在单元格底色上叠一层淡蓝，等级色不被盖掉。 */
+.tc-matrix .data-table tbody tr:hover td,
+.tc-matrix .data-table td.is-hot {
+  background-image: linear-gradient(rgba(46, 143, 214, 0.1), rgba(46, 143, 214, 0.1));
+}
+
+/* 单元格按钮：铺满整格，底色与进度条仍由 td 决定；鼠标、触屏与键盘走同一套选中。 */
+.tc-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  /* 热区不小于 24px，同时不把行高撑得比原来高。 */
+  min-height: 24px;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tc-cell:focus-visible {
+  outline: 2px solid var(--v9-teal-3);
+  outline-offset: 1px;
+}
+
+/* 选中的单元格：整格描一圈品牌色，与列悬停的淡蓝叠在一起也读得出。 */
+.tc-matrix .data-table td.tc-level.is-picked {
+  box-shadow: inset 0 0 0 2px var(--v9-teal-3);
+}
+
+/* 矩阵下方的详情条：表格不再吃掉卡片下内边距，详情条才有落脚处。 */
+.v9-card .tc-table-wrap.has-detail {
+  margin-bottom: 0;
+}
+
+.tc-matrix-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding-top: 12px;
+  color: var(--v9-ink-2);
+  font-size: 13px;
+}
+
+.tc-detail-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 依据是整条里最长的一项：给它剩余宽度，其余项保持一行一条的紧凑。 */
+.tc-detail-item.is-basis {
+  flex: 1 1 280px;
+}
+
+.tc-detail-item small {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-detail-item b {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.tc-detail-level {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: #edf3f8;
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tc-detail-level.is-basic {
+  background: #fdf0cf;
+  color: #b7791f;
+}
+
+.tc-detail-level.is-skilled {
+  background: #dcf5ea;
+  color: #2a9d74;
+}
+
+.tc-detail-hint {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-control {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tc-control-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tc-inject {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tc-live {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tc-live p {
+  margin: 6px 0 0;
+  color: var(--v9-ink-2);
+  font-size: 13px;
+}
+
+.tc-live p small {
+  margin-left: 8px;
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-live ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tc-live li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--v9-line-2);
+  font-size: 13px;
+}
+
+.tc-live li b {
+  color: var(--ink);
+}
+
+.tc-live li span {
+  flex: 1;
+  color: var(--v9-ink-3);
+}
+
+.tc-live li small {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.tc-muted {
+  color: var(--v9-ink-3);
+}
+
+.tc-empty {
+  margin: 0;
+  color: var(--v9-ink-3);
+  font-size: 13px;
+}
+
+td.tc-empty {
+  padding: 18px;
+  text-align: center;
+}
+
+/* ---------- 确认弹层（挂在 body 上） ---------- */
+.tc-confirm-text {
+  margin: 0;
+  color: #5b6a82;
+  font-size: var(--font-xs);
+  line-height: 1.7;
+}
+
+/* ---------- 新手引导（遮罩 + 高亮框 + 提示框，挂在 body 上） ---------- */
+.tg-root { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+/* 压暗：四块固定定位的矩形围出中间的洞（位置由 TSX 按目标控件算），圆角处留 3px 余量。 */
+.tg-shade { position: fixed; background: rgba(15, 23, 42, 0.52); pointer-events: none; }
+.tg-spot { position: fixed; border-radius: 12px; outline: 2px solid var(--primary); animation: tg-pulse 1.6s ease-in-out infinite; }
+@keyframes tg-pulse { 0%, 100% { outline-color: rgba(18, 56, 110, 0.95); } 50% { outline-color: rgba(18, 56, 110, 0.35); } }
+.tg-hand { position: absolute; top: -11px; left: -11px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--primary-strong); color: #fff; box-shadow: 0 4px 12px rgba(18, 56, 110, 0.45); pointer-events: none; }
+/* 高度兜底：内容过长时说明框内部滚动，不越过视口、不压住底部按钮。 */
+.tg-tip { position: fixed; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 18px 40px rgba(15, 23, 42, 0.24); pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; }
+.tg-tip-head { display: flex; align-items: center; gap: 8px; }
+.tg-step { color: var(--text-muted); font-size: var(--font-xs); font-weight: 700; }
+.tg-verb { padding: 2px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary-ink); font-size: var(--font-xs); font-weight: 700; }
+.tg-close { display: grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.tg-close:hover { background: #f1f5fb; color: #41506a; }
+.tg-tip h3 { margin: 8px 0 4px; font-size: 14px; font-weight: 700; }
+.tg-tip p { margin: 0; color: #5b6a82; font-size: var(--font-sm); line-height: 1.65; }
+.tg-foot { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.tg-dots { display: flex; gap: 5px; margin-right: auto; }
+.tg-dots i { width: 6px; height: 6px; border-radius: 50%; background: #dbe4f0; }
+.tg-dots i.is-on { background: var(--primary); }
+.tg-actions { display: flex; gap: 6px; }
+
+@media (max-width: 1180px) {
+  .tc-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 窄屏收紧掌握度矩阵的技能列：学生列要放得下汇总行，宽度不动；技能列保持等宽，列数再多也只让表格自己横向滚动。 */
+  .tc-matrix {
+    --tc-skill-w: 56px;
+  }
+}

@@ -72,7 +72,7 @@ export const submitDecisionSchema = z.object({
 export const createTeachingNoteSchema = z.object({
   studentId: z.string().min(1).max(40),
   kind: z.enum(["feedback", "coaching"]),
-  message: z.string().min(2).max(500),
+  message: z.string().trim().min(2).max(500),
 });
 
 export const trainingModuleKeySchema = z.enum(["counter", "pay", "credit", "itl"]);
@@ -83,7 +83,19 @@ export const submitTrainingNodeSchema = z.object({
   projectId: z.number().int().min(1),
   nodeIndex: z.number().int().min(0),
   caseNo: trainingCaseNoSchema,
-  form: z.record(z.string(), z.string()).default({}),
+  // 单个字段值限长：真实业务表单不会有超长录入，限长可以挡住把整段文本塞进表单的滥用。
+  form: z.record(z.string(), z.string().max(500)).default({}),
+});
+
+/** 业务授权：提交柜员号与密码，由服务端校验收权人身份与额度。 */
+export const trainingAuthorizeSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  form: z.record(z.string(), z.string().max(500)).default({}),
+  tellerNo: z.string().trim().min(1).max(20),
+  password: z.string().min(1).max(40),
 });
 
 export const trainingHintSchema = z.object({
@@ -144,13 +156,21 @@ export const trainingProjectSettingSchema = z.object({
   visible: z.boolean(),
   operable: z.boolean(),
   caseNo: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-  feedback: z.enum(["full", "verdict"]).optional(),
+  /** full=含正确答案；reason=只给错因（同一字段第 2 次仍错才给答案）；verdict=仅正误。 */
+  feedback: z.enum(["full", "reason", "verdict"]).optional(),
   exportAllowed: z.boolean().optional(),
+});
+
+/** 沿用同名节点成绩：把本模块其他项目里已办结的同名节点成绩迁到当前节点。 */
+export const trainingReuseSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
 });
 
 export const trainingModuleSettingSchema = z.object({
   enabled: z.boolean(),
-  defaultCase: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   caseWeights: z.tuple([z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100)]),
   projects: z.record(z.string(), trainingProjectSettingSchema),
 });
@@ -172,6 +192,15 @@ export const trainingSettingsSchema = z
       itl: z.number().min(0).max(100),
     }),
     handoffMode: trainingHandoffModeSchema.default("switch"),
+    allowMaterialCopy: z.boolean().default(true),
+    // 开放套次：教学恒开，练习 / 考试按累计规则归一化（见下方 transform），历史数据缺失时默认只有教学。
+    openCases: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1]),
+    scoreWeights: z
+      .object({
+        teaching: z.number().min(0).max(100),
+        simulation: z.number().min(0).max(100),
+      })
+      .default({ teaching: 70, simulation: 30 }),
   })
   .superRefine((value, ctx) => {
     const caseTotal = Object.entries(value.modules).map(([key, module]) => ({
@@ -195,7 +224,20 @@ export const trainingSettingsSchema = z
         path: ["moduleWeights"],
       });
     }
-  });
+    const scoreTotal = value.scoreWeights.teaching + value.scoreWeights.simulation;
+    if (scoreTotal !== 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `教学与仿真占比合计须为 100，当前 ${scoreTotal}`,
+        path: ["scoreWeights"],
+      });
+    }
+  })
+  .transform((value) => ({
+    ...value,
+    // 累计规则：教学恒开；开放考试即三套全开；开放练习即教学 + 练习；其余只有教学。
+    openCases: (value.openCases.includes(3) ? [1, 2, 3] : value.openCases.includes(2) ? [1, 2] : [1]) as Array<1 | 2 | 3>,
+  }));
 
 export const teacherTrainingSettingsSchema = z.object({
   classId: z.number().int().min(1),
@@ -218,5 +260,6 @@ export type TrainingQuizSubmitInput = z.infer<typeof trainingQuizSubmitSchema>;
 export type TrainingQuizResetInput = z.infer<typeof trainingQuizResetSchema>;
 export type TrainingHandoffInput = z.infer<typeof trainingHandoffSchema>;
 export type TrainingRoleSwitchInput = z.infer<typeof trainingRoleSwitchSchema>;
+export type TrainingReuseInput = z.infer<typeof trainingReuseSchema>;
 export type TrainingSettingsInput = z.infer<typeof trainingSettingsSchema>;
 export type TeacherTrainingSettingsInput = z.infer<typeof teacherTrainingSettingsSchema>;

@@ -1,0 +1,2116 @@
+/* ============================================================================
+   v9 外壳与通用基元（与 docs/ui-redesign-mockups/mockups.html 同一套设计语言）
+   ----------------------------------------------------------------------------
+   深色衬底 + 波浪边冰蓝面板 + 悬浮药丸导航 + 底部三枚药丸。
+   页面只管内容：外壳由 components/V9Shell.tsx 提供，这里只放外壳与跨页复用的基元，
+   页面专属样式仍写在各自的 css 里。类名一律带 v9- 前缀，避免与 global.css 的
+   .card / .button / .topbar / .brand 等历史类名冲突。
+   ========================================================================== */
+
+/* 变量挂在 :root 上：弹层若用 portal 挂到 body 也能拿到同一套取值。 */
+:root {
+  --v9-stage: #06131f;
+  --v9-mint-1: #e1f0fb;
+  --v9-mint-2: #f4f9fe;
+  --v9-mint-3: #eaf3fb;
+  --v9-teal: #4fa3e0;
+  --v9-teal-2: #8fc4ea;
+  --v9-teal-3: #0a6fb3;
+  --v9-grad: linear-gradient(100deg, #005fa8 0%, #1f7fc8 100%);
+  --v9-ink-2: #3d5a73;
+  --v9-ink-3: #4f6d89;
+  --v9-ink-4: #a9c0d3;
+  --v9-line: rgba(12, 29, 48, 0.07);
+  --v9-line-2: rgba(12, 29, 48, 0.045);
+  --v9-shadow: 0 22px 44px -26px rgba(10, 74, 120, 0.28), 0 2px 6px rgba(10, 74, 120, 0.04);
+  --v9-shadow-2: 0 30px 60px -26px rgba(10, 74, 120, 0.42), 0 4px 10px rgba(10, 74, 120, 0.06);
+  --v9-r: 22px;
+  --v9-sans: "Microsoft YaHei UI", "Microsoft YaHei", "等线", DengXian, sans-serif;
+  --v9-num: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --v9-mono: Consolas, "Courier New", monospace;
+  --v9-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --v9-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* 版式常量：舞台上下留白（胶囊舱到页面边框的距离）、面板内边距（顶部让出缺口里的导航，底部让出三枚药丸）。
+     上下合计 44px 保持不变：顶部 20 + 底部 24，胶囊舱整体在视口内微调位置。 */
+  --v9-top: 20px;
+  --v9-bottom: 24px;
+  /* 内容区上下留 89 / 79px：顶栏下沿 69px、底部药丸上沿 62px，呼吸感要留足，别把内容区压到舱壁上。 */
+  --v9-pad-top: 89px;
+  --v9-pad-bottom: 79px;
+}
+
+/* 外壳定高：顶栏、导航与底部三枚药丸始终留在视口里，只有内容区自己滚动。 */
+.v9-stage {
+  height: 100vh;
+  overflow: hidden;
+  padding: var(--v9-top) 36px var(--v9-bottom);
+  background: var(--v9-stage);
+  color: var(--ink);
+  font-family: var(--v9-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+.v9-stage *,
+.v9-stage *::before,
+.v9-stage *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- 面板：圆角主体 + 顶部缺口（药丸导航）+ 底部中央下凸（中间药丸） ---------- */
+.v9-panel {
+  /* 导航固定长度 620px 并水平居中；缺口平底 = 导航宽 + 两侧各 8px 暗缝。 */
+  --v9-nav-w: 620px;
+  --v9-notch-pad: 8px;
+  --v9-notch-side: 560px; /* 品牌 + 右侧工具区：窄屏给它们留的位置 */
+  /* 上下两处共用同一条流线：按 75px 高归一（肩宽 209，控制点 0.52R / 0.48R），下凸按 62/75 等比缩放。 */
+  --v9-curve-r: 209px;
+  --v9-curve-h: 75px;
+  --v9-bump-h: 62px;
+  /* 面板宽 = min(1720px, 视口 - 两侧 36px 舞台留白)；写成 vw，变量在任何元素上取值都一致。 */
+  --v9-panel-w: min(1720px, 100vw - 72px);
+  /* 未收窄的缺口宽（留作肩宽的计算口径）。 */
+  --v9-notch-fit: min(
+    calc(var(--v9-nav-w) + 2 * var(--v9-notch-pad) + 2 * var(--v9-curve-r)),
+    calc(var(--v9-panel-w) - var(--v9-notch-side))
+  );
+  /* 空间不够时上下同步收窄肩部：肩宽 = 缺口宽扣掉平底后的余量，凸槽按同一比例缩放。 */
+  /* 肩宽上限：缺口右缘要离右上工具区留出间隙时启用（默认不限，即满肩宽）。 */
+  --v9-notch-r-cap: var(--v9-curve-r);
+  --v9-notch-r: max(
+    0px,
+    min(
+      var(--v9-curve-r),
+      calc((var(--v9-notch-fit) - var(--v9-nav-w) - 2 * var(--v9-notch-pad)) / 2),
+      var(--v9-notch-r-cap)
+    )
+  );
+  /* 药丸两端探进肩部的深度按肩宽的 0.22 倍收（上限 52px）。
+     判据：药丸端点处的深色深度 ≥ 药丸高（66 / 54 / 44px），整条圆头轮廓都在深色里。
+     0.22 倍时端点深度实测 69.4 / 55.5 / 46.2px（默认 / ≤820 / ≤700 三档），都过线；
+     早先固定探 52px，窄屏肩宽被压到 99 / 76px 后端点深度只剩 34 / 10px（矮屏档 22 / 10px），
+     药丸圆头就压到了面板浅色区约 11~29px。 */
+  --v9-notch-poke: min(52px, calc(var(--v9-notch-r) * 0.22));
+  /* 缺口宽 = 平段（导航宽 − 两侧探进深度）+ 两侧肩部。 */
+  --v9-notch-w: calc(var(--v9-nav-w) - 2 * var(--v9-notch-poke) + 2 * var(--v9-notch-r));
+  --v9-bump-r: calc(var(--v9-notch-r) * 62 / 75);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 1720px;
+  height: 100%;
+  min-height: 0;
+  margin: 0 auto;
+  padding: var(--v9-pad-top) 18px var(--v9-pad-bottom);
+}
+
+.v9-panel-body {
+  position: absolute;
+  /* 下沿与下凸槽同高：凸槽改薄时面板主体跟着收，否则主体与凸槽之间会露出一条深色缝。 */
+  inset: 0 0 var(--v9-bump-h) 0;
+  border-radius: 36px;
+  background: linear-gradient(180deg, var(--v9-mint-1) 0%, var(--v9-mint-2) 46%, var(--v9-mint-3) 100%);
+}
+
+.v9-notch,
+.v9-bump {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  align-items: stretch;
+}
+
+/* 两端曲线块按肩宽渲染：SVG 用 preserveAspectRatio="none" 拉伸到块宽，上下两处因此同形。 */
+.v9-notch .v9-curve,
+.v9-bump .v9-curve {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+.v9-notch .v9-flat {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #06131f;
+}
+
+.v9-bump .v9-flat {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #eaf3fb;
+}
+
+/* 平段向两侧各压 1px：曲线块边缘的抗锯齿会漏出背景色，接缝处就会看到一根竖线。 */
+.v9-notch .v9-flat,
+.v9-bump .v9-flat {
+  margin: 0 -1px;
+}
+
+/* 内容滚到下沿时渐隐，提示「下面还有」：画在面板上而不是内容区上，
+   内容区不能生成层叠上下文（页面内的 fixed 弹层要能盖住顶栏与药丸）。 */
+.v9-panel::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: var(--v9-pad-bottom);
+  height: 26px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(234, 243, 251, 0), var(--v9-mint-3));
+}
+
+.v9-panel.is-fixed::after,
+.v9-panel.is-compact::after {
+  display: none;
+}
+
+.v9-notch {
+  top: 0;
+  /* 缺口 = 平底（导航宽 + 两侧暗缝）+ 两端肩部；不压品牌与右侧信息胶囊。 */
+  width: var(--v9-notch-w);
+  height: var(--v9-curve-h);
+}
+
+.v9-notch .v9-curve {
+  width: var(--v9-notch-r);
+  height: var(--v9-curve-h);
+}
+
+.v9-bump {
+  bottom: 0;
+  width: 751px;
+  height: var(--v9-bump-h);
+}
+
+.v9-bump .v9-curve {
+  width: var(--v9-bump-r);
+  height: var(--v9-bump-h);
+}
+
+/* ---------- 顶栏：品牌 + 悬浮药丸导航 + 工具 ---------- */
+.v9-topbar {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 3px;
+  height: 66px;
+  display: flex;
+  align-items: center;
+  z-index: 5;
+}
+
+.v9-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.v9-mark {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
+  background: var(--v9-grad);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  box-shadow: 0 10px 20px -10px rgba(10, 111, 179, 0.9);
+}
+
+.v9-brand b {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.v9-brand small {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--v9-ink-3);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.v9-nav {
+  position: absolute;
+  left: 50%;
+  /* 缺口高 75px、药丸高 66px：上移 1.5px 让药丸在缺口里上下留白相等。 */
+  top: 1.5px;
+  transform: translateX(-50%);
+  /* 固定长度并水平居中；条目内部按百分比平均分。宽度由 --v9-nav-w 决定（≤1440px 才收窄）。 */
+  width: var(--v9-nav-w);
+  height: 66px;
+  padding: 8px;
+  border-radius: 33px;
+  background: var(--v9-grad);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 18px 34px -16px rgba(10, 111, 179, 0.9);
+}
+
+.v9-nav .v9-ind {
+  position: absolute;
+  z-index: 0;
+  left: 8px;
+  top: 8px;
+  height: 50px;
+  border-radius: 25px;
+  background: #fff;
+  box-shadow: 0 8px 18px -8px rgba(12, 29, 48, 0.4);
+  transition: left 0.55s var(--v9-spring), width 0.55s var(--v9-spring), top 0.55s var(--v9-spring), height 0.55s var(--v9-spring);
+}
+
+.v9-nav button {
+  position: relative;
+  z-index: 1;
+  /* 等分整条导航：每个条目拿到相同的份额，文字不换行、过长省略。 */
+  flex: 1 1 0;
+  min-width: 0;
+  height: 50px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  border-radius: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: 600 16px var(--v9-sans);
+  color: rgba(255, 255, 255, 0.95);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.35s;
+}
+
+.v9-nav button .v9-nav-tx {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v9-nav button svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* 条目 ≥5 个时收窄一档：去掉图标、字号与内边距各降一点，最长的「孪生银行网点」也能完整显示。 */
+.v9-nav.is-dense button {
+  padding: 0 6px;
+  font-size: 14px;
+}
+
+.v9-nav.is-dense button svg {
+  display: none;
+}
+
+/* ≤1440px：导航按视口收窄（下限 480px），省下的宽度留给上下缓肩，肩部不被压成陡坡。 */
+@media (max-width: 1440px) {
+  .v9-panel {
+    --v9-nav-w: clamp(480px, 100vw - 846px, 620px);
+  }
+}
+
+/* 1537~1766px：右上胶囊带成绩摘要（>1536px 才显示），工具区宽到 342px；面板还没封顶 1720px，
+   缺口右缘离工具区左缘不够远，肩宽按面板宽收窄，让两者留出 18px。
+   缺口宽 = 导航宽 + 1.56 × 肩宽（探进深度按 0.22 × 肩宽收），
+   留 18px 间隙即 缺口宽 ≤ 面板宽 − 2 × (顶栏内缩 18 + 工具区 342 + 18) = 面板宽 − 756px。
+   ≥1767px 面板宽 ≥ 1695px，肩宽回到满值 209（缺口 946），与收窄前一致。
+   只对带成绩摘要的面板（.has-me-score）生效：教师端工具区只有 208px，缺口不必让位。 */
+@media (min-width: 1537px) and (max-width: 1766px) {
+  .v9-panel.has-me-score {
+    --v9-notch-r-cap: calc((var(--v9-panel-w) - 756px - var(--v9-nav-w)) / 1.56);
+  }
+}
+
+/* 窄屏再收一档：所有导航都去图标、缩字号，仍然等分居中，文字不省略。 */
+@media (max-width: 1400px) {
+  .v9-nav button,
+  .v9-nav.is-dense button {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
+  .v9-nav button svg,
+  .v9-nav.is-dense button svg {
+    display: none;
+  }
+}
+
+@media (max-width: 1280px) {
+  .v9-nav button,
+  .v9-nav.is-dense button {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+}
+
+.v9-nav button:hover {
+  color: #fff;
+}
+
+.v9-nav button.is-active {
+  color: var(--ink);
+}
+
+.v9-nav button:focus-visible,
+.v9-tools .v9-ib:focus-visible,
+.v9-tools .v9-me:focus-visible,
+.v9-statpill:focus-visible,
+.v9-chip:focus-visible {
+  outline: 3px solid rgba(143, 196, 234, 0.9);
+  outline-offset: 2px;
+}
+
+.v9-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v9-tools .v9-ib {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--v9-ink-2);
+  cursor: pointer;
+  transition: background 0.3s, color 0.3s, transform 0.4s var(--v9-spring);
+}
+
+.v9-tools .v9-ib:hover {
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--v9-teal-3);
+  transform: translateY(-2px);
+}
+
+.v9-tools .v9-ib svg {
+  width: 21px;
+  height: 21px;
+}
+
+.v9-tools .v9-ib.is-text {
+  width: auto;
+  padding: 0 16px;
+  border-radius: 22px;
+  gap: 8px;
+  display: inline-flex;
+  align-items: center;
+  font: 600 14px var(--v9-sans);
+  white-space: nowrap;
+}
+
+.v9-tools .v9-ib.is-text svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 右上信息胶囊：头像首字 + 姓名 / 班级 + 成绩摘要。 */
+.v9-tools .v9-me {
+  flex: none;
+  height: 46px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 5px;
+  border: 0;
+  border-radius: 23px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 20px -14px rgba(10, 74, 120, 0.55);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.3s, transform 0.4s var(--v9-spring);
+}
+
+.v9-tools .v9-me:hover {
+  background: #fff;
+  transform: translateY(-2px);
+}
+
+.v9-tools .v9-me .v9-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--v9-grad);
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.v9-tools .v9-me-tx {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.v9-tools .v9-me-tx b {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.v9-tools .v9-me-tx small {
+  max-width: 132px;
+  font-size: 11px;
+  color: var(--v9-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v9-tools .v9-me-score {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--v9-line);
+}
+
+.v9-tools .v9-me-score span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.v9-tools .v9-me-score small {
+  font-size: 11px;
+  color: var(--v9-ink-3);
+  white-space: nowrap;
+}
+
+.v9-tools .v9-me-score b {
+  font-family: var(--v9-num);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v9-teal-3);
+  white-space: nowrap;
+}
+
+/* 1536 及以下：胶囊只留姓名与班级，成绩摘要收起来——凹槽收窄后右侧空间不够，
+   带摘要的胶囊会压到凹槽右肩的流线上（成绩在成绩复盘页仍可看）。 */
+@media (max-width: 1536px) {
+  .v9-tools .v9-me-score {
+    display: none;
+  }
+}
+
+/* ---------- 内容区 ---------- */
+/* 不设 z-index、不加 transform/filter：内容区不生成层叠上下文，页面内的 fixed 弹层才能盖住顶栏与底部药丸。 */
+.v9-content {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  /* 外壳定高后由内容区自己滚动：长页面不必滚到文档末尾才够得着底部的消息中心。 */
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* 底部留出渐隐带的高度：滚到底时最后一行内容不会被渐隐盖住。 */
+  padding-bottom: 26px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(12, 29, 48, 0.2) transparent;
+  /* 吸顶条（步骤条、表头）不要被内容区上沿切掉。 */
+  scroll-padding-top: 16px;
+}
+
+.v9-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.v9-content::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(12, 29, 48, 0.18);
+}
+
+.v9-content::-webkit-scrollbar-thumb:hover {
+  background: rgba(12, 29, 48, 0.32);
+}
+
+/* 三栏工作台（实训舱）：内容区自己定高，三栏各自内部滚动。 */
+.v9-content.is-fixed {
+  flex: none;
+  height: calc(100vh - var(--v9-top) - var(--v9-bottom) - var(--v9-pad-top) - var(--v9-pad-bottom));
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+/* ---------- 底部三枚药丸：左动作 / 中状态坞 / 右动作 ---------- */
+.v9-pills {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  display: grid;
+  /* 左右两列等宽、中列定宽：消息中心列居中，中心与下凸槽、面板中心重合，两侧留白相等。 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 489px) minmax(0, 1fr);
+  justify-content: stretch;
+  align-items: end;
+  z-index: 4;
+}
+
+/* 两侧药丸各自贴边、宽度统一为 356px，左右对称（≤1180px 竖排时仍按整行铺开）。 */
+@media (min-width: 1181px) {
+  .v9-pills > :first-child {
+    justify-self: start;
+    width: min(100%, 356px);
+  }
+
+  .v9-pills > :last-child {
+    justify-self: end;
+    width: min(100%, 356px);
+  }
+}
+
+.v9-statpill {
+  position: relative;
+  height: 56px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px 0 12px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--v9-grad);
+  color: #fff;
+  text-align: left;
+  font: inherit;
+  box-shadow: 0 20px 34px -18px rgba(10, 111, 179, 0.95);
+  cursor: pointer;
+  transition: transform 0.5s var(--v9-ease), box-shadow 0.5s var(--v9-ease);
+}
+
+.v9-statpill.is-big {
+  height: 64px;
+  border-radius: 32px;
+}
+
+.v9-statpill:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 26px 40px -18px rgba(10, 111, 179, 1);
+}
+
+.v9-statpill .v9-ic {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+}
+
+.v9-statpill .v9-ic svg {
+  width: 18px;
+  height: 18px;
+}
+
+.v9-statpill .v9-tx {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.v9-statpill .v9-tx b {
+  font-family: var(--v9-num);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.v9-statpill .v9-tx small {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v9-statpill.is-big .v9-tx {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.v9-statpill.is-big .v9-tx b {
+  font-size: 28px;
+}
+
+.v9-statpill.is-big .v9-tx small {
+  font-size: 13px;
+}
+
+.v9-statpill .v9-go {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  color: #fff;
+  transition: background 0.35s, color 0.35s, border-color 0.35s, transform 0.5s var(--v9-spring);
+}
+
+.v9-statpill .v9-go svg {
+  width: 17px;
+  height: 17px;
+}
+
+.v9-statpill:hover .v9-go {
+  background: #fff;
+  color: var(--v9-teal-3);
+  border-color: #fff;
+  transform: translateX(3px);
+}
+
+.v9-statpill.is-act .v9-tx b {
+  font-family: var(--v9-sans);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.v9-statpill.is-act .v9-tx small {
+  font-size: 13px;
+}
+
+/* 中间状态坞：深蓝底、不随悬停位移 */
+.v9-statpill.is-dock {
+  cursor: default;
+  overflow: hidden;
+  background: linear-gradient(155deg, #12324f, #081a2c);
+  box-shadow: 0 22px 38px -20px rgba(6, 19, 31, 0.95);
+}
+
+.v9-statpill.is-dock:hover {
+  transform: none;
+  box-shadow: 0 22px 38px -20px rgba(6, 19, 31, 0.95);
+}
+
+.v9-statpill.is-dock .v9-ic {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: var(--v9-teal-2);
+}
+
+.v9-statpill.is-dock .v9-tx {
+  flex: none;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.v9-statpill.is-dock .v9-tx b {
+  color: #fff;
+}
+
+.v9-statpill.is-dock .v9-tx small {
+  color: rgba(255, 255, 255, 0.74);
+}
+
+/* ---------- 卡片与通用基元 ---------- */
+.v9-card {
+  /* 内边距单独走变量：表格出血到卡片边缘时要按当前档位的内边距取负值，否则矮屏档会多出 2px 横向溢出。 */
+  --v9-card-px: 22px;
+  --v9-card-pb: 18px;
+  position: relative;
+  border-radius: var(--v9-r);
+  background: #fff;
+  box-shadow: var(--v9-shadow);
+  padding: 18px var(--v9-card-px) var(--v9-card-pb);
+  transition: transform 0.5s var(--v9-ease), box-shadow 0.5s var(--v9-ease);
+}
+
+.v9-card:hover {
+  box-shadow: var(--v9-shadow-2);
+}
+
+.v9-card.is-dark {
+  background: linear-gradient(155deg, #102b46, #081a2c);
+  color: #fff;
+}
+
+.v9-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.v9-hd > b,
+.v9-hd > span:first-child {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.v9-hd > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--v9-ink-4);
+}
+
+.v9-hd .v9-more {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v9-teal-3);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.v9-tile {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  transition: transform 0.5s var(--v9-spring);
+}
+
+.v9-tile svg {
+  width: 20px;
+  height: 20px;
+}
+
+.v9-tile.is-green {
+  background: #dcf5ea;
+  color: #3fbf8f;
+}
+
+.v9-tile.is-blue {
+  background: #d7ecfb;
+  color: #2e8fd6;
+}
+
+.v9-tile.is-yellow {
+  background: #fdf0cf;
+  color: #b7791f;
+}
+
+.v9-tile.is-purple {
+  background: #ece7ff;
+  color: #7c4dff;
+}
+
+.v9-tile.is-red {
+  background: #fde8ea;
+  color: #ef5f6b;
+}
+
+.v9-tile.is-grey {
+  background: #edf3f8;
+  color: #8aaac5;
+}
+
+.v9-tile.is-solid {
+  color: #fff;
+}
+
+.v9-tile.is-solid.is-green {
+  background: linear-gradient(135deg, #6fd6ad, #3fbf8f);
+}
+
+.v9-tile.is-solid.is-blue {
+  background: linear-gradient(135deg, #6fb4ea, #2e8fd6);
+}
+
+.v9-tile.is-solid.is-yellow {
+  background: linear-gradient(135deg, #f7cf6a, #f0b429);
+}
+
+.v9-tile.is-solid.is-purple {
+  background: linear-gradient(135deg, #a58cff, #7c4dff);
+}
+
+.v9-tile.is-lg {
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+}
+
+.v9-tile.is-lg svg {
+  width: 27px;
+  height: 27px;
+}
+
+.v9-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* 药丸文字色按 WCAG AA（4.5:1）取深一档：12px 小字不能靠浅色蒙混。 */
+.v9-pill.is-doing {
+  color: var(--warning);
+  background: #fdf0cf;
+}
+
+.v9-pill.is-done {
+  color: var(--success);
+  background: #dcf5ea;
+}
+
+.v9-pill.is-idle {
+  color: var(--v9-ink-3);
+  background: #edf3f8;
+}
+
+.v9-pill.is-brand {
+  color: #095f9e;
+  background: #dcedfb;
+}
+
+.v9-pill.is-danger {
+  color: var(--danger);
+  background: #fde8ea;
+}
+
+.v9-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  /* 轨道要比卡片底色深一档：低进度时也能看出「轨道在哪、走到了哪」。 */
+  background: #dce7f1;
+  overflow: hidden;
+}
+
+.v9-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--v9-grad);
+  width: var(--w, 0%);
+  transition: width 1.4s var(--v9-ease);
+}
+
+.v9-btn {
+  position: relative;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 19px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  font: 600 14px var(--v9-sans);
+  color: var(--v9-ink-2);
+  background: #eef4fa;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: transform 0.35s var(--v9-spring), box-shadow 0.35s, background 0.3s, color 0.3s;
+}
+
+.v9-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.v9-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: #dcedfb;
+  color: var(--v9-teal-3);
+}
+
+.v9-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.v9-btn.is-primary {
+  color: #fff;
+  background: linear-gradient(118deg, #0066b3, #0a6fb3 55%, #004a85);
+  box-shadow: 0 12px 22px -12px rgba(10, 111, 179, 0.95);
+}
+
+.v9-btn.is-primary:hover:not(:disabled) {
+  color: #fff;
+  /* 悬停必须自己指定底色：通用 .v9-btn:hover 会把背景刷成浅冰蓝，白字落在浅蓝上几乎看不见。 */
+  background: linear-gradient(118deg, #0a78cc, #1487d6 55%, #00609f);
+  box-shadow: 0 16px 26px -12px rgba(10, 111, 179, 1);
+}
+
+.v9-btn.is-primary::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -60%;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: skewX(-18deg);
+  transition: left 0.7s var(--v9-ease);
+}
+
+.v9-btn.is-primary:hover:not(:disabled)::after {
+  left: 130%;
+}
+
+.v9-btn.is-sm {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.v9-btn.is-danger {
+  color: var(--danger);
+  background: #fde8ea;
+}
+
+.v9-btn:focus-visible,
+.v9-card button:focus-visible,
+.v9-card a:focus-visible,
+.v9-card input:focus-visible,
+.v9-card select:focus-visible,
+.v9-card textarea:focus-visible {
+  outline: 3px solid rgba(79, 163, 224, 0.45);
+  outline-offset: 2px;
+}
+
+.v9-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  background: #eef4fa;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v9-ink-2);
+  white-space: nowrap;
+}
+
+.v9-crumb svg {
+  width: 13px;
+  height: 13px;
+  color: var(--v9-ink-4);
+}
+
+.v9-search {
+  position: relative;
+  width: 240px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: #eef4fa;
+  transition: background 0.3s, box-shadow 0.3s, width 0.5s var(--v9-ease);
+}
+
+.v9-search:focus-within {
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(79, 163, 224, 0.28);
+}
+
+.v9-search svg {
+  width: 16px;
+  height: 16px;
+  color: var(--v9-ink-4);
+  flex: none;
+}
+
+.v9-search input {
+  flex: 1;
+  min-width: 0;
+  /* 输入框撑满整条搜索框：点击区从 18px 提到 36px，不用只点中间那一行才聚焦。 */
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: 13px var(--v9-sans);
+  color: var(--ink);
+}
+
+/* 仅读屏可见：给没有可见大标题的页面补 h1、给图标按钮补说明。 */
+.v9-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 原生下拉统一成 v9 观感：去掉系统箭头，换成品牌色小箭头，高度与圆角对齐按钮与输入框。 */
+.v9-stage select,
+body.v9-body select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  max-width: 100%;
+  padding: 0 30px 0 12px;
+  border: 1px solid rgba(12, 29, 48, 0.14);
+  border-radius: 10px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%233d5a73' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E")
+    no-repeat right 10px center / 12px,
+    #fff;
+  font: 500 13px var(--v9-sans);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.v9-stage select:hover,
+body.v9-body select:hover {
+  border-color: rgba(79, 163, 224, 0.55);
+}
+
+.v9-stage select:focus-visible,
+body.v9-body select:focus-visible {
+  outline: 0;
+  border-color: var(--v9-teal);
+  box-shadow: 0 0 0 3px rgba(79, 163, 224, 0.28);
+}
+
+/* 指标卡：图标瓦片 + 标题 + 说明 + 右侧大数字 */
+.v9-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.v9-kpi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* 上下收紧是整个组件的标准：指标卡只做概览，把高度让给下面的主内容区。 */
+  padding: 10px 20px;
+}
+
+/* 可点击的指标卡：整卡当按钮用，键盘同样可达。 */
+.v9-kpi.is-clickable {
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.v9-kpi.is-clickable:hover,
+.v9-kpi.is-clickable:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(16, 44, 92, 0.14);
+  outline: none;
+}
+
+.v9-kpi .v9-tx {
+  flex: 1;
+  min-width: 0;
+}
+
+.v9-kpi .v9-lab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.v9-kpi .v9-nt {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--v9-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v9-kpi .v9-val {
+  flex: none;
+  text-align: right;
+}
+
+.v9-kpi .v9-val b {
+  font-family: var(--v9-num);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.v9-kpi .v9-val small {
+  margin-left: 3px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--v9-ink-3);
+}
+
+.v9-kpi .v9-val span {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+/* 节点轨道：n 个节点，前 done 个已办结 */
+.v9-track {
+  display: flex;
+  align-items: center;
+}
+
+.v9-track .v9-seg {
+  flex: 1;
+  height: 2px;
+  background: #d7e4ef;
+  transition: background 0.4s;
+}
+
+.v9-track .v9-seg.is-on {
+  background: linear-gradient(90deg, #3fbf8f, #4fa3e0);
+}
+
+.v9-track .v9-nd {
+  position: relative;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #cbdbe8;
+  transition: border-color 0.3s, background 0.3s;
+}
+
+.v9-track .v9-nd.is-done {
+  border-color: #3fbf8f;
+  background: #3fbf8f;
+}
+
+.v9-track .v9-nd.is-cur {
+  border-color: #f0b429;
+  background: #f0b429;
+  box-shadow: 0 0 0 5px rgba(240, 180, 41, 0.22);
+}
+
+/* 提示条（课堂冻结 / 教师广播 / 加载失败） */
+.v9-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v9-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--v9-shadow);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v9-ink-2);
+}
+
+.v9-alert.is-warn {
+  background: #fdf0cf;
+  color: #8a5a00;
+}
+
+.v9-alert.is-danger {
+  background: #fde8ea;
+  color: #b42318;
+}
+
+.v9-alert.is-info {
+  background: #d7ecfb;
+  color: var(--v9-teal-3);
+}
+
+.v9-alert .v9-btn {
+  margin-left: auto;
+}
+
+/* 外壳提示：导航项没有真实路由时给出说明 */
+.v9-toast {
+  position: fixed;
+  right: 69px;
+  top: 150px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  min-height: 46px;
+  padding: 8px 18px;
+  border-radius: 23px;
+  background: #0c1d30;
+  color: #fff;
+  box-shadow: 0 20px 40px -16px rgba(12, 29, 48, 0.6);
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(-14px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 0.4s, transform 0.55s var(--v9-spring);
+}
+
+.v9-toast.is-show {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- 选择轮盘（V9Wheel） ---------- */
+.v9-wheel {
+  position: relative;
+  width: 438px;
+  max-width: 100%;
+  margin: 2px auto 0;
+  /* 按住环拖动旋转：浏览器不要抢走手势，也不要在拖动时选中文字。 */
+  touch-action: none;
+  user-select: none;
+}
+
+.v9-wheel svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.v9-wheel .v9-ring {
+  transform-origin: 200px 224px;
+  transition: transform 0.9s var(--v9-spring);
+}
+
+/* 拖动中的环：关掉旋转过渡，跟手。 */
+.v9-wheel .v9-ring.is-drag {
+  transition: none;
+}
+
+.v9-wheel .v9-seg {
+  cursor: grab;
+  outline: none;
+  /* 悬停 / 聚焦时以轮盘圆心为原点轻微放大。 */
+  transform-origin: 200px 224px;
+  transition: transform 0.5s var(--v9-spring);
+}
+
+.v9-wheel.is-dragging .v9-seg {
+  cursor: grabbing;
+}
+
+/* 拖动中不做悬停放大：位置由指针决定。 */
+.v9-wheel.is-dragging .v9-seg:hover,
+.v9-wheel.is-dragging .v9-seg:focus-visible {
+  transform: none;
+}
+
+.v9-wheel .v9-seg:hover,
+.v9-wheel .v9-seg:focus-visible {
+  transform: scale(1.03);
+}
+
+.v9-wheel .v9-seg.is-disabled {
+  cursor: not-allowed;
+}
+
+.v9-wheel .v9-seg.is-disabled:hover,
+.v9-wheel .v9-seg.is-disabled:focus-visible {
+  transform: none;
+}
+
+.v9-wheel .v9-seg .v9-sl {
+  fill: #e3eef8;
+  transition: fill 0.35s, filter 0.35s;
+}
+
+/* 悬停 / 聚焦：底色变亮 + 本环色调的柔光。 */
+.v9-wheel .v9-seg:hover .v9-sl,
+.v9-wheel .v9-seg:focus-visible .v9-sl {
+  fill: #c5dff6;
+  filter: drop-shadow(0 0 9px rgba(10, 111, 179, 0.45));
+}
+
+.v9-wheel .v9-seg.is-active .v9-sl {
+  filter: drop-shadow(0 0 7px rgba(10, 111, 179, 0.4));
+  /* 变成选中段时播一次柔光脉冲，只播一次。 */
+  animation: v9-seg-pulse 1.1s var(--v9-ease) 1;
+}
+
+.v9-wheel .v9-seg.is-active:hover .v9-sl,
+.v9-wheel .v9-seg.is-active:focus-visible .v9-sl {
+  filter: drop-shadow(0 0 11px rgba(10, 111, 179, 0.55));
+}
+
+.v9-wheel .v9-seg.is-disabled .v9-sl {
+  fill: #edf3f8;
+  filter: none;
+}
+
+@keyframes v9-seg-pulse {
+  0% {
+    filter: drop-shadow(0 0 0 rgba(10, 111, 179, 0));
+  }
+  45% {
+    filter: drop-shadow(0 0 16px rgba(10, 111, 179, 0.75));
+  }
+  100% {
+    filter: drop-shadow(0 0 7px rgba(10, 111, 179, 0.4));
+  }
+}
+
+/* 绿色调环（案例套次）：与蓝色环一眼能分清，仍属 v9 的蓝绿体系。 */
+.v9-wheel .v9-ring.is-green .v9-seg .v9-sl {
+  fill: #dff3ea;
+}
+
+.v9-wheel .v9-ring.is-green .v9-seg:hover .v9-sl,
+.v9-wheel .v9-ring.is-green .v9-seg:focus-visible .v9-sl {
+  fill: #c6e9d8;
+  filter: drop-shadow(0 0 9px rgba(42, 157, 116, 0.45));
+}
+
+.v9-wheel .v9-ring.is-green .v9-seg.is-active .v9-sl {
+  filter: drop-shadow(0 0 7px rgba(42, 157, 116, 0.4));
+  animation-name: v9-seg-pulse-green;
+}
+
+.v9-wheel .v9-ring.is-green .v9-seg.is-active:hover .v9-sl,
+.v9-wheel .v9-ring.is-green .v9-seg.is-active:focus-visible .v9-sl {
+  filter: drop-shadow(0 0 11px rgba(42, 157, 116, 0.55));
+}
+
+.v9-wheel .v9-ring.is-green .v9-seg.is-disabled .v9-sl {
+  fill: #edf3f8;
+  filter: none;
+}
+
+@keyframes v9-seg-pulse-green {
+  0% {
+    filter: drop-shadow(0 0 0 rgba(42, 157, 116, 0));
+  }
+  45% {
+    filter: drop-shadow(0 0 16px rgba(42, 157, 116, 0.75));
+  }
+  100% {
+    filter: drop-shadow(0 0 7px rgba(42, 157, 116, 0.4));
+  }
+}
+
+/* 字号按 viewBox 坐标算：轮盘实际渲染宽度是 330px（viewBox 440），14px 在屏幕上只剩 10.5px。
+   这里给 19px，落在屏幕上约 14px，与页面正文同档。 */
+.v9-wheel text {
+  font-family: var(--v9-sans);
+  font-size: 19px;
+  font-weight: 600;
+  fill: var(--v9-ink-2);
+  pointer-events: none;
+  transition: fill 0.35s;
+}
+
+.v9-wheel text .v9-v {
+  font-family: var(--v9-num);
+  font-size: 16px;
+  font-weight: 600;
+  fill: var(--v9-ink-3);
+}
+
+.v9-wheel .v9-ring.is-green text {
+  fill: #1f6f55;
+}
+
+.v9-wheel .v9-ring.is-green text .v9-v {
+  fill: #4a9c80;
+}
+
+.v9-wheel .v9-t.is-flip {
+  display: none;
+}
+
+.v9-wheel .v9-seg.is-bot .v9-t {
+  display: none;
+}
+
+.v9-wheel .v9-seg.is-bot .v9-t.is-flip {
+  display: inline;
+}
+
+.v9-wheel .v9-seg.is-active text {
+  fill: #fff;
+}
+
+.v9-wheel .v9-seg.is-active text .v9-v {
+  fill: rgba(255, 255, 255, 0.85);
+}
+
+.v9-wheel .v9-seg.is-disabled text {
+  fill: var(--v9-ink-4);
+}
+
+.v9-wheel .v9-pin {
+  fill: var(--v9-teal-3);
+}
+
+.v9-hub {
+  position: absolute;
+  left: 45.45%;
+  top: 52.84%;
+  width: 28.14%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 10px 24px -12px rgba(10, 74, 120, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.v9-hub small {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--v9-ink-2);
+}
+
+.v9-hub b {
+  font-family: var(--v9-num);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.v9-hub span {
+  font-size: 11px;
+  color: var(--v9-ink-3);
+}
+
+/* 轮盘下方的路径回显 */
+.v9-path {
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--v9-line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v9-path li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  transition: background 0.3s;
+}
+
+.v9-path li.is-hot {
+  background: #eaf3fb;
+}
+
+.v9-path li span {
+  width: 58px;
+  color: var(--v9-ink-3);
+}
+
+.v9-path li b {
+  font-weight: 700;
+}
+
+.v9-path li em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+/* ---------- 紧凑形态：嵌在 3D 柜员终端里，只有品牌没有导航与药丸 ---------- */
+.v9-panel.is-compact {
+  padding: 78px 16px 24px;
+}
+
+.v9-panel.is-compact .v9-panel-body {
+  inset: 0;
+  border-radius: 28px;
+}
+
+.v9-panel.is-compact .v9-topbar {
+  left: 16px;
+  right: 16px;
+  top: 12px;
+}
+
+.v9-panel.is-compact .v9-content.is-fixed {
+  height: calc(100vh - var(--v9-top) - var(--v9-bottom) - 78px - 24px);
+}
+
+/* 定位提示：把视线引到某张卡片上 */
+.v9-card.is-ping {
+  animation: v9-ping 1s var(--v9-ease);
+}
+
+@keyframes v9-ping {
+  0% {
+    box-shadow: 0 0 0 0 rgba(46, 143, 214, 0.55), var(--v9-shadow-2);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(46, 143, 214, 0), var(--v9-shadow);
+  }
+}
+
+/* ---------- 窄屏：收起缺口与下凸，导航变成可横滚的药丸条 ---------- */
+@media (max-width: 1180px) {
+  /* 窄屏回到整页滚动：外壳不再定高，药丸排到内容之后。 */
+  .v9-stage {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+    /* 顶部 20px：与宽屏的胶囊舱上沿对齐。 */
+    padding: 20px 16px 0;
+  }
+
+  .v9-panel {
+    height: auto;
+    min-height: calc(100vh - 20px);
+    /* 顶栏 14→80px、导航条 58→116px：内容要从导航条下沿再留 16px 才不会被压住标题。
+       底部 79px 让出吸底药丸坞（8 + 48 + 10 + 余量），内容滚到底时提交区不会被压住。 */
+    padding: 132px 16px 79px;
+  }
+
+  .v9-content {
+    flex: none;
+    overflow: visible;
+  }
+
+  .v9-panel-body {
+    inset: 0;
+    border-radius: 28px;
+  }
+
+  .v9-notch,
+  .v9-bump,
+  .v9-panel::after {
+    display: none;
+  }
+
+  .v9-topbar {
+    left: 16px;
+    right: 16px;
+    top: 14px;
+  }
+
+  .v9-nav {
+    left: 0;
+    right: 0;
+    top: 58px;
+    transform: none;
+    width: auto;
+    height: 58px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .v9-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .v9-nav button {
+    flex: none;
+    padding: 0 16px;
+  }
+
+  .v9-brand small {
+    display: none;
+  }
+
+  .v9-content.is-fixed {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  /* 底部三枚药丸：整页滚动时吸在视口底部，不必翻到页面末尾才够得着；
+     三枚并排成一行（堆叠会占掉大半个矮视口），面板底部已留出坞高。 */
+  .v9-pills {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    height: auto;
+    margin-top: 0;
+    padding: 8px 16px 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    align-items: stretch;
+    background: rgba(6, 19, 31, 0.94);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 -12px 24px -14px rgba(6, 19, 31, 0.8);
+  }
+
+  .v9-statpill,
+  .v9-statpill.is-big,
+  .v9-pills .mc-root {
+    height: 48px;
+  }
+
+  .v9-statpill,
+  .v9-statpill.is-big {
+    border-radius: 24px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* 药丸坞再窄一档：说明文字与未读条数收起，图标 + 标题足够点。 */
+  .v9-pills {
+    padding: 6px 10px 8px;
+    gap: 6px;
+  }
+
+  .v9-statpill,
+  .v9-statpill.is-big,
+  .v9-pills .mc-root {
+    height: 44px;
+  }
+
+  .v9-statpill {
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .v9-statpill .v9-tx small,
+  .v9-pills .mc-meta {
+    display: none;
+  }
+
+  .v9-brand b {
+    font-size: 14px;
+  }
+
+  .v9-tools .v9-ib.is-text span {
+    display: none;
+  }
+
+  .v9-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ≤900px：指标卡改两列，标题不再被挤成竖排单字（「实/训/成/绩」）。 */
+@media (max-width: 900px) {
+  .v9-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .v9-kpi .v9-lab {
+    white-space: nowrap;
+  }
+}
+
+/* ---------- 矮屏：外壳定高后内容区会被挤小，收窄上下两条深色衬底把空间还给内容 ---------- */
+@media (max-height: 860px) and (min-width: 1181px) {
+  :root {
+    --v9-top: 20px;
+    --v9-bottom: 20px;
+  }
+
+  /* 再压一档：卡片内边距与栅格间距收紧，一屏能多放一行内容。 */
+  .v9-content {
+    gap: 12px;
+  }
+
+  .v9-kpi {
+    padding: 12px 18px;
+  }
+
+  .v9-card {
+    --v9-card-px: 20px;
+    --v9-card-pb: 14px;
+    padding: 14px 20px;
+  }
+}
+
+/* ---------- 矮屏第一档（≤820px）：笔记本视口——上下衬底、缺口、药丸与凸槽按 0.8 等比收薄 ----------
+   缺口 75→60、导航 66→54、下凸 62→50；流线肩宽同步缩（209→167），上下两处仍然同形。 */
+@media (max-height: 820px) and (min-width: 1181px) {
+  :root {
+    --v9-top: 14px;
+    --v9-bottom: 14px;
+    --v9-pad-top: 72px;
+    --v9-pad-bottom: 64px;
+  }
+
+  .v9-panel {
+    --v9-curve-r: 167px;
+    --v9-curve-h: 60px;
+    --v9-bump-h: 50px;
+  }
+
+  .v9-topbar {
+    height: 54px;
+  }
+
+  .v9-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 13px;
+    font-size: 16px;
+  }
+
+  .v9-brand b {
+    font-size: 16px;
+  }
+
+  .v9-nav {
+    /* 缺口 60px、药丸 54px：顶栏 3px 起，药丸贴着缺口上沿留 3px、下面也留 3px。 */
+    top: 0;
+    height: 54px;
+    padding: 6px;
+    border-radius: 27px;
+  }
+
+  .v9-nav .v9-ind {
+    left: 6px;
+    top: 6px;
+    height: 42px;
+    border-radius: 21px;
+  }
+
+  .v9-nav button {
+    height: 42px;
+    border-radius: 21px;
+  }
+
+  .v9-tools .v9-ib {
+    width: 38px;
+    height: 38px;
+  }
+
+  .v9-tools .v9-me {
+    height: 40px;
+    border-radius: 20px;
+  }
+
+  .v9-tools .v9-me .v9-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 14px;
+  }
+
+  /* 底部三枚药丸：两侧 56→44、中间状态坞 64→48，整体落在 50px 高的凸槽里。 */
+  .v9-pills {
+    height: 48px;
+  }
+
+  .v9-statpill {
+    height: 44px;
+    border-radius: 22px;
+  }
+
+  .v9-statpill.is-big,
+  .v9-pills .mc-root {
+    height: 48px;
+  }
+
+  .v9-statpill.is-big {
+    border-radius: 24px;
+  }
+
+  .v9-statpill .v9-ic {
+    width: 32px;
+    height: 32px;
+  }
+
+  .v9-statpill .v9-go {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+/* ---------- 矮屏第二档（≤700px）：13 寸本再开缩放后的视口——按 0.67 再收一档 ---------- */
+@media (max-height: 700px) and (min-width: 1181px) {
+  :root {
+    --v9-top: 12px;
+    --v9-bottom: 12px;
+    --v9-pad-top: 60px;
+    --v9-pad-bottom: 54px;
+  }
+
+  .v9-panel {
+    --v9-curve-r: 139px;
+    --v9-curve-h: 50px;
+    --v9-bump-h: 42px;
+  }
+
+  .v9-topbar {
+    height: 46px;
+  }
+
+  .v9-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 12px;
+    font-size: 15px;
+  }
+
+  .v9-brand b {
+    font-size: 15px;
+  }
+
+  .v9-brand small {
+    font-size: 10px;
+  }
+
+  .v9-nav {
+    /* 缺口 50px、药丸 44px：上下各留 3px。 */
+    top: 0;
+    height: 44px;
+    padding: 5px;
+    border-radius: 22px;
+  }
+
+  .v9-nav .v9-ind {
+    left: 5px;
+    top: 5px;
+    height: 34px;
+    border-radius: 17px;
+  }
+
+  .v9-nav button {
+    height: 34px;
+    border-radius: 17px;
+  }
+
+  .v9-tools .v9-ib {
+    width: 34px;
+    height: 34px;
+  }
+
+  .v9-tools .v9-me {
+    height: 36px;
+    border-radius: 18px;
+    padding: 0 12px 0 4px;
+  }
+
+  .v9-tools .v9-me .v9-avatar {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .v9-pills {
+    height: 40px;
+  }
+
+  .v9-statpill {
+    height: 38px;
+    border-radius: 19px;
+  }
+
+  .v9-statpill.is-big,
+  .v9-pills .mc-root {
+    height: 40px;
+  }
+
+  .v9-statpill.is-big {
+    border-radius: 20px;
+  }
+
+  .v9-statpill .v9-ic {
+    width: 28px;
+    height: 28px;
+  }
+
+  .v9-statpill .v9-go {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+/* ---------- 矮屏 + 窄屏（上下堆叠）：整页滚动时首屏也要留给内容 ---------- */
+@media (max-height: 700px) and (max-width: 1180px) {
+  .v9-stage {
+    padding: 12px 16px 0;
+  }
+
+  .v9-panel {
+    min-height: calc(100vh - 12px);
+    /* 顶栏 10→62px、导航条 48→96px：内容从导航条下沿再留 10px；底部让出吸底药丸坞。 */
+    padding: 106px 16px 79px;
+  }
+
+  .v9-topbar {
+    top: 10px;
+    height: 52px;
+  }
+
+  .v9-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 13px;
+    font-size: 16px;
+  }
+
+  .v9-brand b {
+    font-size: 16px;
+  }
+
+  .v9-nav {
+    top: 48px;
+    height: 48px;
+    padding: 6px;
+    border-radius: 24px;
+  }
+
+  .v9-nav .v9-ind {
+    left: 6px;
+    top: 6px;
+    height: 36px;
+    border-radius: 18px;
+  }
+
+  .v9-nav button {
+    height: 36px;
+    border-radius: 18px;
+  }
+
+  .v9-tools .v9-ib {
+    width: 38px;
+    height: 38px;
+  }
+
+  .v9-tools .v9-me {
+    height: 40px;
+    border-radius: 20px;
+  }
+
+  .v9-tools .v9-me .v9-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 14px;
+  }
+
+  /* 吸底药丸坞按上面（≤1180px）的尺寸走：矮视口里再压也没有意义，保持一行三枚。 */
+  .v9-pills {
+    gap: 8px;
+  }
+}
+
+/* ---------- 404：与全站同一套深色舞台 + 面板，内容居中 ---------- */
+.nf-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.nf-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--v9-teal-3);
+}
+
+.nf-card h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.nf-card p {
+  max-width: 540px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.8;
+}
+
+.nf-card code {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  font-family: var(--v9-mono);
+  font-size: 12px;
+}
+
+.nf-card .v9-btn {
+  margin-top: 8px;
+  text-decoration: none;
+}
+
+/* ---------- 动效降级 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .v9-stage *,
+  .v9-stage *::before,
+  .v9-stage *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ---------- 打印：外壳定高会截断长内容，印的时候放回整页流 ---------- */
+@media print {
+  .v9-stage {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .v9-panel {
+    height: auto !important;
+  }
+
+  .v9-content,
+  .v9-content.is-fixed {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .v9-panel::after {
+    display: none !important;
+  }
+}

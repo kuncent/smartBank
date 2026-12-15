@@ -99,6 +99,10 @@ export function CounterEntryRig({
   // 离开电脑后停留在原机位，只把视场角缓缓放回正常视角，让电脑完整出现在眼前。
   useEffect(() => {
     if (!hold) return;
+    // 走位兜底（9 秒）先切到屏幕、学生又马上离开时走位可能还没走完：到此为止，
+    // 否则它晚到一步会把屏幕重新展开。
+    state.current.done = true;
+    state.current.curve = null;
     holdState.current.active = true;
     holdState.current.elapsed = 0;
     invalidate();
@@ -243,7 +247,7 @@ export function DebugBridge() {
   return null;
 }
 
-export function CameraRig({ presetId }: { presetId: string }) {
+export function CameraRig({ presetId, onSettled }: { presetId: string; onSettled?: () => void }) {
   const { camera } = useThree();
   const invalidate = useThree((state) => state.invalidate);
   const controls = useThree((state) => state.controls) as
@@ -252,6 +256,8 @@ export function CameraRig({ presetId }: { presetId: string }) {
   const animation = useRef({ active: false, elapsed: 0 });
   const targetPosition = useMemo(() => new THREE.Vector3(), []);
   const targetLookAt = useMemo(() => new THREE.Vector3(), []);
+  const settledRef = useRef(onSettled);
+  settledRef.current = onSettled;
 
   useEffect(() => {
     const preset = cameraPresets.find((item) => item.id === presetId) ?? cameraPresets[0];
@@ -277,10 +283,165 @@ export function CameraRig({ presetId }: { presetId: string }) {
     }
     if (animation.current.elapsed > 1.5 || camera.position.distanceTo(targetPosition) < 0.04) {
       animation.current.active = false;
+      // 镜头已经停在机位预设上：通知页面，模式选择等界面要等这一刻才弹。
+      settledRef.current?.();
     } else {
       invalidate();
     }
   });
+
+  return null;
+}
+
+/** 屏幕按钮与键盘共用的镜头指令事件：detail 为 left/right/up/down/zoomIn/zoomOut。 */
+export const CAMERA_ACTION_EVENT = "twin-camera-action";
+
+export type CameraAction = "left" | "right" | "up" | "down" | "zoomIn" | "zoomOut";
+
+const KEY_ACTIONS: Record<string, CameraAction> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  "+": "zoomIn",
+  "=": "zoomIn",
+  "-": "zoomOut",
+  _: "zoomOut",
+};
+
+type BoundsControls = {
+  target: THREE.Vector3;
+  update: () => void;
+  minPolarAngle?: number;
+  maxPolarAngle?: number;
+  minDistance?: number;
+  maxDistance?: number;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+};
+
+/**
+ * 室内净空：地面约 0，吊顶最低面是后墙梁底 4.40 与灯槽 4.43。
+ * 相机近裁剪面 0.1，再留出余量，避免镜头贴着天花或地面时切进模型。
+ */
+export const LOBBY_FLOOR_Y = 0.2;
+export const LOBBY_CEILING_Y = 4.3;
+/** 两种视角的静态俯仰范围；实际生效的是它与净空反解角度的交集。 */
+export const LOBBY_POLAR = { min: 0.32, max: 1.44 };
+export const COUNTER_POLAR = { min: 0.5, max: 1.52 };
+
+function clampUnit(value: number) {
+  return Math.min(1, Math.max(-1, value));
+}
+
+/**
+ * 按当前缩放距离收紧俯仰范围，让镜头始终留在地面与吊顶之间。
+ * 固定的角度上下限只在近距离成立：拉远之后同样的仰角会把相机顶到屋顶上方，
+ * 所以按「目标高度 + 距离 × cos(俯仰) = 相机高度」反解出可用角度再写回控制器。
+ */
+export function clampPolarToBounds(
+  camera: THREE.Camera,
+  controls: BoundsControls | null,
+  base: { min: number; max: number },
+  floorY: number = LOBBY_FLOOR_Y,
+  ceilingY: number = LOBBY_CEILING_Y
+) {
+  if (!controls) return;
+  const radius = camera.position.distanceTo(controls.target);
+  if (radius < 1e-3) return;
+  const fromCeiling = Math.acos(clampUnit((ceilingY - controls.target.y) / radius));
+  const fromFloor = Math.acos(clampUnit((floorY - controls.target.y) / radius));
+  // 净空与静态角度范围取交集；极远处两者不相交时以净空为准，把角度锁在贴顶的那一档。
+  const nextMin = Math.max(base.min, fromCeiling);
+  const nextMax = Math.max(nextMin, Math.min(base.max, fromFloor));
+  if (
+    Math.abs((controls.minPolarAngle ?? 0) - nextMin) > 1e-4 ||
+    Math.abs((controls.maxPolarAngle ?? 0) - nextMax) > 1e-4
+  ) {
+    controls.minPolarAngle = nextMin;
+    controls.maxPolarAngle = nextMax;
+    controls.update();
+  }
+}
+
+/**
+ * 限位挂在控制器的事件上而不是只靠帧回调：按需渲染或暂停时没有帧可跑，
+ * 滚轮/拖拽/键盘触发的同步 update 仍必须被夹在净空内。
+ */
+export function CameraBounds({ base }: { base: { min: number; max: number } }) {
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls) as BoundsControls | null;
+
+  useEffect(() => {
+    if (!controls?.addEventListener) return;
+    const onChange = () => clampPolarToBounds(camera, controls, base);
+    controls.addEventListener("change", onChange);
+    onChange();
+    return () => controls.removeEventListener?.("change", onChange);
+  }, [camera, controls, base]);
+
+  useFrame(() => clampPolarToBounds(camera, controls, base));
+
+  return null;
+}
+
+/**
+ * 镜头键盘可达：方向键旋转、+/- 缩放，屏幕按钮通过 CAMERA_ACTION_EVENT 走同一条路径，
+ * 让不用鼠标拖拽的用户也能完整操作 3D 视角。
+ */
+export function KeyboardRig({ enabled }: { enabled: boolean }) {
+  const { camera, invalidate } = useThree();
+  const controls = useThree((state) => state.controls) as BoundsControls | null;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const apply = (action: CameraAction) => {
+      const target = controls?.target ?? new THREE.Vector3();
+      const offset = camera.position.clone().sub(target);
+      const spherical = new THREE.Spherical().setFromVector3(offset);
+      // 角度与距离的上限取控制器当前值：CameraBounds 会按净空动态收紧，键盘必须跟着走。
+      const minPolar = controls?.minPolarAngle ?? LOBBY_POLAR.min;
+      const maxPolar = controls?.maxPolarAngle ?? LOBBY_POLAR.max;
+      const minDistance = controls?.minDistance ?? 0.8;
+      const maxDistance = controls?.maxDistance ?? 26;
+      if (action === "left") spherical.theta += 0.12;
+      else if (action === "right") spherical.theta -= 0.12;
+      else if (action === "up") spherical.phi = Math.max(minPolar, spherical.phi - 0.08);
+      else if (action === "down") spherical.phi = Math.min(maxPolar, spherical.phi + 0.08);
+      else if (action === "zoomIn") spherical.radius = Math.max(minDistance, spherical.radius * 0.9);
+      else spherical.radius = Math.min(maxDistance, spherical.radius * 1.1);
+      offset.setFromSpherical(spherical);
+      camera.position.copy(target).add(offset);
+      camera.lookAt(target);
+      // 先按新距离收紧净空再让控制器夹紧角度：键盘路径不依赖下一帧才生效。
+      clampPolarToBounds(camera, controls, LOBBY_POLAR);
+      controls?.update();
+      invalidate();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const element = event.target as HTMLElement | null;
+      if (
+        element &&
+        (element.tagName === "INPUT" ||
+          element.tagName === "TEXTAREA" ||
+          element.tagName === "SELECT" ||
+          element.isContentEditable)
+      ) {
+        return;
+      }
+      const action = KEY_ACTIONS[event.key];
+      if (!action) return;
+      event.preventDefault();
+      apply(action);
+    };
+    const onAction = (event: Event) => apply((event as CustomEvent<CameraAction>).detail);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener(CAMERA_ACTION_EVENT, onAction);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(CAMERA_ACTION_EVENT, onAction);
+    };
+  }, [camera, controls, enabled, invalidate]);
 
   return null;
 }

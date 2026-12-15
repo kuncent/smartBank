@@ -45,6 +45,8 @@ export interface UserAccount {
   collegeId: number;
   majorId: number;
   roleId: 1 | 3 | 4;
+  /** 教师可管理的班级；缺省时只有本人所在班级。管理员不受此限制。 */
+  teacherClassIds?: number[];
   zyUserId?: string;
   authorizeTime?: string;
   authorizeEndTime?: string;
@@ -83,6 +85,7 @@ function account(input: {
   majorId?: number;
   phone?: string;
   zyUserId?: string;
+  teacherClassIds?: number[];
 }): UserAccount {
   return {
     userId: input.userId,
@@ -97,6 +100,7 @@ function account(input: {
     collegeId: input.collegeId ?? 10,
     majorId: input.majorId ?? 1001,
     roleId: input.roleId,
+    ...(input.teacherClassIds ? { teacherClassIds: input.teacherClassIds } : {}),
     zyUserId: input.zyUserId ?? input.userId,
     authorizeTime: "2026-09-01",
     authorizeEndTime: "2027-08-31",
@@ -110,7 +114,7 @@ export function createIdentityState(): IdentityState {
   const classA = "2023 级数字经济 1 班";
   const classB = "2023 级数字经济 2 班";
   return {
-    version: 1,
+    version: 2,
     schools: [{ id: 1, name: "天择大学" }],
     colleges: [{ id: 10, schoolId: 1, name: "金融科技学院" }],
     majors: [{ id: 1001, collegeId: 10, name: "数字经济" }],
@@ -154,6 +158,7 @@ export function createIdentityState(): IdentityState {
         classId: 101,
         className: classA,
         phone: "13900000001",
+        teacherClassIds: [101, 102],
       }),
       admin: account({
         userId: "f0b5a6c7-8d9e-4f0a-9b2c-3d4e5f6a7b8c",

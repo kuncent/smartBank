@@ -74,13 +74,13 @@
 
 .rp-head strong {
   color: #f2f7fc;
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 0.02em;
 }
 
 .rp-head small {
   color: #8fa6bd;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -102,7 +102,7 @@
 
 .rp-body {
   display: grid;
-  grid-template-columns: 420px 1fr;
+  grid-template-columns: 340px 1fr;
   gap: 0;
   min-height: 0;
   flex: 1;
@@ -113,54 +113,386 @@
   display: flex;
   flex-direction: column;
   border-right: 1px solid rgba(219, 230, 240, 0.1);
+  background: linear-gradient(180deg, rgba(9, 22, 38, 0.9), rgba(6, 15, 27, 0.9));
+}
+
+/* 岗位工牌：深色网点舞台上的 3D 工牌——挂绳吊着、随指针转动，照片在卡面后方产生视差。 */
+.rp-portrait {
+  position: relative;
+  flex: 1;
+  min-height: 508px;
+  overflow: hidden;
+  /* 指针在舞台内的归一化位置（-1 ~ 1）。工牌静止时略微转向右侧角色列表，随指针小幅偏转；
+     偏转范围保证左侧面与底面始终朝向观察者，厚度不会翻面。 */
+  --px: 0;
+  --py: 0;
+  --rx: calc(7deg + var(--py) * 5deg);
+  --ry: calc(15deg - var(--px) * 9deg);
+  background: radial-gradient(120% 90% at 50% 20%, #1c3c5e 0%, #0e2238 48%, #071320 100%);
+}
+
+/* 背光：把立牌从深色背景里托出来。 */
+.rp-stage-glow {
+  position: absolute;
+  inset: 0;
   background:
-    radial-gradient(62% 52% at 50% 34%, rgba(86, 160, 230, 0.34), transparent 72%),
-    linear-gradient(180deg, rgba(9, 22, 38, 0.9), rgba(6, 15, 27, 0.9));
+    radial-gradient(44% 36% at 50% 30%, rgba(96, 178, 246, 0.5), rgba(96, 178, 246, 0) 72%),
+    radial-gradient(90% 46% at 50% 104%, rgba(46, 143, 214, 0.3), rgba(46, 143, 214, 0) 70%);
 }
 
-.rp-stage canvas {
-  flex: 1;
-  min-height: 420px;
+/* 地面：透视网格，网点大堂地面的延伸。 */
+.rp-stage-floor {
+  position: absolute;
+  left: -60%;
+  right: -60%;
+  bottom: -4%;
+  height: 44%;
+  transform: perspective(520px) rotateX(62deg);
+  transform-origin: center top;
+  background:
+    repeating-linear-gradient(90deg, rgba(140, 200, 255, 0.2) 0 1px, rgba(140, 200, 255, 0) 1px 36px),
+    repeating-linear-gradient(0deg, rgba(140, 200, 255, 0.16) 0 1px, rgba(140, 200, 255, 0) 1px 36px),
+    linear-gradient(180deg, rgba(46, 143, 214, 0.26), rgba(8, 20, 34, 0.05) 72%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, #000 16%, #000 66%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, #000 16%, #000 66%, rgba(0, 0, 0, 0) 100%);
 }
 
-/* R3F 的 Canvas 外层是一个 100% 高的包裹层，需要显式给高度，否则舞台会塌成一条。 */
-.rp-stage > div {
+.rp-badge-slot {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: 1400px;
+  /* 投影挂在工牌整体上：挂在正面会被正面自己的阴影盖住侧面的厚度。 */
+  filter: drop-shadow(0 26px 26px rgba(0, 0, 0, 0.5));
+}
+
+.rp-badge {
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 跟随指针时用短过渡，松开后用长过渡收束。 */
+/* 证件照只是装饰：不接收指针事件，浏览器自带的「图片下载」悬浮按钮就不会冒出来。 */
+.rp-badge-photo img {
+  pointer-events: none;
+}
+
+.rp-portrait:hover .rp-badge,
+.rp-portrait:hover .rp-badge-photo img,
+.rp-portrait:hover .rp-badge-glare {
+  transition-duration: 0.14s;
+}
+
+/* 挂绳吊着的工牌：以挂绳顶端为支点轻轻摆动。 */
+.rp-badge-swing {
+  position: relative;
+  transform-style: preserve-3d;
+  transform-origin: 50% -150px;
+  animation: rp-badge-swing 5.6s ease-in-out infinite;
+}
+
+@keyframes rp-badge-swing {
+  0%,
+  100% {
+    transform: rotateZ(-1.3deg);
+  }
+
+  50% {
+    transform: rotateZ(1.3deg);
+  }
+}
+
+/* 挂绳：从金属环分出两条织带，向上汇成 V 形。 */
+.rp-badge-strap {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 24px);
+  width: 0;
+  height: 0;
+}
+
+.rp-badge-strap::before,
+.rp-badge-strap::after {
+  content: "";
+  position: absolute;
+  left: -10px;
+  bottom: 0;
+  width: 20px;
+  height: 240px;
+  transform-origin: 50% 100%;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.07) 0 2px, rgba(255, 255, 255, 0) 2px 5px),
+    linear-gradient(90deg, #10254a, #2f66ad 50%, #10254a);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.rp-badge-strap::before {
+  transform: rotate(-19deg);
+}
+
+.rp-badge-strap::after {
+  transform: rotate(19deg);
+}
+
+/* 工牌厚度：左侧面与底面各一片，从正面边缘向后折 90°。 */
+.rp-badge-side {
+  position: absolute;
+  --thick: 26px;
+}
+
+.rp-badge-side.is-left {
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: var(--thick);
+  transform-origin: left center;
+  transform: rotateY(90deg);
+  background: linear-gradient(90deg, #f4f8fc, #c6d4e4 45%, #8fa3ba);
+}
+
+.rp-badge-side.is-bottom {
+  left: 10px;
+  right: 10px;
+  top: 100%;
+  height: var(--thick);
+  transform-origin: center top;
+  transform: rotateX(-90deg);
+  background: linear-gradient(180deg, #e6eef7, #8fa3ba);
+}
+
+.rp-badge-card {
+  position: relative;
+  width: 252px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fbfdff, #e8eff7);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.75),
+    0 0 0 1px rgba(190, 214, 240, 0.9),
+    0 0 40px rgba(46, 143, 214, 0.28);
+}
+
+/* 卡面光泽：左上角一道柔和的反光。 */
+.rp-badge-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(118deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 30%);
+}
+
+/* 挂孔：金属夹穿过的地方。 */
+.rp-badge-hole {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  z-index: 1;
+  width: 30px;
+  height: 7px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: #0d1e32;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.rp-badge-head {
   display: flex;
-  flex: 1;
-  min-height: 420px;
+  align-items: center;
+  padding: 9px 12px 8px;
+  color: #fff;
+  background: linear-gradient(90deg, #174a96, #1f6fb8);
 }
 
-.rp-stage-plate {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 18px 16px;
-  border-top: 1px solid rgba(219, 230, 240, 0.08);
-}
-
-.rp-stage-plate strong {
-  color: #f2f7fc;
-  font-size: 15px;
+.rp-badge-logo {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: #1b56ad;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 800;
   letter-spacing: 0.02em;
 }
 
-.rp-stage-plate small {
-  color: #8fa6bd;
-  font-size: 11.5px;
+.rp-badge-head > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 8px;
+}
+
+.rp-badge-head b {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.rp-badge-head small {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+
+.rp-badge-photo {
+  position: relative;
+  height: 196px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #dbe5f0;
+}
+
+.rp-badge-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 6%;
+  transform: translate3d(calc(var(--px) * -5px), calc(var(--py) * -5px), 0) scale(1.08);
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: rp-fade 0.28s ease;
+}
+
+/* 准入模式未选角色时不借用随机人物照，明确显示待选择。 */
+.rp-badge-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: #5f7288;
+  background: linear-gradient(180deg, #e8eef6, #d7e2ee);
+  font-size: 13px;
+  letter-spacing: 1.5px;
+}
+
+/* 证件照四角与底部轻微压暗，让照片像嵌在卡面里。 */
+.rp-badge-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(12, 30, 52, 0) 62%, rgba(12, 30, 52, 0.28) 100%),
+    radial-gradient(90% 80% at 50% 40%, rgba(12, 30, 52, 0) 55%, rgba(12, 30, 52, 0.3) 100%);
+}
+
+/* 卡面高光：跟随指针滑动。 */
+.rp-badge-glare {
+  position: absolute;
+  inset: -22%;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0) 42%, rgba(255, 255, 255, 0.34) 50%, rgba(255, 255, 255, 0) 58%);
+  transform: translate(calc(var(--px) * 30%), calc(var(--py) * 16%));
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.rp-badge-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px 8px;
+  text-align: center;
+}
+
+.rp-badge-info em {
+  color: #1b56ad;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.rp-badge-info strong {
+  color: #0f2742;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+
+.rp-badge-info small {
+  color: #4f6682;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rp-badge-info span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rp-badge-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 12px;
+}
+
+.rp-badge-code i {
+  flex: 1;
+  height: 18px;
+  opacity: 0.78;
+  background: repeating-linear-gradient(90deg, #0f2742 0 2px, transparent 2px 4px, #0f2742 4px 5px, transparent 5px 9px, #0f2742 9px 12px, transparent 12px 14px);
+}
+
+.rp-badge-code em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  letter-spacing: 0.08em;
+}
+
+/* 金属环：连接挂绳与金属夹。 */
+.rp-badge-ring {
+  position: absolute;
+  left: 50%;
+  top: -27px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border: 3px solid #cdd8e4;
+  border-radius: 50%;
+  transform: translateZ(1px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* 金属夹：压在卡面上沿，只压住顶边，不挡抬头文字。 */
+.rp-badge-clip {
+  position: absolute;
+  left: 50%;
+  top: -15px;
+  width: 46px;
+  height: 22px;
+  transform: translateX(-50%) translateZ(2px);
+  border-radius: 7px;
+  background: linear-gradient(180deg, #f6f9fc, #b4c1d1 52%, #7b8b9f);
+  box-shadow:
+    0 5px 10px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+}
+
+.rp-badge-clip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 18px;
+  height: 5px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  background: rgba(20, 40, 66, 0.5);
 }
 
 .rp-stage-tags {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
   display: flex;
   gap: 6px;
-  min-height: 18px;
-  margin-bottom: 2px;
 }
 
 .rp-stage-tags em,
 .rp-tags em {
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-style: normal;
 }
 
@@ -176,12 +508,6 @@
   background: rgba(46, 143, 214, 0.28);
 }
 
-.rp-uniform {
-  margin-top: 2px;
-  color: #6f8aa6;
-  font-size: 11px;
-}
-
 .rp-list {
   display: flex;
   flex-direction: column;
@@ -195,7 +521,7 @@
   align-items: baseline;
   justify-content: space-between;
   color: #9fb6cc;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
 }
 
@@ -234,11 +560,32 @@
   box-shadow: 0 0 0 1px rgba(46, 143, 214, 0.35) inset;
 }
 
+/* 角色列表加载中的骨架卡片：占住版位，列表回来前不出现空白。 */
+.rp-card.is-skeleton {
+  height: 88px;
+  border-color: rgba(219, 230, 240, 0.08);
+  background: linear-gradient(90deg, rgba(219, 230, 240, 0.05) 25%, rgba(219, 230, 240, 0.12) 37%, rgba(219, 230, 240, 0.05) 63%);
+  background-size: 400% 100%;
+  animation: rp-shimmer 1.4s ease infinite;
+}
+
+@keyframes rp-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
 .rp-avatar {
   flex-shrink: 0;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   border-radius: 12px;
+  object-fit: cover;
+  object-position: 50% 10%;
   box-shadow: 0 0 0 1px rgba(219, 230, 240, 0.14);
 }
 
@@ -264,13 +611,13 @@
 
 .rp-card small {
   color: #8fa6bd;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
 .rp-card-uniform {
   color: #6f8aa6;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .rp-tags {
@@ -286,7 +633,7 @@
   border: 1px solid rgba(232, 108, 92, 0.4);
   border-radius: 10px;
   background: rgba(232, 108, 92, 0.12);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .rp-foot {
@@ -303,6 +650,11 @@
   font-size: 12px;
 }
 
+.rp-hint.is-error {
+  color: #ffb4a8;
+  font-weight: 600;
+}
+
 .rp-actions {
   display: flex;
   gap: 10px;
@@ -312,7 +664,7 @@
   height: 36px;
   padding: 0 18px;
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   transition: 0.18s ease;
 }
@@ -342,7 +694,7 @@
   cursor: not-allowed;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 920px) {
   .rp-body {
     grid-template-columns: 1fr;
   }
@@ -354,5 +706,18 @@
 
   .rp-cards {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 关闭动态效果：工牌保持静止姿态，不做摆动与跟随指针的过渡。 */
+@media (prefers-reduced-motion: reduce) {
+  .rp-badge-swing {
+    animation: none;
+  }
+
+  .rp-badge,
+  .rp-badge-photo img,
+  .rp-badge-glare {
+    transition: none;
   }
 }

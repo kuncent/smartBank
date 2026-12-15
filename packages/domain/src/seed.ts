@@ -276,12 +276,6 @@ export function createSeedState(): SimulationState {
       ],
       teachingNotes: [],
     },
-    legacyModules: [
-      { id: "counter", name: "柜面业务实训", englishName: "Counter Banking", description: "复刻真实柜面凭证、岗位授权与业务流程。", projectCount: 23, nodeCount: 141, documentCount: 57, href: "/legacy/counter.html", accent: "#4f7cff", icon: "Landmark" },
-      { id: "payment", name: "支付结算实训", englishName: "Payment & Settlement", description: "覆盖票据、清算、支付与对账全流程。", projectCount: 12, nodeCount: 51, documentCount: 38, href: "/legacy/payment.html", accent: "#16b8a6", icon: "ArrowLeftRight" },
-      { id: "credit", name: "信贷业务实训", englishName: "Credit Banking", description: "从贷前调查、审批到贷后管理全流程仿真。", projectCount: 12, nodeCount: 228, documentCount: 46, href: "/legacy/credit.html", accent: "#a78bfa", icon: "FileCheck2" },
-      { id: "international", name: "国际业务实训", englishName: "International Banking", description: "信用证、托收、汇款与贸易融资实务。", projectCount: 13, nodeCount: 99, documentCount: 53, href: "/legacy/international.html", accent: "#f59e0b", icon: "Globe2" },
-    ],
     decisions: [
       {
         id: "decision-seed-1",

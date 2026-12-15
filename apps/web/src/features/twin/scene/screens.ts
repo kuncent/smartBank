@@ -1,5 +1,4 @@
 ﻿import * as THREE from "three";
-import { BRAND_MARK_PATH } from "../../../components/BrandLogo";
 
 const paper = "#f2f7fc";
 const muted = "#9fb6cc";
@@ -528,7 +527,7 @@ export interface ModuleScreenInput {
   /** 当前实训项目名。 */
   projectName: string;
   nodes: ModuleScreenNode[];
-  /** 已办结节点数 / 总节点数，用于完成度。 */
+  /** 已办结节点数 / 总节点数，用于完成度；按布置范围内的项目累计，同名节点不合并。 */
   doneNodes: number;
   totalNodes: number;
   percent: number;
@@ -605,26 +604,12 @@ export function drawModuleScreen(context: CanvasRenderingContext2D, input: Modul
   context.lineTo(1024, 73.5);
   context.stroke();
 
-  const logo = context.createLinearGradient(28, 19, 64, 55);
-  logo.addColorStop(0, "#286de5");
-  logo.addColorStop(1, "#12345d");
-  context.fillStyle = logo;
-  roundRect(context, 28, 19, 36, 36, 11);
-  context.fill();
-  context.save();
-  context.translate(46, 37);
-  context.scale(0.38, 0.38);
-  context.translate(-120, -120);
-  context.fillStyle = "#ffffff";
-  context.fill(new Path2D(BRAND_MARK_PATH), "evenodd");
-  context.restore();
-
   context.fillStyle = text;
   context.font = font(18, 700);
-  context.fillText("天择教育数字银行实训平台", 76, 39);
+  context.fillText("天择教育数字银行实训平台", 28, 39);
   context.fillStyle = "#8a9ab0";
   context.font = font(10, 400);
-  context.fillText(preset.system, 76, 56);
+  context.fillText(preset.system, 28, 56);
 
   // 模块色条与模块名标签：远看也能分辨这台电脑属于哪个业务板块。
   context.fillStyle = accent;
@@ -782,7 +767,8 @@ export function drawModuleScreen(context: CanvasRenderingContext2D, input: Modul
   context.fillText(`${input.percent}%`, 428, 602);
   context.fillStyle = "#8a9ab0";
   context.font = font(12, 400);
-  context.fillText(`已办结 ${input.doneNodes} / ${input.totalNodes} 个节点`, 500, 601);
+  // 口径与大厅顶栏不同：这里按项目累计（同名节点不合并），屏幕上有说明，避免两个数看着对不上。
+  context.fillText(`已办结 ${input.doneNodes} / ${input.totalNodes} 个节点（按项目累计，同名节点不合并）`, 500, 601);
   context.fillStyle = "#edf1f6";
   roundRect(context, 344, 618, 628, 8, 4);
   context.fill();

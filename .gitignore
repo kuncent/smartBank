@@ -5,7 +5,13 @@ dist/
 .env
 apps/api/data/*.json
 apps/api/data/*.tmp
+# 运行时数据库：学生进度、会话与账号数据，不入库（由 seed 脚本生成）
+apps/api/data/*.db
+apps/api/data/*.db-shm
+apps/api/data/*.db-wal
 .DS_Store
 .trae/
+# Trae 生成的 HTML 分享包（构建产物，非源码）
+.trae-html-share-packages/
 .screenshots/
 tmp/

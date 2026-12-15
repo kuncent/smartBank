@@ -95,6 +95,16 @@ export class JsonStore<T> {
     await mkdir(dirname(this.filePath), { recursive: true });
     const tempPath = `${this.filePath}.tmp`;
     await writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
-    await rename(tempPath, this.filePath);
+    // Windows 上目标文件被其他进程短暂占用（备份、杀毒扫描、只读查看）时 rename 会抛 EPERM，
+    // 重试几次再失败，避免一次偶发占用把整笔提交变成 500。
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await rename(tempPath, this.filePath);
+        return;
+      } catch (error) {
+        if (attempt >= 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20 * attempt));
+      }
+    }
   }
 }

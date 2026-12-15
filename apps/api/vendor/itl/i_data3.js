@@ -1,6 +1,6 @@
 /* ============ 国际结算业务实训系统 · 数据层（三）实验项目与案例 ============ */
 function CORP(o) { return Object.assign({ name: '', en: '', addr: '', bank: '', bankEn: '', bankAddr: '', swift: '', acctRmb: '', acctFx: '' }, o); }
-function ACCR(o) { return Object.assign({ currency: 'CNY 人民币', acctType: '01 结算户', acctNature: '11 基本户', interestMode: 'Q 按季计息', subjectAcct: '2012 商业存款', drawType: '2 支付密码' }, o); }
+function ACCR(o) { return Object.assign({ currency: 'CNY', acctType: '01 结算户', acctNature: '11 基本户', interestMode: 'Q 按季计息', subjectAcct: '2012 商业存款', drawType: '2 支付密码' }, o); }
 function ACCF(o) { return Object.assign({ currency: 'USD', cashFlag: 'R 汇户', acctType: '01 结算户', interestMode: 'Q 按季计息', subjectAcct: '2013 外贸存款', drawType: '2 支付密码' }, o); }
 function CONT(o) { return Object.assign({ priceTerms: 'CIF', payTerms: 'TT_Before Shipment', packing: 'Carton' }, o); }
 
@@ -12,7 +12,7 @@ const PROJECTS = [
       ['人民币活期账户开立', 'openRmb'], ['人民币活期存款', 'depRmb'],
       ['外币活期账户开立', 'openFx'], ['外币活期存款', 'depFx'], ['新建销售合同', 'contract']],
     story: {
-      bg: '深圳市华信教育技术股份有限公司（注册地址：深圳市南山智园A4栋，注册资本 1000000 元）在国际业务立体教学系统中首次办理业务。公司持 XX 市工商局核发的营业执照（统一社会信用代码 91440300100100113C，有效期 20150101—20290101），法定代表人陈先生（身份证 322011967010111114，深圳公安局核发）。',
+      bg: '深圳市华信教育技术股份有限公司（注册地址：深圳市南山智园A4栋，注册资本 1000000 元）在国际业务立体教学系统中首次办理业务。公司持 XX 市工商局核发的营业执照（统一社会信用代码 91440300100100113C，有效期 20150101—20290101），法定代表人陈先生（身份证 440304196701011118，深圳公安局核发）。',
       need: '公司需同时开立人民币活期结算账户与美元外币结算账户，用于日常结算与国际结算收付；并需在系统中建立一份销售合同，作为后续汇款、托收、开证业务的受理依据。',
       task: '请以银行柜员身份完成客户信息建立与两类账户开立、存款，再切换至国际业务员完成销售合同新建，全部交易须经授权柜员 211000 授权。',
       req: ['客户信息中文名称须与营业执照完全一致，注册资本按证件金额填写，不得估算。',
@@ -25,7 +25,7 @@ const PROJECTS = [
     acct: ACCR({ account: '200000156250101', regNo: 'J2015111011111' }),
     acctC: ACCF({ account: '200000156250201', fxCertNo: '202611101000000', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'HCZ001', seller: 'Goldcorp Import & Export Company', sellerAddr: '50 BAY STREET, TORONTO, ON M5J 2X2 , CANADA', buyer: '深圳市华信教育技术股份有限公司', buyerAddr: '深圳市南山智园A4栋', commodity: 'Accessory', qty: '1000', unitPrice: '100', totalValue: '100000', priceTerms: 'CIF', packing: 'Carton', ports: 'TORONTO & SHENZHEN', shipTime: '20261108', payTerms: 'TT_Before Shipment', confirmedBy: 'Goldcorp Import & Export Company', buyerSign: '深圳市华信教育技术股份有限公司' }),
-    cust: { custType: '00 企业', idType: '01 营业执照', idNo: '91440300100100113C', issueOrg: 'XX 市工商局', idStart: '20150101', idEnd: '20290101', ecoNature: '16 民营私营', industry: '08 科技开发', capital: '1000000', regAddr: '深圳市南山智园A4栋', legalFlag: '1 是', legal: '陈先生', legalIdNo: '322011967010111114', legalIssue: '深圳公安局', legalIdStart: '20150101', legalIdEnd: '20350101' },
+    cust: { custType: '00 企业', idType: '01 营业执照', idNo: '91440300100100113C', issueOrg: 'XX 市工商局', idStart: '20150101', idEnd: '20290101', ecoNature: '16 民营私营', industry: '08 科技开发', capital: '1000000', regAddr: '深圳市南山智园A4栋', legalFlag: '1 是', legal: '陈先生', legalIdNo: '440304196701011118', legalIssue: '深圳公安局', legalIdStart: '20150101', legalIdEnd: '20350101' },
     biz: { currency: 'CNY', amount: '100000', voucherKind: '01 现金存款单', voucherNo: '20151105', analysis: '10003 汇兑收入' },
     proc: { auditResult: '通过', auditNote: '证件齐全，名称与营业执照一致，账户性质与登记证相符。' },
     note: '原文 1.3.1 给出的注册地址为「深圳市南山智园A4栋」，本系统统一按原文录入；人民币存款凭证号 20151105、外币存款凭证号 20151101 亦照原文。'
@@ -35,24 +35,27 @@ const PROJECTS = [
   {
     id: 2, domain: '汇付', chapter: '项目二', name: '汇出汇款：电汇方式对外支付货款',
     nodes: [['开立公司户', 'acctReg'], ['签署合同', 'contract'], ['汇出汇款申请', 'remOutApply'],
-      ['汇出汇款审核', 'remOutAudit'], ['汇出汇款登记', 'remOutReg']],
+      ['汇出汇款审核', 'remOutAudit'], ['外汇真实性审核', 'fxAuthOut'], ['国际收支申报（境外汇款）', 'bopOut'],
+      ['汇出汇款登记', 'remOutReg']],
     story: {
       bg: '上海天虹进出口公司（RIANBOW IMPORT & EXPORT CORPORATION, NO.252, HUANGPU ROAD, SHANGHAI, CHINA）从英国戴尔美贸易公司（DYMER INDUSTRY TRADING CORPORATION，2 BASINGHALL AVENUE, LONDON）进口一批化妆品（COSMETICS），签订价值 500000 美金的销售合同（单价 25 美金，数量 20000 盒，合同号 HCB002），约定货物到达上海 5 天内采用电汇方式一次性付清，由上海天虹承担手续费。',
-      need: '上海天虹需通过其开户行中国银行上海分行（BK2014123000002）以电汇方式将货款汇往英国戴尔美在巴克莱银行伦敦总行（BK2014123000004）开立的外币结算账户。',
-      task: '请以银行柜员身份受理汇出汇款申请，逐项录入汇款申请书要素；再切换至国际业务员依据合同审核申请书全部内容，审核通过后办理汇出汇款登记并发报。',
+      need: '上海天虹需通过其开户行中国银行上海分行（BKCHCNBJ300）以电汇方式将货款汇往英国戴尔美在巴克莱银行伦敦总行（BARCGB22）开立的外币结算账户。',
+      task: '请以银行柜员身份受理汇出汇款申请，逐项录入汇款申请书要素；再切换至国际业务员依据合同审核申请书全部内容并办理外汇真实性审核，审核通过后由银行柜员办理国际收支申报与汇出汇款登记并发报。',
       req: ['申请书须由汇款人签章，收款人名称、账号、地址须与合同及对方账户资料一致。',
         '汇款金额须与合同总价一致，本笔为 500000 美元。',
         '手续费账户（人民币）与结算账户（外币）分别填列，不得混用。',
         '审核发现不符项须在审核意见中逐条注明，不得笼统写「不同意」。',
+        '付汇前须办理外汇真实性审核：交易背景单证齐全、单证一致，企业在贸易外汇收支企业名录内。',
+        '涉外付款须逐笔办理国际收支申报：交易编码按交易性质选择，申报金额与汇款金额一致，对手方国别按收款人所在国填写。',
         '登记后方可发报，我行账户行代码与收款银行代码须分别选择。']
     },
-    corp: CORP({ name: '上海天虹进出口公司', en: 'RIANBOW IMPORT & EXPORT CORPORATION', addr: 'NO.252, HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '200000156250101', acctFx: '200000156250201' }),
-    corp2: CORP({ name: '英国戴尔美贸易公司', en: 'DYMER INDUSTRY TRADING CORPORATION', addr: '2 BASINGHALL AVENUE, LONDON', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BK2014123000004', acct: '200000164250201', acctRmb: '200000164250101' }),
+    corp: CORP({ name: '上海天虹进出口公司', en: 'RIANBOW IMPORT & EXPORT CORPORATION', addr: 'NO.252, HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '200000156250101', acctFx: '200000156250201' }),
+    corp2: CORP({ name: '英国戴尔美贸易公司', en: 'DYMER INDUSTRY TRADING CORPORATION', addr: '2 BASINGHALL AVENUE, LONDON', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BARCGB22', acct: '200000164250201', acctRmb: '200000164250101' }),
     acct: ACCR({ account: '200000156250101', regNo: 'J2015111011112' }),
     acctC: ACCF({ account: '200000156250201', currency: 'USD', fxCertNo: '202611101000001', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'HCB002', seller: 'DYMER INDUSTRY TRADING CORPORATION', sellerAddr: '2 BASINGHALL AVENUE, LONDON', buyer: 'RIANBOW IMPORT & EXPORT CORPORATION', buyerAddr: 'NO.252, HUANGPU ROAD, SHANGHAI, CHINA', commodity: 'COSMETICS', qty: '20000', unitPrice: '25', totalValue: '500000', priceTerms: 'CIF', packing: 'Boxes', ports: 'LONDON & SHANGHAI', shipTime: '20261120', payTerms: 'TT_After Shipment', confirmedBy: 'DYMER INDUSTRY TRADING CORPORATION', buyerSign: 'RIANBOW IMPORT & EXPORT CORPORATION' }),
-    biz: { currency: 'USD', amount: '500000', remitKind: '电汇telegraph transfer', remitNature: '已进口货品import proceeds', payeeIdentity: '民间 others', payeeBankCountry: 'GB', fxDealMode: '牌价', origCurrency: 'USD', destAmount: '500000', feeAcct: '200000156250101', debitAcct: '200000156250201', ourBankSwift: 'BKCHCNBJ110', payeeCountry: 'GB', payeeBankCode: 'BARCGB22', cableFeeType: '远洋电费', isDeclare: '是', feeMode: '现收' },
-    proc: { auditResult: '通过', auditNote: '收款人与合同卖方一致，金额 500000 美元与合同总价相符，借记账户为外币结算户。' },
+    biz: { currency: 'USD', amount: '500000', remitKind: '电汇telegraph transfer', remitNature: '已进口货品import proceeds', payeeIdentity: '民间 others', payeeBankCountry: 'GB', fxDealMode: '牌价', origCurrency: 'USD', destAmount: '500000', feeAcct: '200000156250101', debitAcct: '200000156250201', ourBankSwift: 'BKCHCNBJ110', payeeCountry: 'GB', payeeBankCode: 'BARCGB22', cableFeeType: '远洋电费', isDeclare: '是', feeMode: '现收', bopCode: '121010 一般贸易', declareNote: '支付进口化妆品货款' },
+    proc: { auditResult: '通过', auditNote: '收款人与合同卖方一致，金额 500000 美元与合同总价相符，借记账户为外币结算户。', bgDocs: '销售合同 HCB002、商业发票、进口报关单', inList: '是', docConsist: '是', fxAuthNote: '交易背景真实：合同、发票与报关单三者金额与货物一致，企业在贸易外汇收支企业名录内，单证相符，准予付汇。' },
     note: '原文 2.3.3 将【目的金额】填为 800000，与 2.2 合同金额 500000 不符（疑与项目三串号）；本系统按合同金额 500000 取值。原文 2.3.3 两处【扣手续费账号】分别写作 200000156250102 与 200000156250101，按 2.3.1 开户资料取 200000156250101。'
   },
 
@@ -60,25 +63,29 @@ const PROJECTS = [
   {
     id: 3, domain: '汇付', chapter: '项目三', name: '汇入汇款：解付通知与贷记入账',
     nodes: [['开立公司户', 'acctReg'], ['签署合同', 'contract'], ['取款通知书', 'remInNotice'],
-      ['签署收据', 'remInReceipt'], ['贷记通知', 'creditAdvice']],
+      ['签署收据', 'remInReceipt'], ['外汇真实性审核', 'fxAuthIn'], ['国际收支申报（涉外收入）', 'bopIn'],
+      ['贷记通知', 'creditAdvice']],
     story: {
       bg: '杭州商实进出口公司（HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION，NO.10, WENYI ROAD, XIHU DISTRICT, HANGZHOU, CHINA）从日本住金物产株式会社（SUMIKIN BUSSAN CORPORATION，3-2 SAKE I-CHOME, OSAKA, JAPAN）进口一批电脑（COMPUTER），两家长期往来、资信良好，签订价值 800000 美金的合同（数量 4000 箱，单价 200 美金，合同号 HTC901），约定货物到达杭州后 5 天内电汇一次付清，由杭州商实承担手续费。',
-      need: '汇款由中国银行北京分行（BK2014123000001）汇出，收款人为日本住金在日本住金委托行中国银行大阪分行（BK2014123000011）开立的外币结算账户。本笔业务在收汇行侧办理汇入解付。',
-      task: '请以国际业务员身份缮制取款通知书并确定处理方式，切换银行柜员完成收据签署，最后以国际业务员办理借贷记通知并入账。',
+      need: '汇款由中国银行北京分行（BKCHCNBJ110）汇出，收款人为日本住金在日本住金委托行中国银行大阪分行（BKCHJPJTOSA）开立的外币结算账户。本笔业务在收汇行侧办理汇入解付。',
+      task: '请以国际业务员身份缮制取款通知书并确定处理方式，切换银行柜员完成收据签署，再由国际业务员办理外汇真实性审核，审核通过后由银行柜员办理涉外收入申报，最后办理贷记通知并入账。',
       req: ['处理方式按报文指示选择：可解付的选「立即解付」，收件人不明或要素不全的选「挂账」。',
         '汇入款币种与金额须与报文一致，本笔为 800000 美元。',
-        '收款人名称、名址与客户签名三者须一致。',
-        '涉外收入须选择「是否申报＝是」，并在收据中列明原票据号码。',
-        '借记方为付款人（汇款人）账户，不得误填收款人账户。']
+        '收款人名称、名址、账号与客户签名四者须一致。',
+        '解付前须办理外汇真实性审核：收款人身份与账户资料一致，交易背景单证相符，收汇在账户收支范围内。',
+        '涉外收入须逐笔办理国际收支申报：申报主体为收款人，交易编码按交易性质选择，申报金额与汇入金额一致，对手方国别按汇款人所在国填写。',
+        '涉外收入须办理国际收支申报，贷记通知中「是否申报」选「是」；收据须列明原票据号码。',
+        '汇款人与汇款行须与报文一致：汇款人为杭州商实，汇款行为其开户行中国银行北京分行。']
     },
-    corp: CORP({ name: '杭州商实进出口公司', en: 'HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION', addr: 'NO.10,WENYI ROAD,XIHU DISTRICT, HANGZHOU, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '200000156250101', acctFx: '200000156250201' }),
-    corp2: CORP({ name: '日本住金物产株式会社', en: 'SUMIKIN BUSSAN CORPORATION', addr: '3-2 SAKE I-CHOME, OSAKA, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BK2014123000011', acct: '200000164250201', acctRmb: '200000164250101' }),
-    acct: ACCR({ account: '200000156250101', regNo: 'J2015111011113' }),
-    acctC: ACCF({ account: '200000156250201', currency: 'USD', fxCertNo: '202611101000002', fxStart: '20260101', fxEnd: '20300101' }),
+    corp: CORP({ name: '日本住金物产株式会社', en: 'SUMIKIN BUSSAN CORPORATION', addr: '3-2 SAKE I-CHOME, OSAKA, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BKCHJPJTOSA', acctRmb: '200000164250101', acctFx: '200000164250201' }),
+    corp2: CORP({ name: '杭州商实进出口公司', en: 'HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION', addr: 'NO.10,WENYI ROAD,XIHU DISTRICT, HANGZHOU, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acct: '200000156250201', acctRmb: '200000156250101' }),
+    acct: ACCR({ account: '200000164250101', regNo: 'J2015111011113' }),
+    acctC: ACCF({ account: '200000164250201', currency: 'USD', fxCertNo: '202611101000002', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'HTC901', seller: 'SUMIKIN BUSSAN CORPORATION', sellerAddr: '3-2 SAKE I-CHOME, OSAKA, JAPAN', buyer: 'HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION', buyerAddr: 'NO.10,WENYI ROAD,XIHU DISTRICT, HANGZHOU, CHINA', commodity: 'COMPUTER', qty: '4000', unitPrice: '200', totalValue: '800000', priceTerms: 'CIF', packing: 'Boxes', ports: 'OSAKA & HANGZHOU', shipTime: '20261118', payTerms: 'TT_After Shipment', confirmedBy: 'SUMIKIN BUSSAN CORPORATION', buyerSign: 'HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION' }),
-    biz: { currency: 'USD', amount: '800000', remitWayIn: '电汇T/T', ourBankSwift: 'BKCHJPJTOSA', remitterCountry: 'JP', remitBank: 'BKCHJPJTOSA', corpFlag: '对公', handleMode: '立即解付', isDeclare: '是', creditMode: '原币入账', feeAcct: '200000156250101' },
-    proc: { auditResult: '通过', auditNote: '报文要素齐备，收款人与受益人一致，金额与合同相符，予以解付。' },
-    note: '原文 3.3.3 将【汇款行】选为 BKCHCNBJ110（中行总行），而案例中汇款行为中行大阪分行；本系统按案例取 BKCHJPJTOSA。原文 3.3.5【借记账号】误填收款人账户 200000164250201，应为汇款人账户 200000156250201，系统按后者判定。'
+    bill: { items: 'Bill of Exchange Draft 汇票', billType: 'Bill 发票', draftCount: '1', originalNo: 'MT80000001', billAmt: '800000', draftAmt: '800000', draftCurrency: 'USD', amountFigure: '800000', amountWords: 'SAY US DOLLARS EIGHT HUNDRED THOUSAND ONLY', dateIssue: '20261112', placeIssue: 'HANGZHOU, CHINA', tenorDays: '即期', payee: 'SUMIKIN BUSSAN CORPORATION', drawer: 'HANGZHOU SHANGSHI IMPORT & EXPORT CORPORATION', drawnOn: 'BANK OF CHINA BEIJING BRANCH', authorizeSign: 'SUMIKIN BUSSAN CORPORATION', exchangeFor: 'USD 800000' },
+    biz: { currency: 'USD', amount: '800000', remitWayIn: '电汇T/T', ourBankSwift: 'BKCHCNBJ110', remitterCountry: 'CN', remitBank: 'BKCHCNBJ110', corpFlag: '对公', handleMode: '立即解付', isDeclare: '是', creditMode: '原币入账', feeAcct: '200000164250101', bopCode: '121010 一般贸易', declareNote: '收取货物贸易货款' },
+    proc: { auditResult: '通过', auditNote: '报文要素齐备，收款人与受益人一致，金额与合同相符，予以解付。', bgDocs: '销售合同 HTC901、商业发票、报关单', docConsist: '是', scopeFit: '是', fxAuthNote: '收款人身份与账户资料一致，合同、发票与报关单要素相符，收汇在账户收支范围内，准予解付。' },
+    note: '本笔在收汇行（中国银行大阪分行）侧办理汇入解付：收款人日本住金在本行开立外币结算账户，汇款人为杭州商实，汇款行取其开户行中国银行北京分行的代码。原文 3.3.5 把收汇行的借记方写成收款人账户 200000164250201；本系统按收汇行账务口径处理（借记应解汇款内部户、贷记收款人账户），贷记通知不设借记账号栏。'
   },
 
   /* ───────────── 项目四 汇付退汇 ───────────── */
@@ -90,14 +97,14 @@ const PROJECTS = [
       bg: '上海动产资本进出口公司（ACTIVE CAPITAL IMPORT & EXPORT CORPORATION，NO.28, ZHONGSHAN ROAD, SHANGHAI, CHINA）向子公司加拿大艾默生电气（EMERSON ELECTRIC CORPORATION, 59 BAY STREET, TORONTO, ON M5J 2X2, CANADA）出口一批电源（BATTERY），签订价值 1200000 美金的合同（单价 200 美金，数量 6000 箱），约定电汇支付，从 SHANGHAI 发往 TORONTO，由上海方承担手续费。',
       need: '货物到港 2 天后加方收到通知，货物因违反加拿大海关条例被扣在港口处理，无法按时收货。经协商，上海方将货款 1200000 美金全部退还，需办理汇付退汇并销卷。',
       task: '请以国际业务员身份确认来汇并缮制取款通知书，随后受理退汇申请、办理退汇处理，最后完成退汇销卷归档。',
-      req: ['退汇须由原汇款人（或经其授权）提出，注明原业务编号与退汇理由。',
+      req: ['汇入汇款退汇由原收款人（本案为上海动产资本）提出并签章，注明原业务编号与退汇理由。',
         '退汇金额不得超过原汇入金额，本笔为 1200000 美金全额退回。',
         '退汇按原路退回至汇款人账户，原路不通的暂挂应解汇款。',
         '退汇理由须具体（本笔为「货物违反加拿大海关条例被扣、无法按时收货」），不得写「客户要求」了事。',
         '销卷前须核对卷内申请书、凭证、往来电文齐全。']
     },
-    corp: CORP({ name: '上海动产资本进出口公司', en: 'ACTIVE CAPITAL IMPORT & EXPORT CORPORATION', addr: 'NO.28, ZHONGSHAN ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '200000172250101', acctFx: '200000172250202' }),
-    corp2: CORP({ name: '加拿大艾默生电气', en: 'EMERSON ELECTRIC CORPORATION', addr: '59 BAY STREET, TORONTO, ON M5J 2X2, CANADA', bank: '加拿大银行', bankEn: 'ROYAL BANK OF CANADA', bankAddr: '200 BAY STREET, 9TH FLOOR, SOUTH TOWER, TORONTO, CANADA', swift: 'BK2014123000005', acct: '200000180250201', acctRmb: '200000180250202' }),
+    corp: CORP({ name: '上海动产资本进出口公司', en: 'ACTIVE CAPITAL IMPORT & EXPORT CORPORATION', addr: 'NO.28, ZHONGSHAN ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '200000172250101', acctFx: '200000172250202' }),
+    corp2: CORP({ name: '加拿大艾默生电气', en: 'EMERSON ELECTRIC CORPORATION', addr: '59 BAY STREET, TORONTO, ON M5J 2X2, CANADA', bank: '加拿大银行', bankEn: 'ROYAL BANK OF CANADA', bankAddr: '200 BAY STREET, 9TH FLOOR, SOUTH TOWER, TORONTO, CANADA', swift: 'ROYCCAT2MIA', acct: '200000180250201', acctRmb: '200000180250202' }),
     acct: ACCR({ account: '200000172250101', regNo: 'J2015111011114' }),
     acctC: ACCF({ account: '200000172250202', currency: 'USD', fxCertNo: '202611101000003', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'ACT036', seller: 'ACTIVE CAPITAL IMPORT & EXPORT CORPORATION', sellerAddr: 'NO.28, ZHONGSHAN ROAD, SHANGHAI, CHINA', buyer: 'EMERSON ELECTRIC CORPORATION', buyerAddr: '59 BAY STREET, TORONTO, ON M5J 2X2, CANADA', commodity: 'BATTERY', qty: '6000', unitPrice: '200', totalValue: '1200000', priceTerms: 'CIF', packing: 'Boxes', ports: 'SHANGHAI & TORONTO', shipTime: '20261110', payTerms: 'TT_Before Shipment', confirmedBy: 'ACTIVE CAPITAL IMPORT & EXPORT CORPORATION', buyerSign: 'EMERSON ELECTRIC CORPORATION' }),
@@ -113,7 +120,7 @@ const PROJECTS = [
       ['添加和填制汇票', 'draftFill'], ['光票托收审核', 'cleanAudit'], ['光票托收登记', 'cleanReg'], ['托收入账', 'collCredit']],
     story: {
       bg: '北京艾玛有限公司（AIMA IMPORT & EXPORT COMPANY, NO.180 WANGFUJIN ROAD, BEIJING, CHINA）与长期合作伙伴日本索尼进出口有限公司（SONY IMPORT & EXPORT COMPANY, SUMIDA-KU, RYOUKOKU 4-30-12, OSAKA, JAPAN）签订价值 200000 美金的供货合同（合同号 TSW004，单价 10 美金，数量 20000 盒，物品为蓄电池 Battery，分 10 箱包装，CIF，TIANJIN 至 OSAKA，15 天内到达）。',
-      need: '双方已结算 199000 美金货款，剩余 1000 美金尾款以光票托收方式结算。北京艾玛收到日本索尼开来的 1000 美金汇票后，向托收行中国银行北京分行（BK2014123000001）提出托收申请，代收行为中国银行大阪分行（BK2014123000011）。',
+      need: '双方已结算 199000 美金货款，剩余 1000 美金尾款以光票托收方式结算。北京艾玛收到日本索尼开来的 1000 美金汇票后，向托收行中国银行北京分行（BKCHCNBJ110）提出托收申请，代收行为中国银行大阪分行（BKCHJPJTOSA）。',
       task: '请以银行柜员身份受理光票托收申请，填制汇票并录入票据要素，交由国际业务员审核、登记寄单，收妥后办理入账。',
       req: ['光票托收不附商业单据，仅凭金融票据收款，票面金额须与申请书一致。',
         '汇票出票人、付款人、收款人须与申请书一致，金额大小写相符。',
@@ -121,13 +128,13 @@ const PROJECTS = [
         '寄单日不得早于收单日，代收行代码与托收行代码分列。',
         '收妥后按入账方式解付，结售汇入账须记载折算牌价。']
     },
-    corp: CORP({ name: '北京艾玛有限公司', en: 'AIMA IMPORT & EXPORT COMPANY', addr: 'NO.180 WANGFUJIN ROAD, BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '200000188250101', acctFx: '200000188250201' }),
-    corp2: CORP({ name: '日本索尼进出口有限公司', en: 'SONY IMPORT & EXPORT COMPANY', addr: 'SUMIDA-KU, RYOUKOKU 4-30-12, OSAKA, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BK2014123000011', acct: '200000196250201' }),
+    corp: CORP({ name: '北京艾玛有限公司', en: 'AIMA IMPORT & EXPORT COMPANY', addr: 'NO.180 WANGFUJIN ROAD, BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acctRmb: '200000188250101', acctFx: '200000188250201' }),
+    corp2: CORP({ name: '日本索尼进出口有限公司', en: 'SONY IMPORT & EXPORT COMPANY', addr: 'SUMIDA-KU, RYOUKOKU 4-30-12, OSAKA, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BKCHJPJTOSA', acct: '200000196250201' }),
     acct: ACCR({ account: '200000188250101', regNo: 'J2015111011115' }),
     acctC: ACCF({ account: '200000188250201', currency: 'USD', fxCertNo: '202611101000004', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'TSW004', seller: 'AIMA IMPORT & EXPORT COMPANY', sellerAddr: 'NO.180 WANGFUJIN ROAD, BEIJING, CHINA', buyer: 'SONY IMPORT & EXPORT COMPANY', buyerAddr: 'SUMIDA-KU, RYOUKOKU 4-30-12, OSAKA, JAPAN', commodity: 'Battery', qty: '20000', unitPrice: '10', totalValue: '200000', priceTerms: 'CIF', packing: '10 Cartons', ports: 'TIANJIN & OSAKA', shipTime: '20261112', payTerms: 'TT_Before Shipment', confirmedBy: 'AIMA IMPORT & EXPORT COMPANY', buyerSign: 'SONY IMPORT & EXPORT COMPANY' }),
     bill: { items: 'Bill of Exchange Draft 汇票', billType: 'Bill 发票', originalNo: 'DR20261108001', draftCount: '1', billAmt: '1000', drawer: 'SONY IMPORT & EXPORT COMPANY', drawnOn: 'SONY IMPORT & EXPORT COMPANY', payee: 'AIMA IMPORT & EXPORT COMPANY', dateIssue: '20261108', placeIssue: 'OSAKA', tenorDays: '即期', amountWords: 'SAY US DOLLARS ONE THOUSAND ONLY', exchangeFor: 'USD 1000.00', collCode: 'BKCHCNBJ110' },
-    biz: { collWay: '付款交单D/P sight', draftAmount: '1000', mailWay: '快邮special delivery', tenorDays: '即期', paymentInstr: '收妥后贷记委托人账户，费用由委托人承担', collCurrency: 'USD', collAmount: '1000', feeCurrency: 'CNY', feeAcctNo: '200000188250101', deliverMode: '付款交单 D/P sight', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', cableFeeType: '远洋电费', feeMode: '现收', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '20', receivedDate: '20261112', sentDate: '20261113' },
+    biz: { collWay: '付款交单D/P sight', draftAmount: '1000', mailWay: '快邮special delivery', tenorDays: '即期', paymentInstr: '收妥后贷记委托人账户，费用由委托人承担', collCurrency: 'USD', collAmount: '1000', feeCurrency: 'CNY', feeAcctNo: '200000188250101', deliverMode: '付款交单D/P sight', collectBankCode: 'BKCHJPJTOSA', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', cableFeeType: '远洋电费', feeMode: '现收', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '20', receivedDate: '20261112', sentDate: '20261113' },
     proc: { auditResult: '通过', auditNote: '票据要素齐全、背书连续，票面 1000 美元与申请书一致。' },
     note: '原文 5.2 未给出双方账号，本系统按「客户号后六位 + 账户序号」规则补足，与原文其他项目同号段；票据号码取系统规则值。'
   },
@@ -139,7 +146,7 @@ const PROJECTS = [
       ['光票托收审核', 'cleanAudit'], ['光票托收登记', 'cleanReg'], ['托收拒付', 'dishonorNotice'], ['销卷', 'closeFile']],
     story: {
       bg: '上海招商进出口有限公司（ShangHai Commercial Import & Export Company, NO.160 QINGDAO ROAD, SHANGHAI, CHINA）销售纺织品（Textile）给加拿大史密斯进出口公司（Smith Import & Export Company, 40 BAY STREET, TORONTO, ON M5J 2X2, CANADA），签订合同总价值 200000 美金（单价 100 美金，数量 2000 箱，纸盒包装，CIF，SHANGHAI 至 TORONTO）。',
-      need: '双方口头协定，加拿大史密斯另付 100 美金样品费，以光票托收方式结算。上海招商将 100 美金支票交中国银行上海分行（BK2014123000002）寄往指定代收行加拿大皇家银行（BK2014123000005），有效期 21 天。20 天过去仍未收到款项，经查询，加方以未签署相关合同为由拒绝付款。',
+      need: '双方口头协定，加拿大史密斯另付 100 美金样品费，以光票托收方式结算。上海招商将 100 美金支票交中国银行上海分行（BKCHCNBJ300）寄往指定代收行加拿大皇家银行（ROYCCAT2MIA），有效期 21 天。20 天过去仍未收到款项，经查询，加方以未签署相关合同为由拒绝付款。',
       task: '请完成光票托收申请与审核、登记寄单；收到退票通知后缮制拒付通知书并转达委托人，最后办理销卷。',
       req: ['托收金额为样品费 100 美金，不得混入货款 200000 美金。',
         '拒付理由须照录代收行电文原文，不得自行改写或归并。',
@@ -147,13 +154,13 @@ const PROJECTS = [
         '拒付后单据退回，费用由委托人承担，销卷前须核对退票凭证。',
         '有效期 21 天须在申请书中体现，超期未收妥应主动查询。']
     },
-    corp: CORP({ name: '上海招商进出口有限公司', en: 'ShangHai Commercial Import & Export Company', addr: 'NO.160 QINGDAO ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '200000204250101', acctFx: '200000204250201' }),
-    corp2: CORP({ name: '加拿大史密斯进出口公司', en: 'Smith Import & Export Company', addr: '40 BAY STREET, TORONTO, ON M5J 2X2, CANADA', bank: '加拿大皇家银行', bankEn: 'ROYAL BANK OF CANADA', bankAddr: '200 BAY STREET, 9TH FLOOR, SOUTH TOWER, TORONTO, CANADA', swift: 'BK2014123000005', acct: '200000212250201' }),
+    corp: CORP({ name: '上海招商进出口有限公司', en: 'ShangHai Commercial Import & Export Company', addr: 'NO.160 QINGDAO ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '200000204250101', acctFx: '200000204250201' }),
+    corp2: CORP({ name: '加拿大史密斯进出口公司', en: 'Smith Import & Export Company', addr: '40 BAY STREET, TORONTO, ON M5J 2X2, CANADA', bank: '加拿大皇家银行', bankEn: 'ROYAL BANK OF CANADA', bankAddr: '200 BAY STREET, 9TH FLOOR, SOUTH TOWER, TORONTO, CANADA', swift: 'ROYCCAT2MIA', acct: '200000212250201' }),
     acct: ACCR({ account: '200000204250101', regNo: 'J2015111011116' }),
     acctC: ACCF({ account: '200000204250201', currency: 'USD', fxCertNo: '202611101000005', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'SCT008', seller: 'ShangHai Commercial Import & Export Company', sellerAddr: 'NO.160 QINGDAO ROAD, SHANGHAI, CHINA', buyer: 'Smith Import & Export Company', buyerAddr: '40 BAY STREET, TORONTO, ON M5J 2X2, CANADA', commodity: 'Textile', qty: '2000', unitPrice: '100', totalValue: '200000', priceTerms: 'CIF', packing: 'Carton', ports: 'SHANGHAI & TORONTO', shipTime: '20261030', payTerms: 'TT_Before Shipment', confirmedBy: 'ShangHai Commercial Import & Export Company', buyerSign: 'Smith Import & Export Company' }),
-    bill: { items: 'Check 支票', billType: 'Check Cheque 支票', originalNo: 'CK20261028007', draftCount: '1', billAmt: '100', drawer: 'Smith Import & Export Company', drawnOn: 'ROYAL BANK OF CANADA', payee: 'ShangHai Commercial Import & Export Company', dateIssue: '20261028', placeIssue: 'TORONTO', tenorDays: '即期', amountWords: 'SAY US DOLLARS ONE HUNDRED ONLY', exchangeFor: 'USD 100.00', collCode: 'BKCHCNBJ110' },
-    biz: { collWay: '付款交单D/P sight', draftAmount: '100', mailWay: '快邮special delivery', tenorDays: '即期', paymentInstr: '收妥后贷记委托人账户', collCurrency: 'USD', collAmount: '100', feeCurrency: 'CNY', feeAcctNo: '200000204250101', deliverMode: '付款交单 D/P sight', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', countyMail: 'CA', cableFeeType: '远洋电费', feeMode: '现收', receivedDate: '20261028', sentDate: '20261029', dishonorAmt: '100', dishonorDate: '20261117' },
+    bill: { items: 'Check 支票', billType: 'Check Cheque 支票', originalNo: 'CK20261028007', draftCount: '1', billAmt: '100', drawer: 'Smith Import & Export Company', drawnOn: 'ROYAL BANK OF CANADA', payee: 'ShangHai Commercial Import & Export Company', dateIssue: '20261028', placeIssue: 'TORONTO', tenorDays: '即期', amountWords: 'SAY US DOLLARS ONE HUNDRED ONLY', exchangeFor: 'USD 100.00', collCode: 'BKCHCNBJ300' },
+    biz: { collWay: '付款交单D/P sight', draftAmount: '100', mailWay: '快邮special delivery', tenorDays: '即期', paymentInstr: '收妥后贷记委托人账户', collCurrency: 'USD', collAmount: '100', feeCurrency: 'CNY', feeAcctNo: '200000204250101', deliverMode: '付款交单D/P sight', collectBankCode: 'ROYCCAT2MIA', remitBankCode2: 'BKCHCNBJ300', countyMail: 'CA', cableFeeType: '远洋电费', feeMode: '现收', receivedDate: '20261028', sentDate: '20261029', dishonorAmt: '100', dishonorDate: '20261117' },
     proc: { auditResult: '通过', auditNote: '票据要素齐全，票面 100 美元与申请书一致。', dishonorReason: '代收行电文：付款人以未签署相关合同为由拒绝付款（DRAWEE REFUSED PAYMENT, NO CONTRACT SIGNED）', handleMode: '退回单据', replyType: '付款' },
     note: '原文 6.2 将付款人写作「上海通用」，与本案主体上海招商不符，系统按上海招商取值；原文 6.3.7 销卷未给出卷号，本系统按「年份 + 业务流水」生成。'
   },
@@ -166,7 +173,7 @@ const PROJECTS = [
       ['托收登记', 'docCollReg'], ['托收入账', 'collCredit']],
     story: {
       bg: '北京兰生公司（Lansheng Company, NO.12 FUXING ROAD, BEIJING, CHINA）于 2026 年 11 月向日本 L.J. 环球有限公司（L.J. Worldwide Limited Company, 6-2 SAKE I-CHOME, TOKYO, JAPAN）销售鞋类（Footwear）1000 件，总货款 100000 美金（单价 100 美金，合同号 TSTS001，CIF，5 个运输盒包装，毛重 1000KG，净重 900KG，体积 300 立方米），在天津交货装运，预计 13 日从 TIANJIN 出发、16 日到达 OSAKA，船名航次 The Flying Dutchman V587。',
-      need: '北京兰生委托开户行中国银行北京分行（BK2014123000001）办理托收，扣手续费账户 6229093375、美元账号 4223013375；代收行为中国银行大阪分行（BK2014123000011），L.J. 公司美元账号 4556011931。收款方式为付款交单（D/P），交单有效期 21 天。',
+      need: '北京兰生委托开户行中国银行北京分行（BKCHCNBJ110）办理托收，扣手续费账户 6229093375、美元账号 4223013375；代收行为中国银行大阪分行（BKCHJPJTOSA），L.J. 公司美元账号 4556011931。收款方式为付款交单（D/P），交单有效期 21 天。',
       task: '请受理跟单托收申请，填制商业发票与海运提单，经国际业务员审核后登记寄单，收妥货款后办理入账。',
       req: ['跟单托收须随附商业单据，D/P 项下收妥货款后方可交单。',
         '发票金额须与合同、汇票一致，发票号不得重复。',
@@ -174,14 +181,14 @@ const PROJECTS = [
         '寄单日不得早于收单日，11 月 15 日寄单、18 日大阪提示付款。',
         '单据种类与份数须与申请书一致，缺单不得寄单。']
     },
-    corp: CORP({ name: '北京兰生公司', en: 'Lansheng Company', addr: 'NO.12 FUXING ROAD, BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '6229093375', acctFx: '4223013375' }),
-    corp2: CORP({ name: '日本 L.J. 环球有限公司', en: 'L.J. Worldwide Limited Company', addr: '6-2 SAKE I-CHOME, TOKYO, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BK2014123000011', acct: '4556011931' }),
+    corp: CORP({ name: '北京兰生公司', en: 'Lansheng Company', addr: 'NO.12 FUXING ROAD, BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acctRmb: '6229093375', acctFx: '4223013375' }),
+    corp2: CORP({ name: '日本 L.J. 环球有限公司', en: 'L.J. Worldwide Limited Company', addr: '6-2 SAKE I-CHOME, TOKYO, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BKCHJPJTOSA', acct: '4556011931' }),
     acct: ACCR({ account: '6229093375', regNo: 'J2015111011117' }),
     acctC: ACCF({ account: '4223013375', currency: 'USD', fxCertNo: '202611101000006', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'TSTS001', seller: 'Lansheng Company', sellerAddr: 'NO.12 FUXING ROAD, BEIJING, CHINA', buyer: 'L.J. Worldwide Limited Company', buyerAddr: '6-2 SAKE I-CHOME, TOKYO, JAPAN', commodity: 'Footwear', qty: '1000', unitPrice: '100', totalValue: '100000', priceTerms: 'CIF', packing: '5 Cartons', ports: 'TIANJIN & OSAKA', shipTime: '20261113', payTerms: 'DP', confirmedBy: 'Lansheng Company', buyerSign: 'L.J. Worldwide Limited Company' }),
     doc: { invoiceNo: 'LS20261113', blNo: 'TD20001', shipper: 'Lansheng Company, NO.12 FUXING ROAD, BEIJING, CHINA', consignee: 'TO ORDER OF SHIPPER', notifyParty: 'L.J. Worldwide Limited Company, 6-2 SAKE I-CHOME, TOKYO, JAPAN', placeReceipt: 'TIANJIN CY', portLoading: 'TIANJIN', portDischarge: 'OSAKA', marks: 'L.J. / OSAKA / C/NO.1-5', goodsDesc: 'Footwear 1000 PCS', gw: '1000', meas: '300', placeIssueDate: 'TIANJIN 20261113', docCount: '2', docNames: '商业发票、海运提单', packing: '5 Cartons', qty: '1000', unitPrice: '100', totalValue: '100000', priceTerms: 'CIF', conveyance: 'The Flying Dutchman V587', commenceDate: '20261113' },
     bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '100000', draftAmt: '100000', draftCurrency: 'USD', originalNo: 'LSDR20261113' },
-    biz: { collWay: '付款交单D/P sight', collCurrency: 'USD', collAmount: '100000', tenorDays: '即期', deliverMode: '付款交单 D/P sight', feeAcctNo: '6229093375', feeCurrency: 'CNY', collCode: 'BKCHCNBJ110', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '150', receivedDate: '20261113', sentDate: '20261115' },
+    biz: { collWay: '付款交单D/P sight', collCurrency: 'USD', collAmount: '100000', tenorDays: '即期', deliverMode: '付款交单D/P sight', feeAcctNo: '6229093375', feeCurrency: 'CNY', collCode: 'BKCHCNBJ110', collectBankCode: 'BKCHJPJTOSA', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '150', receivedDate: '20261113', sentDate: '20261115' },
     proc: { auditResult: '通过', auditNote: 'D/P 项下单据齐备，发票与提单一致，准予寄单。' },
     note: '原文 7.3.1 与 7.3.2 编号错印为 8.3.4、8.3.5（与项目八重复），系统按 7.3.4、7.3.5 处理；案例毛重 1000KG、净重 900KG，提单仅列毛重。'
   },
@@ -194,7 +201,7 @@ const PROJECTS = [
       ['填制保险单', 'docFillIns'], ['跟单托收审核', 'docCollAudit'], ['托收登记', 'docCollReg'], ['托收入账', 'collCredit']],
     story: {
       bg: '北京兰花纺织公司（Lanhua Textile Company, NO.128, HEPIN ROAD, BEIJING, CHINA）与日本史密斯手套公司（Smith Gloves Company, 3-2, SAKE I-CHOME, TOKYO, JAPAN）签订价值 500000 美金的布匹（Textile）供货合同（合同号 TSW101，单价 10 美金，数量 50000 箱，50 个运输盒包装），约定交单方式 D/A、交单期 21 天，由进口商承担国内费用，CIF，快邮。',
-      need: '北京兰花在天津交货装船，船名航次 TFD V587，货物到达 OSAKA。托收行为中国银行北京分行（BK2014123000001），代收行为中国银行大阪分行（BK2014123000011）。兰花纺织向托收行提交商业发票、商业汇票、海运提单（提单号 TD20002）和保险单共四类单据。',
+      need: '北京兰花在天津交货装船，船名航次 TFD V587，货物到达 OSAKA。托收行为中国银行北京分行（BKCHCNBJ110），代收行为中国银行大阪分行（BKCHJPJTOSA）。兰花纺织向托收行提交商业发票、商业汇票、海运提单（提单号 TD20002）和保险单共四类单据。',
       task: '请受理跟单托收申请并逐份填制四类单据，经审核后登记寄单；大阪分行提示承兑，承兑到期日付清货款后办理入账。',
       req: ['D/A 项下凭承兑交单，须登记承兑到期日，到期未付按逾期处理。',
         '四类单据的金额、数量、唛头须相互一致（单单一致）。',
@@ -202,14 +209,14 @@ const PROJECTS = [
         '提单号 TD20002 须与面函、发票记载一致。',
         '交单期 21 天，超过交单期须取得开证行/代收行认可。']
     },
-    corp: CORP({ name: '北京兰花纺织公司', en: 'Lanhua Textile Company', addr: 'NO.128,HEPINROAD,BEIJING,CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '200000220250101', acctFx: '200000220250201' }),
-    corp2: CORP({ name: '日本史密斯手套公司', en: 'Smith Gloves Company', addr: '3-2, SAKE I-CHOME, TOKYO, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BK2014123000011', acct: '200000228250201' }),
+    corp: CORP({ name: '北京兰花纺织公司', en: 'Lanhua Textile Company', addr: 'NO.128,HEPINROAD,BEIJING,CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acctRmb: '200000220250101', acctFx: '200000220250201' }),
+    corp2: CORP({ name: '日本史密斯手套公司', en: 'Smith Gloves Company', addr: '3-2, SAKE I-CHOME, TOKYO, JAPAN', bank: '中国银行大阪分行', bankEn: 'BANK OF CHINA OSAKA BRANCH', bankAddr: 'BOC BLDG. 1-1-35 KITAHORIE, NISHI-KU, OSAKA, 550-0014 JAPAN', swift: 'BKCHJPJTOSA', acct: '200000228250201' }),
     acct: ACCR({ account: '200000220250101', regNo: 'J2015111011118' }),
     acctC: ACCF({ account: '200000220250201', currency: 'USD', fxCertNo: '202611101000007', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'TSW101', seller: 'Lanhua Textile Company', sellerAddr: 'NO.128,HEPINROAD,BEIJING,CHINA', buyer: 'Smith Gloves Company', buyerAddr: '3-2, SAKE I-CHOME, TOKYO, JAPAN', commodity: 'Textile', qty: '50000', unitPrice: '10', totalValue: '500000', priceTerms: 'CIF', packing: '50 Cartons', ports: 'TIANJIN & OSAKA', shipTime: '20261020', payTerms: 'DA', confirmedBy: 'Lanhua Textile Company', buyerSign: 'Smith Gloves Company' }),
     doc: { invoiceNo: 'LH20261020', blNo: 'TD20002', shipper: 'Lanhua Textile Company, NO.128,HEPINROAD,BEIJING,CHINA', consignee: 'TO ORDER', notifyParty: 'Smith Gloves Company, 3-2, SAKE I-CHOME, TOKYO, JAPAN', placeReceipt: 'TIANJIN CY', portLoading: 'TIANJIN', portDischarge: 'OSAKA', marks: 'SG / OSAKA / C/NO.1-50', goodsDesc: 'Textile 50000 BOXES', gw: '2500', meas: '600', placeIssueDate: 'TIANJIN 20261020', docCount: '4', docNames: '商业发票、商业汇票、海运提单、保险单', packing: '50 Cartons', qty: '50000', unitPrice: '10', totalValue: '500000', priceTerms: 'CIF', conveyance: 'TFD V587', commenceDate: '20261020', insured: 'Smith Gloves Company', insuranceGoods: 'Textile', insuredAmt: '550000', totalInsured: 'USD 550000.00', premium: 'USD 550.00', fromPort: 'TIANJIN', toPort: 'OSAKA' },
     bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '500000', draftAmt: '500000', draftCurrency: 'USD', originalNo: 'LHDR20261020', tenorDays: '90 days' },
-    biz: { collWay: '承兑交单D/A tenor', collCurrency: 'USD', collAmount: '500000', tenorDays: '90 days', deliverMode: '承兑交单 D/A tenor', feeAcctNo: '200000220250101', feeCurrency: 'CNY', collCode: 'BKCHCNBJ110', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '300', receivedDate: '20261021', sentDate: '20261022', payDueDate: '20270120' },
+    biz: { collWay: '承兑交单D/A tenor', collCurrency: 'USD', collAmount: '500000', tenorDays: '90 days', deliverMode: '承兑交单D/A tenor', feeAcctNo: '200000220250101', feeCurrency: 'CNY', collCode: 'BKCHCNBJ110', collectBankCode: 'BKCHJPJTOSA', remitBankCode2: 'BKCHCNBJ110', countyMail: 'JP', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', creditMode: '原币入账', creditCurrency: 'USD', feeAmount: '300', receivedDate: '20261021', sentDate: '20261022', payDueDate: '20270120' },
     proc: { auditResult: '通过', auditNote: '四类单据齐备、单单一致，D/A 90 天承兑，准予寄单。' },
     note: '原文 8.3 的 8.22 小节编号错印；保险金额按发票金额 110% 计为 550000 美元，原文未给出，系统按行业惯例补足并在单据说明中注明。'
   },
@@ -222,7 +229,7 @@ const PROJECTS = [
       ['跟单托收审核', 'docCollAudit'], ['托收登记', 'docCollReg'], ['托收拒付', 'dishonorNotice'], ['销卷', 'closeFile']],
     story: {
       bg: '上海出口纺织类公司（The Export Of Shanghai Textile Company，NO.125 FURAO ROAD, SHANGHAI, CHINA）出售一批纺织品（Textile）给英国富尔士公司（Fuji Import Company，1 BASINGHALL AVENVE, LONDON），合同号 TS0011，总价值 500000 美金（单价 100 美金，数量 5000 盒，分 5 箱包装），付款方式 D/P，CIF，快邮，由出口商承担国内费用。',
-      need: '上海出口纺织在 SHANGHAI 装船启运（船名航次 TFD V587）至 ROYAL，开户行为中国银行上海分行（BK2014123000002）。全套单据寄往指定代收行英国巴克莱银行伦敦总行（BK2014123000004），包括商业汇票、商业发票、海运提单（TD002）、保险单、检验证，有效期 21 天。20 天后仍未收妥，查询原因为货物违反海关条例禁止入关。',
+      need: '上海出口纺织在 SHANGHAI 装船启运（船名航次 TFD V587）至 LONDON，开户行为中国银行上海分行（BKCHCNBJ300）。全套单据寄往指定代收行英国巴克莱银行伦敦总行（BARCGB22），包括商业汇票、商业发票、海运提单（TD002）、保险单、检验证，有效期 21 天。20 天后仍未收妥，查询原因为货物违反海关条例禁止入关。',
       task: '请受理跟单托收并填制主要单据，审核登记寄单；收到拒付电文后缮制拒付通知书并转达委托人，办理销卷。',
       req: ['D/P 项下未收妥货款不得放单，拒付后全套单据原样退回。',
         '拒付理由须照录代收行电文（本笔为货物违反海关条例禁止入关）。',
@@ -230,14 +237,14 @@ const PROJECTS = [
         '有效期 21 天，超期未收妥须发电查询并留痕。',
         '销卷须核对退单份数与原寄单份数一致，缺单须追索。']
     },
-    corp: CORP({ name: '上海出口纺织类公司', en: 'The Export Of Shanghai Textile Company', addr: 'NO.125 FURAO ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '200000236250101', acctFx: '200000236250201' }),
-    corp2: CORP({ name: '英国富尔士公司', en: 'Fuji Import Company', addr: '1 BASINGHALL AVENVE, LONDON', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BK2014123000004', acct: '200000244250201' }),
+    corp: CORP({ name: '上海出口纺织类公司', en: 'The Export Of Shanghai Textile Company', addr: 'NO.125 FURAO ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '200000236250101', acctFx: '200000236250201' }),
+    corp2: CORP({ name: '英国富尔士公司', en: 'Fuji Import Company', addr: '1 BASINGHALL AVENVE, LONDON', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BARCGB22', acct: '200000244250201' }),
     acct: ACCR({ account: '200000236250101', regNo: 'J2015111011119' }),
     acctC: ACCF({ account: '200000236250201', currency: 'USD', fxCertNo: '202611101000008', fxStart: '20260101', fxEnd: '20300101' }),
-    cont: CONT({ contNo: 'TS0011', seller: 'The Export Of Shanghai Textile Company', sellerAddr: 'NO.125 FURAO ROAD, SHANGHAI, CHINA', buyer: 'Fuji Import Company', buyerAddr: '1 BASINGHALL AVENVE, LONDON', commodity: 'Textile', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', packing: '5 Cartons', ports: 'SHANGHAI & ROYAL', shipTime: '20261010', payTerms: 'DP', confirmedBy: 'The Export Of Shanghai Textile Company', buyerSign: 'Fuji Import Company' }),
-    doc: { invoiceNo: 'SH20261010', blNo: 'TD002', shipper: 'The Export Of Shanghai Textile Company, NO.125 FURAO ROAD, SHANGHAI, CHINA', consignee: 'TO ORDER OF SHIPPER', notifyParty: 'Fuji Import Company, 1 BASINGHALL AVENVE, LONDON', placeReceipt: 'SHANGHAI CY', portLoading: 'SHANGHAI', portDischarge: 'ROYAL', marks: 'FUJI / ROYAL / C/NO.1-5', goodsDesc: 'Textile 5000 BOXES', gw: '1200', meas: '180', placeIssueDate: 'SHANGHAI 20261010', docCount: '5', docNames: '商业汇票、商业发票、海运提单、保险单、检验证', packing: '5 Cartons', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', conveyance: 'TFD V587', commenceDate: '20261010', insured: 'Fuji Import Company', insuranceGoods: 'Textile', insuredAmt: '550000', totalInsured: 'USD 550000.00', premium: 'USD 550.00', fromPort: 'SHANGHAI', toPort: 'ROYAL' },
+    cont: CONT({ contNo: 'TS0011', seller: 'The Export Of Shanghai Textile Company', sellerAddr: 'NO.125 FURAO ROAD, SHANGHAI, CHINA', buyer: 'Fuji Import Company', buyerAddr: '1 BASINGHALL AVENVE, LONDON', commodity: 'Textile', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', packing: '5 Cartons', ports: 'SHANGHAI & LONDON', shipTime: '20261010', payTerms: 'DP', confirmedBy: 'The Export Of Shanghai Textile Company', buyerSign: 'Fuji Import Company' }),
+    doc: { invoiceNo: 'SH20261010', blNo: 'TD002', shipper: 'The Export Of Shanghai Textile Company, NO.125 FURAO ROAD, SHANGHAI, CHINA', consignee: 'TO ORDER OF SHIPPER', notifyParty: 'Fuji Import Company, 1 BASINGHALL AVENVE, LONDON', placeReceipt: 'SHANGHAI CY', portLoading: 'SHANGHAI', portDischarge: 'LONDON', marks: 'FUJI / LONDON / C/NO.1-5', goodsDesc: 'Textile 5000 BOXES', gw: '1200', meas: '180', placeIssueDate: 'SHANGHAI 20261010', docCount: '5', docNames: '商业汇票、商业发票、海运提单、保险单、检验证', packing: '5 Cartons', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', conveyance: 'TFD V587', commenceDate: '20261010', insured: 'Fuji Import Company', insuranceGoods: 'Textile', insuredAmt: '550000', totalInsured: 'USD 550000.00', premium: 'USD 550.00', fromPort: 'SHANGHAI', toPort: 'LONDON' },
     bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '500000', draftAmt: '500000', draftCurrency: 'USD', originalNo: 'SHDR20261010' },
-    biz: { collWay: '付款交单D/P sight', collCurrency: 'USD', collAmount: '500000', tenorDays: '即期', deliverMode: '付款交单 D/P sight', feeAcctNo: '200000236250101', feeCurrency: 'CNY', collCode: 'BKCHCNBJ110', collectBankCode: 'BARCGB22', remitBankCode2: 'BKCHCNBJ110', countyMail: 'GB', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', receivedDate: '20261010', sentDate: '20261011', dishonorAmt: '500000', dishonorDate: '20261031' },
+    biz: { collWay: '付款交单D/P sight', collCurrency: 'USD', collAmount: '500000', tenorDays: '即期', deliverMode: '付款交单D/P sight', feeAcctNo: '200000236250101', feeCurrency: 'CNY', collCode: 'BKCHCNBJ300', collectBankCode: 'BARCGB22', remitBankCode2: 'BKCHCNBJ300', countyMail: 'GB', mailWay: '快邮special delivery', feeMode: '现收', cableFeeType: '远洋电费', receivedDate: '20261010', sentDate: '20261011', dishonorAmt: '500000', dishonorDate: '20261031' },
     proc: { auditResult: '通过', auditNote: '五类单据齐备，发票与提单一致，准予寄单。', dishonorReason: '代收行电文：货物违反英国海关条例，禁止入关，付款人拒绝付款（GOODS PROHIBITED BY CUSTOMS）', handleMode: '退回单据', replyType: '付款' },
     note: '原文 9.2 的合同金额 500000 与单价 100×数量 5000 一致；9.3 未给出提单号以外的运输细节，毛重与体积按同类案例补足。'
   },
@@ -249,7 +256,7 @@ const PROJECTS = [
       ['付款申请', 'payApply'], ['付款交单', 'payDelivery'], ['借贷记通知', 'debitCreditNotice']],
     story: {
       bg: '北京吉祥进出口公司（CHINA JIXIANG IMPORT & EXPORT CORPORATION，NO.25 EAST THIRD RING ROAD，BEIJING, CHINA）与香港通用公司（HONGKONG GENERAL COMPANY，NO.28 CHANGXIN ROAD, MONG KOK, HK）签订价值 50000 美金的交易合同（合同号 DS020，货品万能电源 Battery，数量 5000 箱，单价 10 美金，纸箱包装，CIF，TIANJIN 至 VICTORIA）。',
-      need: '香港通用另签协议支付 500 美金佣金作为渠道支持奖励，此部分以光票托收方式办理。北京吉祥收到来自香港的 500 美金汇票，向中国银行北京分行（BK2014123000001）提交汇票及光票托收委托书，代收行为南洋商业银行有限公司（BK2014123000007）。代收行收到指示后通知通用公司付款。',
+      need: '香港通用另签协议支付 500 美金佣金作为渠道支持奖励，此部分以光票托收方式办理。北京吉祥收到来自香港的 500 美金汇票，向中国银行北京分行（BKCHCNBJ110）提交汇票及光票托收委托书，代收行为南洋商业银行有限公司（NYCBHKHH）。代收行收到指示后通知通用公司付款。',
       task: '请以代收行侧完成进口代收登记、付款申请与付款交单，最后缮制借贷记通知完成记账。',
       req: ['代收登记须以托收行面函为依据，金额与交单方式不得自行变更。',
         'D/P 项下收妥款项后方可交单，交单须取得付款人签收。',
@@ -257,13 +264,13 @@ const PROJECTS = [
         '佣金 500 美金与货款 50000 美金分账处理，不得混同。',
         '代收行代码与托收行代码分列，不得互填。']
     },
-    corp: CORP({ name: '北京吉祥进出口公司', en: 'CHINA JIXIANG IMPORT & EXPORT CORPORATION', addr: 'NO.25 EAST THIRD RING ROAD，BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '200000252250101', acctFx: '200000252250201' }),
-    corp2: CORP({ name: '香港通用公司', en: 'HONGKONG GENERAL COMPANY', addr: 'NO.28 CHANGXIN ROAD, MONG KOK, HK', bank: '南洋商业银行有限公司', bankEn: 'NANYANG COMMERCIAL BANK LIMITED', bankAddr: '151 DES VOEUX ROAD, CENTRAL, HONG KONG', swift: 'BK2014123000007', acct: '200000260250201' }),
+    corp: CORP({ name: '北京吉祥进出口公司', en: 'CHINA JIXIANG IMPORT & EXPORT CORPORATION', addr: 'NO.25 EAST THIRD RING ROAD，BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acctRmb: '200000252250101', acctFx: '200000252250201' }),
+    corp2: CORP({ name: '香港通用公司', en: 'HONGKONG GENERAL COMPANY', addr: 'NO.28 CHANGXIN ROAD, MONG KOK, HK', bank: '南洋商业银行有限公司', bankEn: 'NANYANG COMMERCIAL BANK LIMITED', bankAddr: '151 DES VOEUX ROAD, CENTRAL, HONG KONG', swift: 'NYCBHKHH', acct: '200000260250201' }),
     acct: ACCR({ account: '200000252250101', regNo: 'J2015111011120' }),
     acctC: ACCF({ account: '200000252250201', currency: 'USD', fxCertNo: '202611101000009', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'DS020', seller: 'HONGKONG GENERAL COMPANY', sellerAddr: 'NO.28 CHANGXIN ROAD, MONG KOK, HK', buyer: 'CHINA JIXIANG IMPORT & EXPORT CORPORATION', buyerAddr: 'NO.25 EAST THIRD RING ROAD，BEIJING, CHINA', commodity: 'Battery', qty: '5000', unitPrice: '10', totalValue: '50000', priceTerms: 'CIF', packing: 'Carton', ports: 'TIANJIN & VICTORIA', shipTime: '20261105', payTerms: 'DP', confirmedBy: 'HONGKONG GENERAL COMPANY', buyerSign: 'CHINA JIXIANG IMPORT & EXPORT CORPORATION' }),
     bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '500', draftAmt: '500', draftCurrency: 'USD', originalNo: 'HKDR20261105' },
-    biz: { agencyAmt: '500', agencyCurrency: 'USD', docReceiveDate: '20261106', deliverMode: '付款交单 D/P sight', collWay: '付款交单D/P sight', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', payAmt: '500', feeAmount: '15', docCount: '2', docNames: '汇票、托收委托书', countyMail: 'HK' },
+    biz: { agencyAmt: '500', agencyCurrency: 'USD', docReceiveDate: '20261106', deliverMode: '付款交单D/P sight', collWay: '付款交单D/P sight', collectBankCode: 'NYCBHKHH', remitBankCode2: 'BKCHCNBJ110', payAmt: '500', feeAmount: '15', docCount: '2', docNames: '汇票、托收委托书', countyMail: 'HK' },
     proc: { auditResult: '通过', auditNote: '面函要素齐全，金额 500 美元与汇票一致，予以登记。' },
     note: '原文 10.2 将佣金收款人写作「北京吉祥」却又由香港通用付款，本系统按「代收行为中行北京、付款人为香港通用」处理；50000 美金货款合同仅作背景，不纳入本笔代收金额。'
   },
@@ -275,79 +282,82 @@ const PROJECTS = [
       ['代收拒付申请', 'agencyDishonor'], ['拒付/拒承付', 'dishonorAccept']],
     story: {
       bg: '北京天宇进出口公司（CHINA TIANYU IMPORT & EXPORT CORPORATION，NO.30 WEST THIRD RING ROAD，BEIJING, CHINA）与香港聚鑫公司（HONGKONG JUXIN COMPANY，NO.79 SHANGHAI ROAD, MONG KOK, HK）签订价值 70000 美金的交易合同（合同号 DS030，货品为电脑）。',
-      need: '香港聚鑫另签协议支付 400 美金佣金，此部分采取代收方式。北京天宇收到来自香港的 400 美金汇票，向中国银行北京分行提交汇票及光票托收委托书，代收行为南洋商业银行有限公司（BK2014123000007）。代收行收到指示与单据后通知聚鑫付款，6 月 1 日收到拒付通知。',
+      need: '香港聚鑫另签协议支付 400 美金佣金，此部分采取代收方式。北京天宇收到来自香港的 400 美金汇票，向中国银行北京分行提交汇票及光票托收委托书，代收行为南洋商业银行有限公司（NYCBHKHH）。代收行收到指示与单据后通知聚鑫付款，11 月 16 日收到拒付通知。',
       task: '请完成代收登记，受理付款人的拒付申请并注明拒付理由，最后缮制拒付/拒承付处理单发电退单。',
-      req: ['拒付须在提示付款期限内提出，逾期视为默认付款。',
+      req: ['拒付须在提示付款后及时提出并说明理由；沉默不等于付款，代收行不得自行认定付款人已付款。',
         '拒付理由须具体、可核查，不得仅写「不同意付款」。',
         '拒付金额不得超过代收金额，本笔为 400 美金全额拒付。',
         '拒付后须发电通知托收行并退寄全套单据。',
         '回电类型按实际选择「付款」或「承兑」项下的拒付。']
     },
-    corp: CORP({ name: '北京天宇进出口公司', en: 'CHINA TIANYU IMPORT & EXPORT CORPORATION', addr: 'NO.30 WEST THIRD RING ROAD，BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BK2014123000001', acctRmb: '200000268250101', acctFx: '200000268250201' }),
-    corp2: CORP({ name: '香港聚鑫公司', en: 'HONGKONG JUXIN COMPANY', addr: 'NO.79 SHANGHAI ROAD, MONG KOK, HK', bank: '南洋商业银行有限公司', bankEn: 'NANYANG COMMERCIAL BANK LIMITED', bankAddr: '151 DES VOEUX ROAD, CENTRAL, HONG KONG', swift: 'BK2014123000007', acct: '200000276250201' }),
+    corp: CORP({ name: '北京天宇进出口公司', en: 'CHINA TIANYU IMPORT & EXPORT CORPORATION', addr: 'NO.30 WEST THIRD RING ROAD，BEIJING, CHINA', bank: '中国银行北京分行', bankEn: 'BANK OF CHINA BEIJING BRANCH', bankAddr: 'NO. 2 CHAOYANG DAJIE, DONGCHENG DISTRICT, BEIJING, CHINA', swift: 'BKCHCNBJ110', acctRmb: '200000268250101', acctFx: '200000268250201' }),
+    corp2: CORP({ name: '香港聚鑫公司', en: 'HONGKONG JUXIN COMPANY', addr: 'NO.79 SHANGHAI ROAD, MONG KOK, HK', bank: '南洋商业银行有限公司', bankEn: 'NANYANG COMMERCIAL BANK LIMITED', bankAddr: '151 DES VOEUX ROAD, CENTRAL, HONG KONG', swift: 'NYCBHKHH', acct: '200000276250201' }),
     acct: ACCR({ account: '200000268250101', regNo: 'J2015111011121' }),
     acctC: ACCF({ account: '200000268250201', currency: 'USD', fxCertNo: '202611101000010', fxStart: '20260101', fxEnd: '20300101' }),
-    cont: CONT({ contNo: 'DS030', seller: 'HONGKONG JUXIN COMPANY', sellerAddr: 'NO.79 SHANGHAI ROAD, MONG KOK, HK', buyer: 'CHINA TIANYU IMPORT & EXPORT CORPORATION', buyerAddr: 'NO.30 WEST THIRD RING ROAD，BEIJING, CHINA', commodity: 'COMPUTER', qty: '1000', unitPrice: '70', totalValue: '70000', priceTerms: 'CIF', packing: 'Carton', ports: 'TIANJIN & VICTORIA', shipTime: '20260520', payTerms: 'DP', confirmedBy: 'HONGKONG JUXIN COMPANY', buyerSign: 'CHINA TIANYU IMPORT & EXPORT CORPORATION' }),
-    bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '400', draftAmt: '400', draftCurrency: 'USD', originalNo: 'HKDR20260520' },
-    biz: { agencyAmt: '400', agencyCurrency: 'USD', docReceiveDate: '20260526', deliverMode: '付款交单 D/P sight', collWay: '付款交单D/P sight', collectBankCode: 'BKCHCNBJ300', remitBankCode2: 'BKCHCNBJ110', docCount: '2', docNames: '汇票、托收委托书', countyMail: 'HK', dishonorAmt: '400', dishonorDate: '20260601' },
+    cont: CONT({ contNo: 'DS030', seller: 'HONGKONG JUXIN COMPANY', sellerAddr: 'NO.79 SHANGHAI ROAD, MONG KOK, HK', buyer: 'CHINA TIANYU IMPORT & EXPORT CORPORATION', buyerAddr: 'NO.30 WEST THIRD RING ROAD，BEIJING, CHINA', commodity: 'COMPUTER', qty: '1000', unitPrice: '70', totalValue: '70000', priceTerms: 'CIF', packing: 'Carton', ports: 'TIANJIN & VICTORIA', shipTime: '20261106', payTerms: 'DP', confirmedBy: 'HONGKONG JUXIN COMPANY', buyerSign: 'CHINA TIANYU IMPORT & EXPORT CORPORATION' }),
+    bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '400', draftAmt: '400', draftCurrency: 'USD', originalNo: 'HKDR20261106' },
+    biz: { agencyAmt: '400', agencyCurrency: 'USD', docReceiveDate: '20261112', deliverMode: '付款交单D/P sight', collWay: '付款交单D/P sight', collectBankCode: 'NYCBHKHH', remitBankCode2: 'BKCHCNBJ110', docCount: '2', docNames: '汇票、托收委托书', countyMail: 'HK', dishonorAmt: '400', dishonorDate: '20261116' },
     proc: { auditResult: '通过', auditNote: '面函与汇票一致，予以登记并提示付款。', dishonorReason: '付款人电文：佣金协议未经其董事会批准，暂不付款（COMMISSION AGREEMENT NOT APPROVED BY BOARD）', handleMode: '退回单据', replyType: '付款' },
-    note: '原文 11.3 的两个小节均编为「11.3.4」（代收拒付申请、拒付/拒承付），系统按 11.3.4、11.3.5 处理；拒付日期 6 月 1 日按案例取 2026-06-01。'
+    note: '原文 11.3 的两个小节均编为「11.3.4」（代收拒付申请、拒付/拒承付），系统按 11.3.4、11.3.5 处理；原文拒付日期为 6 月 1 日，与系统当前业务日（2026-11-26）相差半年，本系统统一按 11 月业务时间轴取值（收单 20261112、拒付 20261116）。'
   },
 
   /* ───────────── 项目十二 进口信用证贸易融资 ───────────── */
   {
     id: 12, domain: '信用证', chapter: '项目十二', name: '进口信用证贸易融资：开证、来单与进口押汇',
     nodes: [['开立公司户', 'acctReg'], ['签署合同', 'contract'], ['开证申请', 'lcApply'],
-      ['开证审核', 'lcAudit'], ['开立信用证', 'lcIssue'], ['进口押汇', 'importFin'],
-      ['来单登记', 'arrivalReg'], ['付款/承兑', 'payAccept'], ['放单', 'releaseDoc'], ['融资返还登记', 'finReturn']],
+      ['开证审核', 'lcAudit'], ['开立信用证', 'lcIssue'], ['来单登记', 'arrivalReg'],
+      ['进口审单', 'importCheck'], ['进口押汇', 'importFin'], ['付款/承兑', 'payAccept'],
+      ['放单', 'releaseDoc'], ['融资返还登记', 'finReturn']],
     story: {
       bg: '上海海天进出口有限公司（HAITIAN IMPORT & EXPORT COMPANY, NO.11 HUANGPU ROAD, SHANGHAI, CHINA）与英国约克进出口有限公司（YORK IMPORT & EXPORT COMPANY, YORK YO10 5DD UNITED KINGDOM）签署价值 500000 美金的纺织品（TEXTILE）进口合同（合同号 XYYZ002，单价 100 美金，数量 5000 盒，纸箱包装），货物从 YORK 发往 YANGSHAN，约定 21 天内交单，CIF。',
-      need: '上海海天向中国银行上海分行（BK2014123000002）申请以 SWIFT 形式开立全额货款的即期信用证（编号 00000004），受益人为英国约克（公司账户 625978455），规定货物分批次装运、部分海运、需转运。申请与扣费账户 6229093375123601，保证金账户 6229093375123602，结算账户 6229093375123603。开证行收到巴克莱银行伦敦总行（BK2014123000004）寄来的单据，付款后办理进口押汇，融资期限 3 个月。',
-      task: '请依次完成开证申请与审核、开立信用证、办理进口押汇；收到来单后登记、付款/承兑、放单，最后办理融资返还登记。',
+      need: '上海海天向中国银行上海分行（BKCHCNBJ300）申请以 SWIFT 形式开立全额货款的即期信用证（编号 00000004），受益人为英国约克（公司账户 625978455），规定货物分批次装运、部分海运、需转运。申请与扣费账户 6229093375123601，保证金账户 6229093375123602，结算账户 6229093375123603。开证行收到巴克莱银行伦敦总行（BARCGB22）寄来的单据，付款后办理进口押汇，融资期限 3 个月。',
+      task: '请依次完成开证申请与审核、开立信用证；收到来单后办理来单登记与进口审单，审单通过后办理进口押汇、付款/承兑与放单，最后办理融资返还登记。',
       req: ['信用证一经开出即不可撤销，条款须与合同严格一致。',
-        '保证金比例按授信条件确定，本笔为全额货款信用证，保证金比例 100%。',
-        '来单须核对单据种类与份数，单证不符须在五个工作日内提出。',
+        '保证金比例按授信条件与客户资信确定；本笔开证金额为合同全额，保证金比例按案例取 100%。',
+        '来单须核对单据种类与份数；审单时限为交单次日起不超过五个银行工作日，逾期未提出不符点即视为接受。',
+        '审单坚持单证一致、单单一致，不符点须一次列明；审单通过后方可办理进口押汇与付款/承兑。',
         '即期信用证付款，远期信用证承兑；承兑到期日按汇票期限顺推。',
-        '进口押汇以信用证项下单据质押，融资期限 3 个月，到期足额返还本金。']
+        '进口押汇以信用证项下单据质押，融资金额不得超过单据金额，融资期限 3 个月，到期足额返还本金。']
     },
-    corp: CORP({ name: '上海海天进出口有限公司', en: 'HAITIAN IMPORT & EXPORT COMPANY', addr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '6229093375123601', acctFx: '6229093375123603' }),
-    corp2: CORP({ name: '英国约克进出口有限公司', en: 'YORK IMPORT & EXPORT COMPANY', addr: 'YORK YO10 5DD UNITED KINGDOM', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BK2014123000004', acct: '625978455' }),
+    corp: CORP({ name: '上海海天进出口有限公司', en: 'HAITIAN IMPORT & EXPORT COMPANY', addr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '6229093375123601', acctFx: '6229093375123603' }),
+    corp2: CORP({ name: '英国约克进出口有限公司', en: 'YORK IMPORT & EXPORT COMPANY', addr: 'YORK YO10 5DD UNITED KINGDOM', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BARCGB22', acct: '625978455' }),
     acct: ACCR({ account: '6229093375123601', regNo: 'J2015111011122' }),
     acctC: ACCF({ account: '6229093375123603', currency: 'USD', fxCertNo: '202611101000011', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'XYYZ002', seller: 'YORK IMPORT & EXPORT COMPANY', sellerAddr: 'YORK YO10 5DD UNITED KINGDOM', buyer: 'HAITIAN IMPORT & EXPORT COMPANY', buyerAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', commodity: 'TEXTILE', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', packing: 'Carton', ports: 'YORK & YANGSHAN', shipTime: '20261110', payTerms: 'LC', confirmedBy: 'YORK IMPORT & EXPORT COMPANY', buyerSign: 'HAITIAN IMPORT & EXPORT COMPANY' }),
-    lc: { no: '00000004', issueDate: '20261110', type: 'IRREVOCABLE 不可撤销', payMode: 'PAYMENT 即期付款信用证', currency: 'USD', amount: '500000', expiryDate: '20261231', presentExpiry: '20261226', latestShip: '20261110', payDueDate: '见单后即付', partialShip: 'ALLOWED', tranship: 'ALLOWED', loadingPort: 'YORK', destPort: 'YANGSHAN', applicant: 'HAITIAN IMPORT & EXPORT COMPANY', applicantAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', beneficiary: 'YORK IMPORT & EXPORT COMPANY', beneficiaryAddr: 'YORK YO10 5DD UNITED KINGDOM', marginAcct: '6229093375123602', marginRatio: '100%', advisingBank: 'BARCLAYS BANK PLC', advisingBankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', issuingBank: 'BANK OF CHINA SHANGHAI BRANCH', issuingBankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', issueMode: 'FULL TELEX', expiryPlace: 'SHANGHAI', benePlace: '境外', goodsDesc: 'TEXTILE 5000 BOXES', priceClause: 'CIF', addTerms: '分批装运允许，转运允许，最晚装运日 20261205' },
+    lc: { no: '00000004', issueDate: '20261110', type: 'IRREVOCABLE 不可撤销', payMode: 'PAYMENT 即期付款信用证', currency: 'USD', amount: '500000', expiryDate: '20261231', presentExpiry: '20261226', latestShip: '20261205', payDueDate: '见单后即付', partialShip: 'ALLOWED', tranship: 'ALLOWED', loadingPort: 'YORK', destPort: 'YANGSHAN', applicant: 'HAITIAN IMPORT & EXPORT COMPANY', applicantAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', beneficiary: 'YORK IMPORT & EXPORT COMPANY', beneficiaryAddr: 'YORK YO10 5DD UNITED KINGDOM', marginAcct: '6229093375123602', marginRatio: '100%', advisingBank: 'BARCLAYS BANK PLC', advisingBankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', issuingBank: 'BANK OF CHINA SHANGHAI BRANCH', issuingBankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', issueMode: 'FULL TELEX', expiryPlace: 'SHANGHAI', benePlace: '境外', goodsDesc: 'TEXTILE 5000 BOXES', priceClause: 'CIF', docReq: '商业发票一式三份、全套正本海运提单、装箱单、保险单、检验证', addTerms: '分批装运允许，转运允许，最晚装运日 20261205' },
     doc: { invoiceNo: 'YK20261212', blNo: 'BLYK0066', shipper: 'YORK IMPORT & EXPORT COMPANY', consignee: 'TO ORDER OF BANK OF CHINA SHANGHAI BRANCH', notifyParty: 'HAITIAN IMPORT & EXPORT COMPANY', portLoading: 'YORK', portDischarge: 'YANGSHAN', goodsDesc: 'TEXTILE 5000 BOXES', gw: '2600', meas: '620', placeIssueDate: 'YORK 20261112', docCount: '5', docNames: '商业发票、海运提单、装箱单、保险单、检验证', qty: '5000', unitPrice: '100', totalValue: '500000', insured: 'HAITIAN IMPORT & EXPORT COMPANY', insuranceGoods: 'TEXTILE', insuredAmt: '550000', totalInsured: 'USD 550000.00', premium: 'USD 550.00', conveyance: 'MV YORK STAR V12', commenceDate: '20261110', fromPort: 'YORK', toPort: 'YANGSHAN' },
-    biz: { currency: 'USD', amount: '500000', finCurrency: 'USD', finAmt: '400000', finDays: '3 个月', guaranteeMode: '质押', finAcct: '6229093375123603', borrowerAcct: '6229093375123603', feeAcct: '6229093375123601', marginRatio: '100%', docReceiveDate: '20261118', billAmt: '500000', billCurrency: 'USD', payAcceptCurrency: 'USD', payAcceptAmt: '500000', payerAcct: '6229093375123603', payerName: 'HAITIAN IMPORT & EXPORT COMPANY', debitAmt: '500000', deliverDate: '20261122', returnPrincipal: '400000', returnDate: '20270318' },
-    proc: { auditResult: '通过', auditNote: '开证额度充足，保证金已足额存入，条款与合同一致，准予开证。' },
-    note: '原文 12.2 称信用证「编号 00000004」，而 12.3.5 开立环节与 12.3.7 来单登记出现 00000006 与 2691010100029383，本系统统一取 00000004 并要求学员按申请书编号填列。原文 12.3 将开证行代码与通知行代码填反（开证行为 BK2014123000002 中行上海、通知行为 BK2014123000004 巴克莱），系统按正确关系判定。'
+    biz: { currency: 'USD', amount: '500000', finCurrency: 'USD', finAmt: '400000', finDays: '3 个月', guaranteeMode: '质押', finAcct: '6229093375123603', borrowerAcct: '6229093375123603', feeAcct: '6229093375123601', marginRatio: '100%', docReceiveDate: '20261118', billAmt: '500000', billCurrency: 'USD', payAcceptCurrency: 'USD', payAcceptAmt: '500000', payerAcct: '6229093375123603', payerName: 'HAITIAN IMPORT & EXPORT COMPANY', debitAmt: '500000', deliverDate: '20261122', presentBank: 'BARCGB22', deliverTo: '上海海天进出口有限公司', returnPrincipal: '400000', returnDate: '20270222' },
+    proc: { auditResult: '通过', auditNote: '开证额度充足，保证金已足额存入，条款与合同一致，准予开证。', importCheckNote: '来单单据齐备（商业发票、海运提单、装箱单、保险单、检验证），单证一致、单单一致，未发现不符点，准予付款。' },
+    note: '原文 12.2 称信用证「编号 00000004」，而 12.3.5 开立环节与 12.3.7 来单登记出现 00000006 与 2691010100029383，本系统统一取 00000004 并要求学员按申请书编号填列。原文 12.3 将开证行代码与通知行代码填反（开证行为 BKCHCNBJ300 中行上海、通知行为 BARCGB22 巴克莱），系统按正确关系判定。'
   },
 
   /* ───────────── 项目十三 出口信用证贸易融资 ───────────── */
   {
     id: 13, domain: '信用证', chapter: '项目十三', name: '出口信用证贸易融资：来证、打包放款与议付',
     nodes: [['开立公司户', 'acctReg'], ['来证登记', 'lcArrive'], ['打包放款', 'packLoan'],
-      ['制单交单', 'presentDocs'], ['填制商业发票', 'docFillInvoice'], ['填制海运提单', 'docFillBL'],
-      ['填制保险单', 'docFillIns'], ['出口审单', 'exportCheck'], ['出口押汇', 'exportNeg'],
+      ['填制商业发票', 'docFillInvoice'], ['填制海运提单', 'docFillBL'], ['填制保险单', 'docFillIns'],
+      ['制单交单', 'presentDocs'], ['出口审单', 'exportCheck'], ['出口押汇', 'exportNeg'],
       ['寄单索汇', 'sendClaim'], ['付款/承兑', 'payAcceptExp'], ['融资返还登记', 'finReturn']],
     story: {
       bg: '上海海天进出口有限公司（HAITIAN IMPORT & EXPORT COMPANY, NO.11 HUANGPU ROAD, SHANGHAI, CHINA）与英国约克进出口有限公司（YORK IMPORT & EXPORT COMPANY, YORK YO10 5DD UNITED KINGDOM）签署价值 500000 美金的纺织品（TEXTILE）出口合同（合同号 XYYZ002，单价 100 美金，数量 5000 盒，纸箱包装），从装运港 YANGSHAN 发往目的港 YORK，21 天内交单，CIF。',
-      need: '英国约克向英国巴克莱银行伦敦总行申请以 SWIFT 形式开立全额货款的即期信用证（编号 2691010100029383），以上海海天（公司账户 625978455）为受益人，规定货物分批次装运、部分海运、需转运。中国银行上海分行（BK2014123000002）收到巴克莱银行伦敦总行寄来的信用证，通知受益人并办理打包放款；交单后办理出口押汇与寄单索汇，开证行付款后返还融资。',
-      task: '请完成来证登记与打包放款，制单交单并逐份填制单据，经出口审单后办理出口押汇、寄单索汇，收到付款后办理融资返还。',
+      need: '英国约克向英国巴克莱银行伦敦总行申请以 SWIFT 形式开立全额货款的即期信用证（编号 2691010100029383），以上海海天（公司账户 625978455）为受益人，规定货物分批次装运、部分海运、需转运。中国银行上海分行（BKCHCNBJ300）收到巴克莱银行伦敦总行寄来的信用证，通知受益人并办理打包放款；交单后办理出口押汇与寄单索汇，开证行付款后返还融资。',
+      task: '请完成来证登记与打包放款，逐份填制商业发票、海运提单与保险单后制单交单，经出口审单后办理出口押汇、寄单索汇，收到付款后办理融资返还。',
       req: ['来证须核验密押（压印核符）后方可通知受益人。',
         '打包放款以信用证正本作抵押，金额不超过信用证金额 80%，本笔为 400000 美金。',
+        '单据须先逐份填制（商业发票、海运提单、保险单），再据实寄单据缮制交单面函；面函单据清单须与实寄单据一致。',
         '审单坚持单证一致、单单一致，不符点须一次列明。',
         '出口押汇金额不超过票面金额 90%，期限按邮程加票据期限确定。',
         '寄单索汇金额不得超过信用证金额，收单行须为开证行或其指定银行。']
     },
-    corp: CORP({ name: '上海海天进出口有限公司', en: 'HAITIAN IMPORT & EXPORT COMPANY', addr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BK2014123000002', acctRmb: '200000284250101', acctFx: '625978455' }),
-    corp2: CORP({ name: '英国约克进出口有限公司', en: 'YORK IMPORT & EXPORT COMPANY', addr: 'YORK YO10 5DD UNITED KINGDOM', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BK2014123000004', acct: '200000292250201' }),
+    corp: CORP({ name: '上海海天进出口有限公司', en: 'HAITIAN IMPORT & EXPORT COMPANY', addr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', bank: '中国银行上海分行', bankEn: 'BANK OF CHINA SHANGHAI BRANCH', bankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', swift: 'BKCHCNBJ300', acctRmb: '200000284250101', acctFx: '625978455' }),
+    corp2: CORP({ name: '英国约克进出口有限公司', en: 'YORK IMPORT & EXPORT COMPANY', addr: 'YORK YO10 5DD UNITED KINGDOM', bank: '英国巴克莱银行伦敦总行', bankEn: 'BARCLAYS BANK PLC', bankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', swift: 'BARCGB22', acct: '200000292250201' }),
     acct: ACCR({ account: '200000284250101', regNo: 'J2015111011123' }),
     acctC: ACCF({ account: '625978455', currency: 'USD', fxCertNo: '202611101000012', fxStart: '20260101', fxEnd: '20300101' }),
     cont: CONT({ contNo: 'XYYZ002', seller: 'HAITIAN IMPORT & EXPORT COMPANY', sellerAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', buyer: 'YORK IMPORT & EXPORT COMPANY', buyerAddr: 'YORK YO10 5DD UNITED KINGDOM', commodity: 'TEXTILE', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', packing: 'Carton', ports: 'YANGSHAN & YORK', shipTime: '20261115', payTerms: 'LC', confirmedBy: 'HAITIAN IMPORT & EXPORT COMPANY', buyerSign: 'YORK IMPORT & EXPORT COMPANY' }),
-    lc: { no: '2691010100029383', issueDate: '20261105', type: 'IRREVOCABLE 不可撤销', payMode: 'NEGOTIATION 议付信用证', currency: 'USD', amount: '500000', expiryDate: '20261231', presentExpiry: '20261226', latestShip: '20261115', payDueDate: '见单后即付', partialShip: 'ALLOWED', tranship: 'ALLOWED', loadingPort: 'YANGSHAN', destPort: 'YORK', applicant: 'YORK IMPORT & EXPORT COMPANY', applicantAddr: 'YORK YO10 5DD UNITED KINGDOM', beneficiary: 'HAITIAN IMPORT & EXPORT COMPANY', beneficiaryAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', advisingBank: 'BANK OF CHINA SHANGHAI BRANCH', advisingBankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', issuingBank: 'BARCLAYS BANK PLC', issuingBankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', issueMode: 'FULL TELEX', expiryPlace: 'SHANGHAI', benePlace: '境外', goodsDesc: 'TEXTILE 5000 BOXES', priceClause: 'CIF', addTerms: '分批装运允许，转运允许，最晚装运日 20261205', sightUsance: 'Sight' },
+    lc: { no: '2691010100029383', issueDate: '20261105', type: 'IRREVOCABLE 不可撤销', payMode: 'NEGOTIATION 议付信用证', currency: 'USD', amount: '500000', expiryDate: '20261231', presentExpiry: '20261226', latestShip: '20261205', payDueDate: '见单后即付', partialShip: 'ALLOWED', tranship: 'ALLOWED', loadingPort: 'YANGSHAN', destPort: 'YORK', applicant: 'YORK IMPORT & EXPORT COMPANY', applicantAddr: 'YORK YO10 5DD UNITED KINGDOM', beneficiary: 'HAITIAN IMPORT & EXPORT COMPANY', beneficiaryAddr: 'NO.11 HUANGPU ROAD, SHANGHAI, CHINA', advisingBank: 'BANK OF CHINA SHANGHAI BRANCH', advisingBankAddr: 'NO. 200 YINCHENG ROAD, PUDONG NEW AREA, SHANGHAI, CHINA', issuingBank: 'BARCLAYS BANK PLC', issuingBankAddr: '1 CHURCHILL PLACE, LONDON, UNITED KINGDOM', issueMode: 'FULL TELEX', expiryPlace: 'SHANGHAI', benePlace: '境外', goodsDesc: 'TEXTILE 5000 BOXES', priceClause: 'CIF', docReq: '商业发票一式三份、全套正本海运提单、保险单、装箱单', addTerms: '分批装运允许，转运允许，最晚装运日 20261205', sightUsance: 'Sight' },
     doc: { invoiceNo: 'HT20261208', blNo: 'BLHT0088', shipper: 'HAITIAN IMPORT & EXPORT COMPANY, NO.11 HUANGPU ROAD, SHANGHAI, CHINA', consignee: 'TO ORDER OF BARCLAYS BANK PLC', notifyParty: 'YORK IMPORT & EXPORT COMPANY, YORK YO10 5DD UNITED KINGDOM', portLoading: 'YANGSHAN', portDischarge: 'YORK', marks: 'YORK / C/NO.1-50', goodsDesc: 'TEXTILE 5000 BOXES', gw: '2600', meas: '620', placeIssueDate: 'YANGSHAN 20261118', docCount: '4', docNames: '商业发票、海运提单、保险单、装箱单', qty: '5000', unitPrice: '100', totalValue: '500000', priceTerms: 'CIF', insured: 'YORK IMPORT & EXPORT COMPANY', insuranceGoods: 'TEXTILE', insuredAmt: '550000', totalInsured: 'USD 550000.00', premium: 'USD 550.00', conveyance: 'MV EAST STAR V08', commenceDate: '20261115', fromPort: 'YANGSHAN', toPort: 'YORK', packing: '50 Cartons' },
     bill: { items: 'Bill of Exchange Draft 汇票', draftCount: '1', billAmt: '500000', draftAmt: '500000', draftCurrency: 'USD', originalNo: 'HTDR20261208', tenorDays: '即期' },
-    biz: { currency: 'USD', amount: '500000', packCurrency: 'USD', packAmt: '400000', packDays: '3 个月', isCreditLoan: '额度贷款', finAcct: '625978455', feeAcct: '200000284250101', negCurrency: 'USD', negAmt: '450000', negDays: '即期', negDate: '20261120', negAcct: '625978455', claimAmt: '500000', claimCurrency: 'USD', claimBank: 'BARCGB22', presentDate: '20261118', presentBank: 'BKCHCNBJ300', pressCheck: 'YES', docCount: '4', docNames: '商业发票、海运提单、保险单、装箱单', payAcceptCurrency: 'USD', payAcceptAmt: '500000', creditAcct: '625978455', replyType: '付款', sentDate: '20261121', returnPrincipal: '450000', returnDate: '20270310' },
+    biz: { currency: 'USD', amount: '500000', packCurrency: 'USD', packAmt: '400000', packDays: '3 个月', isCreditLoan: '额度贷款', finAcct: '625978455', feeAcct: '200000284250101', negCurrency: 'USD', negAmt: '450000', negDays: '即期', negDate: '20261120', negAcct: '625978455', claimAmt: '500000', claimCurrency: 'USD', claimBank: 'BARCGB22', presentDate: '20261118', presentBank: 'BKCHCNBJ300', pressCheck: 'YES', docCount: '4', docNames: '商业发票、海运提单、保险单、装箱单', payAcceptCurrency: 'USD', payAcceptAmt: '500000', creditAcct: '625978455', replyType: '付款', sentDate: '20261121', returnPrincipal: '450000', returnDate: '20261210' },
     proc: { auditResult: '通过', auditNote: '单证一致、单单一致，未发现不符点，准予议付。', pressCheckNote: '密押核符，压印相符。' },
     note: '原文 13.2 目的港写作 TORK（应为 YORK），系统按 YORK 取值；13.3 信用证号在不同小节出现 2691010100029383 与 00000006，系统统一取受益人收到的来证编号。'
   }
@@ -562,6 +572,20 @@ const QUIZ = {
     {s: '表单要素', q: '「电报费类型」与「收费方式」应如何选择？', o: ['任选', '按本行收费标准选择，与扣手续费账号对应', '由客户决定', '统一选免费'], a: 1, x: '电报费与手续费属不同费种，收费方式决定从哪个账户扣；选错会导致扣费失败或客户被多收。'},
     {s: '表单要素', q: '「收款国别」与「收款银行代码」的关系是？', o: ['国别须与收款银行所在国一致，代码与该行对应', '只填国别', '可不对应', '只填代码'], a: 0, x: '国别与银行代码须自洽；代码属于 A 国银行却填 B 国，报文会被路由到错误国家。'},
   ],
+  'fxAuthOut': [
+    {s: '业务规则', q: '付汇前外汇真实性审核的依据是？', o: ['仅凭客户口头说明', '合同、发票、报关单等交易背景单证，须齐全且相互一致', '仅凭申请书', '仅凭账户余额'], a: 1, x: '业务规则：付汇前须审核交易背景真实性，合同、发票、报关单等交易背景单证须齐全且相互一致。'},
+    {s: '业务规则', q: '贸易外汇收支企业名录的作用是？', o: ['仅作统计', '名录内企业方可直接办理货物贸易外汇收支', '决定汇率', '与付汇无关'], a: 1, x: '业务规则：货物贸易外汇收支企业名录由银行直接办理登记，名录内企业方可直接办理货物贸易付汇。'},
+    {s: '业务规则', q: '真实性审核不通过时如何处理？', o: ['照常付汇', '由柜员自行决定', '不得付汇，审核意见须写明具体不符项', '事后补审'], a: 2, x: '业务规则：真实性审核不通过的不得付汇；审核意见须写明具体不符项，否则无法指导经办整改。'},
+    {s: '表单要素', q: '「单证是否一致」核对哪些内容？', o: ['只核对金额', '合同、发票、报关单的金额、货物与主体相互一致', '只核对日期', '只核对签章'], a: 1, x: '单证一致要求金额、货物描述与交易主体三方都对得上；任一项不符都可能构成虚假贸易背景。'},
+    {s: '表单要素', q: '「交易背景单证」栏应如何填写？', o: ['写「已核对」即可', '留空', '逐项列明合同、发票、报关单等证明交易真实性的单据', '只填合同号'], a: 2, x: '该栏须逐项列明所核验的单据，写「已核对」无法证明核验了什么，事后检查也无法还原。'},
+  ],
+  'bopOut': [
+    {s: '业务规则', q: '涉外付款的国际收支申报时限要求是？', o: ['事后补报即可', '逐笔申报，须与付款同步完成', '年度汇总申报', '无需申报'], a: 1, x: '业务规则：涉外付款须逐笔办理国际收支申报，申报须与付款同步完成，不得事后随意补报。'},
+    {s: '业务规则', q: '「交易编码」如何选择？', o: ['按交易性质依《国际收支交易编码表》选择，货物贸易一般贸易为 121010', '任意选择', '按金额大小选择', '按币种选择'], a: 0, x: '业务规则：交易编码按交易性质选择，货物贸易一般贸易为 121010；编码决定国际收支统计归属，错报须更正。'},
+    {s: '业务规则', q: '「申报金额」与汇款金额的关系是？', o: ['可小于汇款金额', '须与汇款金额一致', '按合同全额填写', '按账户余额填写'], a: 1, x: '业务规则：申报金额为实际收付金额，须与汇款金额一致；按合同金额虚报会造成国际收支统计失真。'},
+    {s: '表单要素', q: '「对手方国别」填谁的国别？', o: ['付款人所在国', '本行所在国', '收款人所在国', '中转行所在国'], a: 2, x: '境外汇款申报单的对手方是收款人，国别须按收款人所在国家填写。'},
+    {s: '表单要素', q: '「交易附言」应如何填写？', o: ['留空', '仅写「货款」二字', '须说明款项用途与交易性质，如支付进口货款', '填合同号即可'], a: 2, x: '附言是申报单中说明交易性质的关键栏位，须写明用途；过于笼统会被外汇局要求更正。'},
+  ],
   'remInNotice': [
     {s: '业务规则', q: '汇入款到账后的通知时限与处理依据是？', o: ['不通知', '当日通知收款人；处理方式按报文指示确定', '三日内通知', '月底通知'], a: 1, x: '业务规则：汇入款到账后当日通知收款人；处理方式按报文指示确定。汇款报文常带「立即解付」或「挂账」等指示。'},
     {s: '业务规则', q: '「立即解付」与「挂账」如何选择？', o: ['可解付的选立即解付；收件人不明或要素不全的选挂账', '统一选立即解付', '由客户决定', '统一挂账'], a: 0, x: '业务规则：可解付的选立即解付，收件人不明或要素不全的选挂账。要素不全就解付，钱可能入错账。'},
@@ -578,13 +602,27 @@ const QUIZ = {
   ],
   'creditAdvice': [
     {s: '业务规则', q: '贷记通知的金额依据是？', o: ['按合同金额', '按客户要求', '按汇款金额', '按实际入账金额出具；结售汇入账须同时记载原币金额与折算牌价'], a: 3, x: '业务规则：贷记通知按实际入账金额出具；结售汇入账须同时记载原币金额与折算牌价。少了牌价，客户无法核对折算是否合理。'},
-    {s: '业务规则', q: '借贷双方的账户对应关系是？', o: ['均为收款人账户', '均为汇款人账户', '入账账号须为收款人账户，借记方为汇款人账户', '由系统决定'], a: 2, x: '业务规则：入账账号须为收款人账户，借记方为汇款人账户。借贷方向写反，账务就反了。'},
+    {s: '业务规则', q: '借贷双方的账户对应关系是？', o: ['均为收款人账户', '均为汇款人账户', '入账账号须为收款人账户，本行借记应解汇款内部户，汇款人账户由汇款行扣收', '由系统决定'], a: 2, x: '业务规则：收汇行只贷记收款人账户，借方为本行应解汇款（汇入汇款）内部户；汇款人账户由汇款行扣收，方向写反账务就反了。'},
     {s: '业务规则', q: '起息日的确定要求是？', o: ['按合同签订日', '可取任意日期', '按汇款日', '按实际解付日起算，不得早于收汇日'], a: 3, x: '业务规则：起息日按实际解付日起算，不得早于收汇日。提前起息等于银行多付利息。'},
     {s: '表单要素', q: '「起息日」与「入账日」是否相同？', o: ['起息日恒晚于入账日', '起息日按实际解付日起算，可早于入账日，但不得早于收汇日', '由系统随机', '必须相同'], a: 1, x: '起息日决定利息计算起点，入账日是账务处理日；两者可不同，但起息日早于收汇日等于银行白付利息。'},
     {s: '表单要素', q: '「creditMode」（入账方式）影响什么？', o: ['决定原币入账还是结汇入账，直接影响是否记载折算牌价', '影响手续费', '由系统锁定', '仅显示'], a: 0, x: '原币入账直接贷记外币户；结汇入账须把外币折成人民币，必须同时记载折算牌价，否则客户无法核对。'},
   ],
+  'fxAuthIn': [
+    {s: '业务规则', q: '解付前外汇真实性审核的内容是？', o: ['只核对金额', '收款人身份与账户资料一致、交易背景单证相符、收汇在账户收支范围内', '只核对账号', '无需审核'], a: 1, x: '业务规则：解付前须审核收汇真实性，三项缺一不可；仅核对金额无法排除第三方收汇与虚假背景。'},
+    {s: '业务规则', q: '收汇超出账户收支范围时如何处理？', o: ['直接入账', '不得直接入账，须按规定办理或另开账户', '折算后入账', '退回客户'], a: 1, x: '业务规则：外汇账户的收支范围受账户类型约束，超范围收汇不得直接入账。'},
+    {s: '业务规则', q: '真实性审核与解付的先后关系是？', o: ['先解付后审核', '审核通过后方可解付', '可同时办理', '由柜员决定'], a: 1, x: '业务规则：审核是解付的前置；先入账再补审核，等于把合规控制变成事后记录。'},
+    {s: '表单要素', q: '「汇款人国别」应如何填写？', o: ['按汇款人所在国家填写，须与报文一致', '填本行所在国', '填收款人所在国', '随意填写'], a: 0, x: '汇款人国别是涉外收入申报的对手方国别依据，须与报文一致，不得自行推断。'},
+    {s: '表单要素', q: '「交易背景单证」栏应填什么？', o: ['填「已核对」', '逐项列明合同、发票、报关单等证明交易真实性的单据', '填账号', '留空'], a: 1, x: '须逐项列明所核验的交易背景单据，作为收汇真实性审核的留痕依据。'},
+  ],
+  'bopIn': [
+    {s: '业务规则', q: '涉外收入申报的主体与时限是？', o: ['申报主体为收款人，须在解付入账前逐笔申报', '申报主体为汇款人，可事后补报', '由银行代报，无时限要求', '无需申报'], a: 0, x: '业务规则：涉外收入须逐笔办理国际收支申报，申报主体为实际收款人，申报须在解付入账前完成。'},
+    {s: '业务规则', q: '「申报金额」与汇入金额的关系是？', o: ['须与汇入金额一致', '可按合同金额填写', '可小于汇入金额', '按账户余额填写'], a: 0, x: '业务规则：申报金额为实际收付金额，须与汇入金额一致。'},
+    {s: '业务规则', q: '「交易编码」的作用是？', o: ['仅作备注', '决定国际收支统计归属，错报须更正', '决定汇率', '决定手续费'], a: 1, x: '交易编码是国际收支统计的分类依据；错报会直接影响外汇统计与合规检查，须按更正流程处理。'},
+    {s: '表单要素', q: '「对手方国别」填谁的国别？', o: ['收款人所在国', '汇款人所在国', '本行所在国', '中转行所在国'], a: 1, x: '涉外收入申报单的对手方是汇款人，国别须按汇款人所在国家填写。'},
+    {s: '表单要素', q: '「申报主体」应填谁？', o: ['经办柜员', '实际收款人', '汇款行', '开证行'], a: 1, x: '申报主体为实际发生收款的主体，即收款人；填成经办人或银行都属于申报主体错误。'},
+  ],
   'refundApply': [
-    {s: '业务规则', q: '退汇申请的提出主体与要素是？', o: ['由收款人提出', '任何人可提出', '由原汇款人（或经其授权）提出，注明原业务编号与退汇理由', '由银行决定'], a: 2, x: '业务规则：退汇须由原汇款人（或经其授权）提出，注明原业务编号与退汇理由。退汇是撤销已发生的付款，须由原付款人发起。'},
+    {s: '业务规则', q: '退汇申请的提出主体与要素是？', o: ['由任意一方口头提出', '任何人可提出', '汇入汇款退汇由原收款人（拒收或无法入账时）提出并签章，注明原业务编号与退汇理由', '由银行决定'], a: 2, x: '业务规则：汇入汇款退汇由原收款人（拒收或无法入账时）提出并签章，注明原业务编号与退汇理由；汇出汇款撤回才由原汇款人提出。'},
     {s: '业务规则', q: '退汇金额的上限与理由要求是？', o: ['可超原金额', '不得超过原汇入金额；理由须具体可核查', '理由可简写', '无上限'], a: 1, x: '业务规则：退汇金额不得超过原汇入金额；理由须具体可核查。笼统理由在合规检查时无法说明退汇的正当性。'},
     {s: '业务规则', q: '原路不通时应如何处理？', o: ['暂挂应解汇款', '直接退给他人', '转为存款', '没收'], a: 0, x: '业务规则：退汇按原路退回，原路不通的暂挂应解汇款。暂时挂账是为了保留资金归属，避免随意处置。'},
     {s: '表单要素', q: '「退汇至 Please refund the payment to」栏填什么？', o: ['原汇款人及其账户，即退款去向', '银行内部户', '任一账户', '收款人账户'], a: 0, x: '退汇是原路退回，这一栏须填原汇款人及其账户信息；填成收款人等于把退款又汇给了原受益人。'},
@@ -608,7 +646,7 @@ const QUIZ = {
     {s: '业务规则', q: '光票托收的特点与票据要求是？', o: ['票据可后补', '附全套商业单据', '只需合同', '不附商业单据，仅凭金融票据收款；票据种类与张数须与实物一致'], a: 3, x: '业务规则：光票托收不附商业单据，仅凭金融票据收款。票据种类与张数须与实物一致，这是光票与跟单的核心区别。'},
     {s: '业务规则', q: '票面金额与申请书金额的关系是？', o: ['按合同全额', '须与申请书一致，不得按合同全额托收', '可大于票面', '由银行定'], a: 1, x: '业务规则：票面金额须与申请书一致，不得按合同全额托收。光票金额可能只是合同的一部分（如余款、佣金）。'},
     {s: '业务规则', q: '托收方式、交单方式与扣费账号的依据是？', o: ['由银行选择', '由系统默认', '按惯例', '须与客户申请一致'], a: 3, x: '业务规则：托收方式、交单方式与扣费账号须与客户申请一致。交单方式（D/P 或 D/A）直接影响货权控制。'},
-    {s: '表单要素', q: '「托收方式 Collection type」与「交单方式」的区别是？', o: ['均指币种', '同义', '均指邮寄方式', '前者为光票/跟单等托收类别，后者为 D/P 或 D/A 的放单条件'], a: 3, x: '托收方式区分光票与跟单（是否附商业单据）；交单方式决定付款或承兑后放单，两者不同层级。'},
+    {s: '表单要素', q: '「托收方式 Collection type」与「交单方式」在本系统中的取值关系是？', o: ['均指币种', '两栏取值不同，须分别填写', '均指邮寄方式', '两栏均按 D/P 付款交单、D/A 承兑交单选择；光票托收不附商业单据，款项收妥后入账'], a: 3, x: '本系统两栏共用 D/P、D/A 取值；跟单托收据以控制货权，光票托收无商业单据可放，仍按申请书载明的方式登记并收妥后入账。'},
     {s: '表单要素', q: '「扣手续费号」与「托收币种」为何分列？', o: ['手续费扣人民币账户，托收款项为外币，币种不同', '便于统计', '客户要求', '无特殊原因'], a: 0, x: '费用与本金币种不同，混列会导致扣费失败；分列后系统才能分别从两个账户处理。'},
   ],
   'draftFill': [
@@ -693,7 +731,7 @@ const QUIZ = {
     {s: '业务规则', q: '拒付理由的记录要求是？', o: ['须照录代收行电文原文，不得自行改写或归并', '可归纳整理', '只需大意', '可翻译简化'], a: 0, x: '业务规则：拒付理由须照录代收行电文原文，不得自行改写或归并。改写可能改变责任归属，引发争议。'},
     {s: '业务规则', q: '拒付金额的限制是？', o: ['可超托收金额', '无限制', '不得超过托收金额', '按合同金额'], a: 2, x: '业务规则：拒付金额不得超过托收金额。拒付是对整笔托收的拒绝，金额不能超过原托收额。'},
     {s: '表单要素', q: '「拒付日期」的确定依据是？', o: ['系统当日', '代收行作出拒付的日期，按电文记载填写', '客户告知日', '收到电文之日'], a: 1, x: '拒付日期以代收行电文记载为准，是判断是否在提示付款期限内的依据；填成收到日会掩盖逾期。'},
-    {s: '表单要素', q: '「处理方式」通常有哪些选项？', o: ['仅「退单」', '由银行决定', '系统默认', '退单、转托收、降价处理等，按委托人指示选择'], a: 3, x: '拒付后的处置由委托人决定：退单、降价、转售或转托收；银行按指示办理并留痕。'},
+    {s: '表单要素', q: '「处理方式」通常有哪些选项？', o: ['仅「退单」', '由银行决定', '系统默认', '退回单据、留单待委托人指示或作成拒绝证书，按委托人指示选择'], a: 3, x: '拒付后的处置由委托人决定：退回单据、留单待指示或作成拒绝证书；银行按指示办理并留痕，不得自行处置单据。'},
   ],
   'closeFile': [
     {s: '业务规则', q: '销卷的适用情形是？', o: ['仅拒付后', '仅付款后', '由客户申请', '拒付、付款、退票结案后均须销卷'], a: 3, x: '业务规则：拒付、付款、退票结案后均须销卷。凡已结案的托收业务都要归档，不能只处理顺利结案的。'},
@@ -731,14 +769,14 @@ const QUIZ = {
     {s: '表单要素', q: '「feeAmount」在此通知中的处理是？', o: ['计入借方', '忽略', '并入贷方金额', '单独列示，不并入借贷金额'], a: 3, x: '手续费单独列示，借贷双方金额须相等；并入任何一方都会造成借贷不平。'},
   ],
   'agencyDishonor': [
-    {s: '业务规则', q: '代收拒付的时间要求与后果是？', o: ['一个月内', '须在提示付款期限内提出，逾期视为默认付款', '可随时提出', '由代收行决定'], a: 1, x: '业务规则：拒付须在提示付款期限内提出，逾期视为默认付款。默示付款后就不能再以单据问题为由拒付。'},
+    {s: '业务规则', q: '代收拒付的时间要求与后果是？', o: ['一个月内', '须在提示付款后及时提出并说明理由，沉默不等于付款', '可随时提出', '由代收行决定'], a: 1, x: '业务规则：拒付须在提示付款后及时提出并说明理由；沉默不等于付款，代收行不得自行认定付款人已付款，逾期未付的应电告托收行并等候指示。'},
     {s: '业务规则', q: '拒付理由的写法要求是？', o: ['可留空', '可口头说明', '写「不同意付款」即可', '须具体、可核查，不得仅写「不同意付款」'], a: 3, x: '业务规则：拒付理由须具体、可核查，不得仅写「不同意付款」。笼统理由在争议中无法举证。'},
     {s: '业务规则', q: '拒付金额的限制是？', o: ['无限制', '可超代收金额', '不得超过代收金额', '按合同金额'], a: 2, x: '业务规则：拒付金额不得超过代收金额。拒付只能针对本次代收的金额范围。'},
     {s: '表单要素', q: '「拒付金额」的上限是？', o: ['无限制', '按合同金额', '可超代收金额', '不得超过代收金额'], a: 3, x: '拒付只能针对本次代收的金额范围；超出部分没有委托依据。'},
     {s: '表单要素', q: '「交单方式」在拒付申请中的作用是？', o: ['决定拒付属于付款项下还是承兑项下', '影响金额', '仅登记', '可留空'], a: 0, x: 'D/P 拒付属付款项下拒付，D/A 拒付属承兑项下拒付；电文类型据此选择。'},
   ],
   'dishonorAccept': [
-    {s: '业务规则', q: '拒付处理的完整动作是？', o: ['仅通知客户', '发电通知托收行并退寄全套单据', '仅退单', '仅发电文'], a: 1, x: '业务规则：拒付处理须发电通知托收行并退寄全套单据。只发通知不退单，单据仍在本行，责任无法解除。'},
+    {s: '业务规则', q: '拒付处理的完整动作是？', o: ['仅通知客户', '立即发电通知托收行并等候指示，按指示退寄全套单据', '仅退单', '仅发电文'], a: 1, x: '业务规则：拒付后须立即发电通知托收行并等候其指示，按指示退寄全套单据。只发通知不退单，单据仍在本行，责任无法解除。'},
     {s: '业务规则', q: '电文类型如何选择？', o: ['统一选付款项下拒付', '由系统默认', '按实际选择付款项下拒付或承兑项下拒付', '由客户定'], a: 2, x: '业务规则：电文类型按实际选择付款项下拒付或承兑项下拒付。D/P 走付款项下，D/A 走承兑项下。'},
     {s: '业务规则', q: '退单份数的要求是？', o: ['可少退', '须与原寄单份数一致，缺单须追索', '由客户决定', '只需退主要单据'], a: 1, x: '业务规则：退单份数须与原寄单份数一致，缺单须追索。少退一份，托收行就无法向委托人交待。'},
     {s: '表单要素', q: '「回电类型」应如何选择？', o: ['按交单方式选择付款项下拒付或承兑项下拒付', '由客户定', '由系统默认', '统一选付款项下'], a: 0, x: '回电类型须与实际拒付性质一致；类型错会让托收行误判拒付依据。'},
@@ -746,7 +784,7 @@ const QUIZ = {
   ],
   'lcApply': [
     {s: '业务规则', q: '开证申请须列明的核心条款是？', o: ['仅金额', '仅单据', '仅受益人', '受益人、金额、有效期、装运期与单据要求，条款须与合同一致'], a: 3, x: '业务规则：开证申请须列明受益人、金额、有效期、装运期与单据要求，条款须与合同一致。信用证一旦开出即按此执行。'},
-    {s: '业务规则', q: '保证金比例的确定依据是？', o: ['按授信条件确定，全额开证为 100%', '统一 100%', '统一 20%', '由客户自行选择'], a: 0, x: '业务规则：保证金比例按授信条件确定，全额开证为 100%。有授信的可部分减免，无授信须全额。'},
+    {s: '业务规则', q: '保证金比例的确定依据是？', o: ['按授信条件与客户资信确定，可为全额或部分保证金', '统一 100%', '统一 20%', '由客户自行选择'], a: 0, x: '业务规则：保证金比例按授信条件与客户资信确定，可为全额或部分保证金；开证金额等于合同全额，不等于保证金比例 100%。'},
     {s: '业务规则', q: '开证方式与受益人所在地的要求是？', o: ['由系统决定', '可留空', '统一全电', '开证方式按申请书选择 SWIFT 全电或简电；受益人所在地按实际选择'], a: 3, x: '业务规则：开证方式按申请书选择 SWIFT 全电或简电，受益人所在地按实际选择。简电须后续寄证实书。'},
     {s: '表单要素', q: '「信用证类型」与「支付方式」的区别是？', o: ['均为币种', '同义', '前者为可撤销/不可撤销等类型，后者为即期/远期等付款方式', '均为金额'], a: 2, x: '类型决定信用证的法律属性（现均为不可撤销），支付方式决定即期付款还是远期承兑。'},
     {s: '表单要素', q: '「最晚装运日」与「交单截止日」的先后关系是？', o: ['交单截止在前', '可相同或颠倒', '无先后', '最晚装运日在前，交单截止日在后，且交单截止日须留出寄单时间'], a: 3, x: '货物先装运、后交单，故交单截止日必晚于最晚装运日；两者颠倒会造成单据无法在有效期内提交。'},
@@ -767,17 +805,24 @@ const QUIZ = {
   ],
   'importFin': [
     {s: '业务规则', q: '进口押汇的质押物与期限是？', o: ['以信用证项下单据作质押，融资期限不超过 180 天', '期限 3 年', '无需质押', '以房产质押，期限 1 年'], a: 0, x: '业务规则：进口押汇以信用证项下单据作质押，融资期限不超过 180 天。单据代表货权，是押汇的还款保障。'},
-    {s: '业务规则', q: '融资比例的上限是？', o: ['不超过票面金额 80%', '可全额融资', '不超过 50%', '无限制'], a: 0, x: '业务规则：融资比例不超过票面金额 80%。留 20% 的自有资金比例，是为了让申请人承担部分风险。'},
+    {s: '业务规则', q: '融资比例的上限是？', o: ['不超过单据金额（信用证金额），具体比例按授信条件确定', '可超额融资', '不超过 50%', '无限制'], a: 0, x: '业务规则：融资金额不得超过单据金额（信用证金额），具体比例按授信条件与保证金情况确定。'},
     {s: '业务规则', q: '融资入账账号与结算账号为何要分列？', o: ['无特殊原因', '客户要求', '便于统计', '融资入账账号为放款账户，结算账号为还款来源，二者用途不同'], a: 3, x: '业务规则：融资入账账号与借款人结算账号须分别填列。放款与还款走不同账户，混列会导致还款来源无法追溯。'},
     {s: '表单要素', q: '「融资天数」受什么限制？', o: ['不超过 30 天', '不超过 180 天，且须覆盖至货物销售回款', '由客户定', '不超过 1 年'], a: 1, x: '进口押汇期限不超过 180 天；期限应覆盖进口货物销售回款周期，否则到期仍需另行筹资还款。'},
     {s: '表单要素', q: '「融资（贷款入账）账号」与「借款人结算账号」为何分列？', o: ['便于统计', '前者为放款账户，后者为还款来源账户，用途不同', '客户要求', '可合并'], a: 1, x: '放款与还款走不同账户，才能清楚区分资金用途；合并后无法判断还款是否来自经营现金流。'},
   ],
   'arrivalReg': [
     {s: '业务规则', q: '来单登记须核对什么？', o: ['仅金额', '单据份数、金额与信用证条款', '仅份数', '仅日期'], a: 1, x: '业务规则：来单须核对单据份数、金额与信用证条款。三项都要与信用证对得上。'},
-    {s: '业务规则', q: '单证不符的提出时限与后果是？', o: ['无时限', '一个月内', '须在五个工作日内提出，逾期视为接受', '十个工作日'], a: 2, x: '业务规则：单证不符的须在五个工作日内提出，逾期视为接受。逾期不提，就丧失了拒付的权利。'},
+    {s: '业务规则', q: '单证不符的提出时限与后果是？', o: ['无时限', '一个月内', '开证行须在交单次日起五个银行工作日内审单并提出不符点，逾期视为接受', '十个工作日'], a: 2, x: '业务规则：审单时限为交单次日起不超过五个银行工作日；逾期未提出不符点，即视为接受单据，丧失拒付权利。'},
     {s: '业务规则', q: '收单日如何填写？', o: ['按信用证开立日', '按收到单据的日期填写', '按合同日', '按系统默认'], a: 1, x: '业务规则：收单日按收到单据的日期填写。收单日是五个工作日审单期的起算点。'},
     {s: '表单要素', q: '「交单行代码」填什么？', o: ['开证行代码', '寄单的银行（议付行或受益人开户行）代码', '通知行代码', '本行代码'], a: 1, x: '交单行是把单据寄来的银行，须据面函填写；填成开证行会导致回函与查询找不到对象。'},
     {s: '表单要素', q: '「单据种类数」与「随附单据」的核对意义是？', o: ['便于统计', '仅登记', '系统自动', '用于核对来单完整性，缺单须拒付或要求补寄'], a: 3, x: '来单份数与信用证要求的单据种类须一致；缺单是典型的不符点，须在五个工作日内提出。'},
+  ],
+  'importCheck': [
+    {s: '业务规则', q: '进口审单的两项基本原则是？', o: ['只看单据齐备', '单证一致、单单一致；不符点须一次列明', '只看金额', '只看日期'], a: 1, x: '业务规则：审单坚持单证一致、单单一致；不符点须一次列明，分次提出会被视为接受了先前的问题。'},
+    {s: '业务规则', q: '开证行审单时限与后果是？', o: ['无时限', '交单次日起不超过五个银行工作日内提出不符点，逾期视为接受', '十个工作日', '一个月内'], a: 1, x: '业务规则：开证行须在交单次日起不超过五个银行工作日内审单并提出不符点，逾期即视为接受单据、丧失拒付权利。'},
+    {s: '业务规则', q: '审单与进口押汇、付款/承兑的先后关系是？', o: ['先押汇后审单', '审单通过后方可办理进口押汇与付款/承兑', '可同时办理', '由客户决定'], a: 1, x: '业务规则：进口押汇以信用证项下单据质押，付款/承兑以审单相符为前提，故审单在两者之前。'},
+    {s: '表单要素', q: '「不符点」栏应如何填写？', o: ['留空', '须一次列明具体不符点，无不符点填「无」', '只写不符点数量', '由系统生成'], a: 1, x: '不符点须一次提清；无不符点填「无」，留空会被视为未做审单记录。'},
+    {s: '表单要素', q: '「交单行代码」填什么？', o: ['开证行代码', '寄单的银行（交单行）代码', '通知行代码', '本行代码'], a: 1, x: '交单行是把单据寄来的银行，审单结论与不符点须电告该行；填错会导致回函与查询找不到对象。'},
   ],
   'payAccept': [
     {s: '业务规则', q: '即期与远期信用证的处理区别是？', o: ['均为付款', '由客户选', '均为承兑', '即期信用证付款，远期信用证承兑；承兑到期日按汇票期限顺推'], a: 3, x: '业务规则：即期信用证付款，远期信用证承兑；承兑到期日按汇票期限顺推。即期付款、远期承兑，这是信用证的基本规则。'},
@@ -902,6 +947,14 @@ const EXAM = {
     {s: '情景应用', q: '发报时发现收款银行代码对应的行名与申请书不一致。应如何处理？', o: ['照发', '发报后更正', '由系统匹配', '不得发报，须核实正确的收款行信息'], a: 3, x: '代码与行名不符会导致报文路由错误；须核实后再发。'},
     {s: '情景应用', q: '客户要求「先发报，国际收支申报明天补」。是否可以？', o: ['事后补报即可', '申报是涉外付款的必要环节，须在付款时同步完成', '可以', '由客户申报'], a: 1, x: '涉外付款须办理国际收支申报；漏报会影响外汇合规，不能事后随意补。'},
   ],
+  'fxAuthOut': [
+    {s: '情景应用', q: '客户申请付汇 50 万美元，合同与发票金额相符，但无法提供报关单，称「货物还在海上」。应如何处理？', o: ['照常付汇', '属预付货款，须按预付性质核实贸易背景并如实申报，无单证不得按已进口货品办理', '先付后补', '减半付汇'], a: 1, x: '未报关即付款属预付货款，贸易背景须另行核实；不得按已进口货品办理，否则申报性质失实。'},
+    {s: '情景应用', q: '审核时发现该企业已不在贸易外汇收支企业名录内（被列入重点监管）。应如何处理？', o: ['照常付汇', '不得直接办理货物贸易付汇，须按名录管理要求核实后处理', '由柜员决定', '事后处理'], a: 1, x: '名录是货物贸易外汇收支的前置条件；非名录企业不得直接办理付汇，须按外汇管理规定处理。'},
+  ],
+  'bopOut': [
+    {s: '情景应用', q: '客户要求把申报金额写成合同全额 50 万美元，而实际汇款 30 万美元。是否可以？', o: ['可以，按合同', '不可以，申报金额须与实际汇款金额一致，差额不得虚报', '可以，多报无妨', '由柜员决定'], a: 1, x: '申报金额反映实际资金流动，按合同全额填报属虚报，会造成国际收支统计失真。'},
+    {s: '情景应用', q: '付款后才发现交易编码选错（货物贸易误选服务贸易）。应如何处理？', o: ['不必处理', '须按更正流程办理国际收支申报更正，错报会影响外汇统计与合规检查', '下次注意', '作废该笔'], a: 1, x: '交易编码错报须按更正流程处理；不作更正会让外汇统计与后续核查失真。'},
+  ],
   'remInNotice': [
     {s: '情景应用', q: '汇入款报文只写了收款人姓名，未写账号，且同名客户有多人。应如何处理？', o: ['选「挂账」并联系汇款行补充信息', '退回汇款行', '按金额匹配', '随便选一个入账'], a: 0, x: '收款人不明时应挂账；猜测入账会把款项付给错误的人。'},
     {s: '情景应用', q: '汇入款附言为「样品费」，金额 500 美元。是否属于货物贸易？', o: ['由客户定', '样品费通常属服务贸易或其他，须按性质申报', '属货物贸易', '不申报'], a: 1, x: '申报类别按交易性质确定；样品费与货款性质不同，错报会影响统计。'},
@@ -914,9 +967,17 @@ const EXAM = {
     {s: '情景应用', q: '结汇入账时未记载折算牌价。会有什么问题？', o: ['系统自动补', '无影响', '由客户计算', '客户无法核对折算是否合理，审计时也无法还原'], a: 3, x: '结汇涉及汇率，牌价是折算依据；不记载会导致金额无法复核。'},
     {s: '情景应用', q: '贷记通知的入账金额小于汇入金额，差额为扣费。应如何出具？', o: ['由客户承担', '须列明汇入金额、扣费金额与净入账金额', '只写净额', '不扣费'], a: 1, x: '费用须单独列示，让客户清楚看到扣了多少、为什么扣。'},
   ],
+  'fxAuthIn': [
+    {s: '情景应用', q: '汇入款收款人名称与账户户名不一致，客户称「关联公司代收」。应如何处理？', o: ['照常入账', '不得直接解付，须核实是否为第三方收汇并取得合规依据，否则挂账或退回', '由柜员决定', '先入账后核实'], a: 1, x: '收款人与户名不符属第三方收汇，须有合规依据；无依据直接入账可能构成违规解付。'},
+    {s: '情景应用', q: '收款人账户为资本项目专用户，现收到一笔货物贸易货款。真实性审核应如何判断？', o: ['照常入账', '收汇超出账户收支范围，不得直接入账，须按规定办理或另开账户', '折算入账', '分批入账'], a: 1, x: '外汇账户收支范围受账户类型约束；资本项目专用户收货物贸易货款属超范围，不得直接入账。'},
+  ],
+  'bopIn': [
+    {s: '情景应用', q: '收款人称「金额太小，不用申报」，要求直接入账。是否可以？', o: ['可以，小额免报', '不可以，涉外收入须逐笔办理国际收支申报', '由柜员决定', '月末汇总申报'], a: 1, x: '涉外收入申报按笔办理，与金额大小无关；漏报属违规。'},
+    {s: '情景应用', q: '汇入款报文未载明款项性质，附言只写「TRANSFER」。申报应如何处理？', o: ['随意选一个交易编码', '须向收款人核实交易性质后如实选择交易编码并填写附言，不得臆测', '留空', '一律按服务贸易申报'], a: 1, x: '交易性质不明时须向收款人核实；臆测编码会造成申报错误，须更正。'},
+  ],
   'refundApply': [
     {s: '情景应用', q: '汇款人申请退汇，但收款人已收到款项并同意退回。应如何办理？', o: ['挂账', '拒绝', '直接退汇', '按收款人汇回处理（新汇一笔），而非原路退汇'], a: 3, x: '款项已解付的，原路退汇已不可能；只能由收款人另行汇回。'},
-    {s: '情景应用', q: '退汇申请由汇款人的业务员提出，无法定代表人授权。应如何处理？', o: ['须有企业授权文件，否则无权申请退汇', '可以受理', '由业务员承诺', '先办后补'], a: 0, x: '退汇是处分资金的行为，须由有权人提出；业务员个人无权代表企业。'},
+    {s: '情景应用', q: '退汇申请由企业业务员提出，无法定代表人授权。应如何处理？', o: ['须有企业授权文件，否则无权申请退汇', '可以受理', '由业务员承诺', '先办后补'], a: 0, x: '退汇是处分资金的行为，须由有权人（汇入退汇为原收款人、汇出撤回为原汇款人）提出；业务员个人无权代表企业。'},
   ],
   'refundVch': [
     {s: '情景应用', q: '退汇时原路不通（原汇款行已撤销），应如何处理？', o: ['保留在账上', '暂挂应解汇款并通知汇款人，由其提供新路径', '转为存款', '退给任一银行'], a: 1, x: '原路不通时不能随意改道；须挂账并联系汇款人确认新的退款路径。'},
@@ -1000,10 +1061,10 @@ const EXAM = {
   ],
   'agencyDishonor': [
     {s: '情景应用', q: '进口商以「货物质量不合格」为由拒付，但未提供任何检验证明。应如何处理？', o: ['直接受理拒付', '拒绝受理', '可受理但须要求客户提供具体依据，理由须可核查', '由客户承诺'], a: 2, x: '拒付理由须具体可核查；笼统的质量问题无法向托收行交代。'},
-    {s: '情景应用', q: '拒付期限已过（超过提示付款期）才提出拒付。应如何处理？', o: ['仍可拒付', '逾期视为默认付款，不能再拒付', '由银行决定', '部分拒付'], a: 1, x: '逾期未拒付即构成默认付款；此时应办理付款而非拒付。'},
+    {s: '情景应用', q: '付款人迟迟未表示付款或拒付，已超过提示付款期。应如何处理？', o: ['自行认定已付款', '不得自行认定付款成立，须立即电告托收行并等候指示', '由银行决定', '部分拒付'], a: 1, x: '沉默不等于付款；代收行无权替付款人作出付款表示，逾期未付的须立即电告托收行并等候指示。'},
   ],
   'dishonorAccept': [
-    {s: '情景应用', q: '拒付后只发电文未退单。会有什么后果？', o: ['无影响', '单据仍在本行，责任未解除，托收行会持续催单', '自动退单', '由快递退'], a: 1, x: '发电与退单须同时完成；只发电不退单，单据仍在银行控制下，责任无法了结。'},
+    {s: '情景应用', q: '拒付后只发电文未退单。会有什么后果？', o: ['无影响', '单据仍在本行，责任未解除，托收行会持续催单', '自动退单', '由快递退'], a: 1, x: '发电后须按托收行指示退单；只发电不退单，单据仍在银行控制下，责任无法了结。'},
     {s: '情景应用', q: '退单份数比原寄单少一份。应如何处理？', o: ['注明缺单', '少退无妨', '由客户承担', '须追索缺失单据，退单份数须与原寄单一致'], a: 3, x: '少退一份，托收行无法向委托人交待；须追索或说明。'},
   ],
   'lcApply': [
@@ -1019,12 +1080,16 @@ const EXAM = {
     {s: '情景应用', q: '开证行填成了通知行。会有什么后果？', o: ['信用证会被认为由通知行开立，受益人无法得到本行付款承诺', '自动纠正', '无影响', '由受益人改'], a: 0, x: '开证行是付款责任主体；填反等于本行未开证，受益人权利落空。'},
   ],
   'importFin': [
-    {s: '情景应用', q: '进口押汇金额达到票面 100%。是否可以？', o: ['由审批定', '不得超过 80%，须由申请人自筹部分资金', '可以', '部分押汇'], a: 1, x: '押汇比例上限 80%，留 20% 自筹是为了让申请人承担部分风险。'},
+    {s: '情景应用', q: '进口押汇金额达到单据金额 100%。是否可以？', o: ['由审批定', '不得超过单据金额（信用证金额），具体比例按授信条件与保证金情况确定', '可以', '部分押汇'], a: 1, x: '押汇金额以开证行需支付的单据金额为上限；是否全额押汇由授信条件与保证金情况决定，不能想当然认定必须自筹 20%。'},
     {s: '情景应用', q: '押汇到期客户无法还款，要求「再展期 3 个月」。应如何处理？', o: ['可以展期', '由客户申请', '不得以展期代替还款，须按逾期处理并追索', '部分展期'], a: 2, x: '融资到期须足额返还；以展期掩盖逾期会把风险不断后移。'},
   ],
   'arrivalReg': [
     {s: '情景应用', q: '来单金额超过信用证金额 5%。应如何处理？', o: ['属不符点，须在 5 个工作日内提出', '照常登记', '部分登记', '由客户付款'], a: 0, x: '超额来单是不符点；须按期提出，逾期视为接受。'},
     {s: '情景应用', q: '来单缺少信用证要求的检验证书。应如何处理？', o: ['先登记后补', '由客户承诺', '忽略', '属不符点，须提出并留出补单时间'], a: 3, x: '缺单是典型不符点；须在审单期内提出，不能默认接受。'},
+  ],
+  'importCheck': [
+    {s: '情景应用', q: '来单中商业发票金额比信用证金额少 5 万美元，提单与装箱单一致。应如何处理？', o: ['照常付款', '属单证不符，须在五个银行工作日内一次列明不符点并电告交单行，不得付款', '只退回发票', '先付款后追索'], a: 1, x: '发票金额与信用证金额不符是典型不符点；须在审单期内一次提清并拒付，逾期即视为接受。'},
+    {s: '情景应用', q: '开证行审单已超过五个银行工作日才发现不符点。能否再提出拒付？', o: ['可以，随时可提', '不能，逾期未提出不符点即视为接受单据，丧失拒付权利', '经申请人同意即可', '可部分拒付'], a: 1, x: '审单时限是硬约束；逾期未提不符点即视为接受单据，此时只能付款或另行协商。'},
   ],
   'payAccept': [
     {s: '情景应用', q: '远期信用证承兑时，到期日应如何确定？', o: ['按承兑日加汇票期限顺推', '按装运日', '由客户定', '按开证日顺推'], a: 0, x: '远期信用证的到期日从承兑日起算；用开证日或装运日会算错付款时间。'},

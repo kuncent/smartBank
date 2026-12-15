@@ -1,0 +1,449 @@
+/* 消息通知中心：占据底部中间胶囊位，面板向上弹出。 */
+
+.mc-root {
+  position: relative;
+  min-width: 0;
+  height: 64px;
+  display: flex;
+}
+
+/* 胶囊本体沿用 v9-statpill 的外观，内部布局换成消息摘要 */
+.mc-pill {
+  width: 100%;
+  cursor: pointer;
+  gap: 14px;
+  text-align: left;
+  color: #fff;
+}
+
+.mc-bell {
+  position: relative;
+}
+
+.mc-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px #0c2438;
+}
+
+.mc-tx {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mc-tx b {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.mc-tx small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-meta {
+  flex: none;
+  padding: 4px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ── 面板 ───────────────────────────────────────── */
+.mc-panel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  width: 520px;
+  max-width: calc(100vw - 32px);
+  max-height: 460px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  overflow: hidden;
+  color: #e8f1f8;
+  background: linear-gradient(165deg, #10304c, #07172a);
+  box-shadow: 0 34px 60px -24px rgba(2, 10, 18, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  z-index: 20;
+}
+
+.mc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mc-head > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mc-head b {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mc-head span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.mc-class {
+  flex: none;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8f1f8;
+  font-size: 12px;
+}
+
+.mc-class option {
+  color: #0c2438;
+}
+
+.mc-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.mc-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.mc-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ── 列表 ───────────────────────────────────────── */
+.mc-list {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mc-empty {
+  margin: 0;
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.mc-item {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 3px solid transparent;
+}
+
+.mc-item.is-unread {
+  background: rgba(56, 189, 248, 0.1);
+  border-left-color: #38bdf8;
+}
+
+/* 带跳转目标的消息：整条可点，悬停与聚焦都给出「这是一条链接」的反馈。 */
+.mc-item.is-link {
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.mc-item.is-link:hover,
+.mc-item.is-link:focus-visible {
+  background: rgba(56, 189, 248, 0.18);
+  border-left-color: #38bdf8;
+}
+
+.mc-item.is-link:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.mc-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mc-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.mc-sender em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: #7dd3fc;
+  background: rgba(125, 211, 252, 0.14);
+}
+
+.mc-time {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.mc-item h4 {
+  margin: 6px 0 3px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.mc-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mc-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.mc-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* 消息附带的跳转目标：项目名 · 节点名，亮色提示「这条能点」。 */
+.mc-tag.is-target {
+  color: #7dd3fc;
+  background: rgba(125, 211, 252, 0.14);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.mc-read svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ── 发送区 ─────────────────────────────────────── */
+.mc-compose {
+  flex: none;
+  padding: 11px 12px 13px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.mc-write {
+  width: 100%;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8f1f8;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mc-write:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.mc-write svg {
+  width: 14px;
+  height: 14px;
+}
+
+.mc-input,
+.mc-textarea {
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.mc-input {
+  height: 34px;
+  padding: 0 11px;
+  margin-bottom: 8px;
+}
+
+.mc-textarea {
+  padding: 9px 11px;
+  resize: vertical;
+  min-height: 62px;
+  line-height: 1.6;
+}
+
+.mc-input::placeholder,
+.mc-textarea::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+/* 教师发通知时的跳转目标：模块 → 项目 → 节点，三级紧凑排在一行。 */
+.mc-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mc-select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8f1f8;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.mc-select option {
+  color: #0c2438;
+}
+
+.mc-input:focus-visible,
+.mc-textarea:focus-visible,
+.mc-class:focus-visible,
+.mc-select:focus-visible,
+.mc-write:focus-visible,
+.mc-close:focus-visible,
+.mc-send:focus-visible,
+.mc-ghost:focus-visible,
+.mc-pill:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.mc-error {
+  margin: 7px 0 0;
+  font-size: 12px;
+  color: #ff8b8b;
+}
+
+.mc-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+/* 发送置灰时的原因：靠左排，不挤占「取消 / 发送」。 */
+.mc-hint {
+  margin-right: auto;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.mc-ghost {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mc-ghost:hover {
+  color: #fff;
+}
+
+.mc-send {
+  height: 32px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #2f9bd8, #1b6fa8);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mc-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mc-send svg {
+  width: 13px;
+  height: 13px;
+}

@@ -1,25 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useProgress } from "@react-three/drei";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Camera,
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  GraduationCap,
-  MonitorPlay,
-  RefreshCw,
-} from "lucide-react";
-import type {
-  TrainingCatalog,
-  TrainingHandoff,
-  TrainingHandoffMode,
-  TrainingProgressView,
-  TrainingProjectSpec,
-} from "@smartbank/domain";
+import { ArrowLeft, Camera, CircleAlert, Clock, HeartHandshake, MonitorPlay, Pause, Play, ShieldAlert } from "lucide-react";
+import type { TrainingCatalog, TrainingHandoff, TrainingProgressView, TrainingProjectSpec } from "@smartbank/domain";
 import {
   cameraPresets,
   qualityProfiles,
@@ -29,18 +13,39 @@ import {
   type TwinModuleKey,
 } from "./twin-assets";
 import { useQualityTier } from "./use-quality-tier";
-import { BankLobbyTwin, preloadTwinInterior, TwinLoading } from "./scene/BankLobbyTwin";
+import { BankLobbyTwin, preloadTwinAssets } from "./scene/BankLobbyTwin";
+import { CAMERA_ACTION_EVENT, type CameraAction } from "./scene/lobby/camera";
 import type { CounterScreenRect, StationState, TwinStats } from "./scene/lobby/types";
+
+/** 屏幕镜头按钮：与键盘方向键 / +/- 走同一条指令通道。 */
+function cameraAction(action: CameraAction) {
+  window.dispatchEvent(new CustomEvent<CameraAction>(CAMERA_ACTION_EVENT, { detail: action }));
+}
 import { useAuth } from "../../lib/auth";
+import { readLoginToken, stripLoginTokenFromLocation } from "../../lib/login-token";
 import { apiRequest, ApiError } from "../../lib/api";
-import { BrandLogo } from "../../components/BrandLogo";
+import { ackInjection, discardSimulationRun, fetchClassroom, fetchSimulationRun, saveSimulationRun } from "../training/lesson-api";
 import { GateLoginCard } from "../auth/GateLoginCard";
 import { RolePickerDialog } from "../training/RolePickerDialog";
 import { TheaterHud } from "./TheaterHud";
-import { customerNameOf } from "./theater-model";
-import { useTheater } from "./use-theater";
+import { readTwinMode, writeTwinMode, type TwinMode } from "./mode";
+import { roleDuty } from "./roles";
+import { useDialogA11y } from "./use-dialog-a11y";
+import { ModeSelectDialog } from "./ModeSelectDialog";
+import {
+  SimulationGuide,
+  SimulationGuidePrompt,
+  guideDismissed,
+  rememberGuideDismissed,
+} from "./SimulationGuide";
+import { useSimulation, type SimCustomer, type SimEvent, type SimPersist, type SimSpec } from "./simulation/use-simulation";
+import { SimulationHud } from "./simulation/SimulationHud";
 import "../auth/login-gate.css";
 import "./twin.css";
+
+// 登录页已拆成独立路由、不再渲染 3D：网点页模块一加载就开始下载室内模型，
+// 与大厅场景初始化并行，登录成功后不会先空等模型。
+preloadTwinAssets();
 
 function supportsWebGL() {
   try {
@@ -52,6 +57,11 @@ function supportsWebGL() {
 }
 
 const initialStats: TwinStats = { fps: 0, calls: 0, triangles: 0, textures: 0, geometries: 0 };
+
+/** 存档里的模拟时钟（分钟）转成营业时间文本。 */
+function runClockLabel(minutes: number) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(Math.floor(minutes % 60)).padStart(2, "0")}`;
+}
 
 type CounterPhase = "idle" | "walk" | "screen" | "hold" | "role";
 
@@ -75,59 +85,125 @@ type RoleDialog = {
 
 export function TwinShowcasePage() {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const location = useLocation();
+  const { user, login, logout } = useAuth();
   const [webgl] = useState(supportsWebGL);
   const { tier, setAutoTier, manual } = useQualityTier();
   const [presetId, setPresetId] = useState("overview");
-  const [panelOpen, setPanelOpen] = useState(true);
+  // 镜头微调默认收起：大厅右侧只留一条机位横排，避免遮挡画面。
+  const [cameraToolsOpen, setCameraToolsOpen] = useState(false);
   const [stats, setStats] = useState<TwinStats>(initialStats);
   const [notice, setNotice] = useState("");
   const [firstFrame, setFirstFrame] = useState(false);
+  // 场景是否已经稳下来（室内挂载 + 着色器与贴图预热 + 几帧流畅渲染）：开屏页与画布都等这一刻。
+  const [sceneSettled, setSceneSettled] = useState(false);
+  // 进页时已登录（刷新、直接进 /twin、会话恢复）就直接进大厅；只有在本页登录成功后才播入店运镜。
   const [entered, setEntered] = useState(() => Boolean(user));
   const [departing, setDeparting] = useState(false);
   const [hudIn, setHudIn] = useState(false);
+  // 大厅镜头是否已经停在机位预设上：模式选择要等视角定格后才弹。
+  const [cameraSettled, setCameraSettled] = useState(false);
   const [counterPhase, setCounterPhase] = useState<CounterPhase>("idle");
   const [counterEntryId, setCounterEntryId] = useState(0);
   const [counterEntryMode, setCounterEntryMode] = useState<"walk" | "focus" | "role">("walk");
   const [roleSwitch, setRoleSwitch] = useState<RoleSwitchView | null>(null);
   const [entryModule, setEntryModule] = useState<TwinModuleKey>("counter");
   const [screenAnchor, setScreenAnchor] = useState<CounterScreenRect | null>(null);
+  const [mode, setMode] = useState<TwinMode | null>(() => readTwinMode());
+  // 重新登录要重新选模式：登录账号一变，就按本地存储（登录时已清空）重新取值，
+  // 必须在渲染期同步修正，否则下面的跳转会按上一次的模式把学生直接送走。
+  const [modeOwner, setModeOwner] = useState(user?.id);
+  if (modeOwner !== user?.id) {
+    setModeOwner(user?.id);
+    setMode(readTwinMode());
+  }
+  const [modeDialogOpen, setModeDialogOpen] = useState(false);
+  // 仿真模式新手引导：选完仿真模式先二次确认，确认后再分步引导。
+  const [guidePromptOpen, setGuidePromptOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const lowStreak = useRef(0);
+  // 已登录时又带 URL Token 进入（例如从智云重新拉起），只切一次身份，避免重复登录。
+  const ssoTokenSwitched = useRef(false);
   const { active, progress } = useProgress();
   const queryClient = useQueryClient();
   // 同一块画布：登录态未完成入店前，隐藏大厅看板，只显示登录卡片与室外场景。
   const gate = !user || !entered;
   const authed = Boolean(user);
 
+  // 已登录时又带 URL Token 进入：以新 Token 的身份为准，避免沿用上一次的旧会话。
+  // 未登录时交给登录卡片自动登录，那里能把 Token 失效的原因展示给用户。
+  useEffect(() => {
+    if (!user) return;
+    const urlToken = readLoginToken(window.location.search, window.location.hash);
+    if (!urlToken) return;
+    if (ssoTokenSwitched.current) {
+      stripLoginTokenFromLocation();
+      return;
+    }
+    ssoTokenSwitched.current = true;
+    stripLoginTokenFromLocation();
+    void login({ token: urlToken }).catch(() => {
+      setNotice("智云 Token 已失效，仍以当前账号继续");
+    });
+  }, [login, user]);
+
+  // 登录落点（硬约束，不要改回）：教师与学生同一视角——登录后一起入店、一起选学习模式，
+  // 需要工作时再点大厅里的「进入教学工作台」。任何「登录页上把教师直接送去 /teacher」的跳转都不允许。
+
+  // 回到门脸（退出登录 / 登录态失效）后镜头要重新飞一次：上一次的大厅定格标记作废。
+  useEffect(() => {
+    if (gate) setCameraSettled(false);
+  }, [gate]);
+
+  const chooseMode = (next: TwinMode) => {
+    setMode(next);
+    writeTwinMode(next);
+    setModeDialogOpen(false);
+    if (next === "teaching") navigate("/training");
+    else if (!guideDismissed(user?.id)) setGuidePromptOpen(true);
+  };
+
+  // 从实训中心「进入 3D 仿真网点」进来也算选了仿真模式：同样问一次要不要引导。
+  useEffect(() => {
+    const state = location.state as { askGuide?: boolean } | null;
+    if (state?.askGuide && !guideDismissed(user?.id)) setGuidePromptOpen(true);
+  }, [location.state, user?.id]);
+
   // 实训数据：目录（门禁与完成度）、成绩（总评与等级）、待接力单（跨角色环节）。
   const catalogQuery = useQuery({
     queryKey: ["training-catalog"],
     queryFn: () => apiRequest<TrainingCatalog>("/api/training/catalog"),
     enabled: authed,
+    // 目录体量大（实测 121 KB）：切路由不该重拉，靠 invalidateQueries 失效即可。
+    staleTime: 5 * 60_000,
   });
   const scoresQuery = useQuery({
     queryKey: ["training-scores"],
     queryFn: () => apiRequest<TrainingProgressView>("/api/training/scores"),
     enabled: authed,
+    staleTime: 60_000,
   });
   const handoffsQuery = useQuery({
     queryKey: ["training-handoffs"],
-    queryFn: () =>
-      apiRequest<{ handoffs: TrainingHandoff[]; currentRole: string; handoffMode: TrainingHandoffMode }>(
-        "/api/training/handoffs",
-      ),
+    queryFn: () => apiRequest<{ handoffs: TrainingHandoff[]; currentRole: string }>("/api/training/handoffs"),
     enabled: authed,
     refetchInterval: 20_000,
   });
   const pendingHandoffs = handoffsQuery.data?.handoffs ?? [];
   const currentRole = handoffsQuery.data?.currentRole ?? "";
-  const handoffMode = handoffsQuery.data?.handoffMode ?? "switch";
+
+  // 课堂控制：教师冻结、广播与注入事件都从这里轮询。
+  const classroomQuery = useQuery({
+    queryKey: ["training-classroom"],
+    queryFn: fetchClassroom,
+    enabled: authed,
+    refetchInterval: 15_000,
+  });
+  const classroom = classroomQuery.data?.classroom ?? null;
+  const consumedInjections = useRef<Set<string>>(new Set());
+  const seenBroadcast = useRef("");
   const myHandoffs = useMemo(
     () => pendingHandoffs.filter((handoff) => handoff.userKey === user?.id),
-    [pendingHandoffs, user?.id],
-  );
-  const peerHandoffs = useMemo(
-    () => pendingHandoffs.filter((handoff) => handoff.userKey !== user?.id),
     [pendingHandoffs, user?.id],
   );
 
@@ -137,42 +213,18 @@ export function TwinShowcasePage() {
     void queryClient.invalidateQueries({ queryKey: ["training-handoffs"] });
   };
 
-  const [handoffBusy, setHandoffBusy] = useState("");
-  const decideHandoff = async (handoff: TrainingHandoff, action: "approve" | "reject") => {
-    setHandoffBusy(handoff.id);
-    try {
-      await apiRequest("/api/training/handoff", {
-        method: "POST",
-        body: JSON.stringify({
-          module: handoff.moduleKey,
-          projectId: handoff.projectId,
-          nodeIndex: handoff.nodeIndex,
-          caseNo: handoff.caseNo,
-          action,
-          ownerKey: handoff.userKey,
-          comment: action === "approve" ? "场景内确认接手" : "退回上一岗位",
-        }),
-      });
-      setNotice(action === "approve" ? `已确认接手「${handoff.toRole}」岗位` : "已退回上一岗位");
-      refreshTraining();
-    } catch (error) {
-      setNotice(error instanceof ApiError ? error.message : "接力操作失败");
-    } finally {
-      setHandoffBusy("");
-    }
-  };
-
   // 工位状态：把真实实训进度映射到 3D 工位牌、信标与各工位电脑屏幕。
   const stationStates = useMemo(() => {
     const states: Partial<Record<TwinModuleKey, StationState>> = {};
     twinStations.forEach((station) => {
       const module = catalogQuery.data?.modules.find((item) => item.key === station.moduleKey);
-      const total = module?.nodeCount ?? 0;
-      const projects = module?.projects ?? [];
+      const enabled = module?.enabled !== false;
+      // 只算布置范围：停用模块与教师隐藏的项目不进工位屏，分母与顶栏的布置范围一致。
+      const projects = enabled ? (module?.projects ?? []).filter((project) => project.visible !== false) : [];
+      const total = projects.reduce((sum, project) => sum + project.nodeCount, 0);
       const done = projects.reduce((sum, project) => sum + project.doneNodes, 0);
       const percent = total ? Math.round((done / total) * 100) : 0;
       const handoff = myHandoffs.find((item) => item.moduleKey === station.moduleKey);
-      const enabled = module?.enabled !== false;
       // 当前项目：第一个尚未办结的项目；全部办结则取最后一个项目。
       const current = projects.find((project) => project.nodeCount > 0 && project.doneNodes < project.nodeCount) ?? projects.at(-1);
       const nodes = (current?.nodes ?? []).map((name, index) => ({
@@ -213,44 +265,32 @@ export function TwinShowcasePage() {
     () =>
       twinStations.map((station) => {
         const module = catalogQuery.data?.modules.find((item) => item.key === station.moduleKey);
-        const score = scoresQuery.data?.modules.find((item) => item.moduleKey === station.moduleKey)?.score ?? 0;
-        const projects = module?.projects.filter((project) => project.visible !== false) ?? [];
-        const doneProjects = projects.filter((project) => project.nodeCount > 0 && project.doneNodes >= project.nodeCount).length;
-        return {
-          key: station.moduleKey,
-          label: station.label,
-          role: station.role,
-          score,
-          percent: stationStates[station.moduleKey]?.percent ?? 0,
-          status: stationStates[station.moduleKey]?.status ?? "idle",
-          note: stationStates[station.moduleKey]?.note ?? "",
-          enabled: module?.enabled !== false,
-          projects: projects.length,
-          doneProjects,
-        };
+        return { key: station.moduleKey, label: station.label, enabled: module?.enabled !== false };
       }),
-    [catalogQuery.data, scoresQuery.data, stationStates],
+    [catalogQuery.data],
   );
   const overallScore = scoresQuery.data?.overall ?? 0;
-  const grade = scoresQuery.data?.grade ?? "—";
-  const totalNodes = catalogQuery.data?.totals.nodes ?? 0;
+  // 与实训中心同一口径：成绩里的布置范围（同名节点去重），成绩未加载时退回目录节点数。
+  const countedModules = useMemo(
+    () => (scoresQuery.data?.modules ?? []).filter((item) => item.counted !== false),
+    [scoresQuery.data],
+  );
+  const totalNodes = scoresQuery.data
+    ? countedModules.reduce((sum, item) => sum + item.nodeCount, 0)
+    : (catalogQuery.data?.totals.nodes ?? 0);
+  // 完成度与分母同口径：只算已启用模块里的可见项目。
   const doneNodes = useMemo(
     () =>
-      (catalogQuery.data?.modules ?? []).reduce(
-        (sum, module) => sum + module.projects.reduce((inner, project) => inner + project.doneNodes, 0),
-        0,
-      ),
-    [catalogQuery.data],
-  );
-  const totalProjects = catalogQuery.data?.totals.projects ?? 0;
-  const doneProjects = useMemo(
-    () =>
-      (catalogQuery.data?.modules ?? []).reduce(
-        (sum, module) =>
-          sum + module.projects.filter((project) => project.nodeCount > 0 && project.doneNodes >= project.nodeCount).length,
-        0,
-      ),
-    [catalogQuery.data],
+      scoresQuery.data
+        ? countedModules.reduce((sum, item) => sum + item.doneNodes, 0)
+        : (catalogQuery.data?.modules ?? [])
+            .filter((module) => module.enabled !== false)
+            .reduce(
+              (sum, module) =>
+                sum + module.projects.filter((project) => project.visible !== false).reduce((inner, project) => inner + project.doneNodes, 0),
+              0,
+            ),
+    [scoresQuery.data, countedModules, catalogQuery.data],
   );
 
   // 按实测帧率逐级降档：连续两次低于 24 FPS 才动作，避免预热帧误判。
@@ -277,6 +317,17 @@ export function TwinShowcasePage() {
     }
   }, [stats.fps, tier, manual, setAutoTier, departing]);
 
+  // 3D 画布等页面外壳先画出来再挂：登录跳转过来时，外壳与加载遮罩先到，
+  // 三十多个模型的上传与着色器编译（实测 3 秒多的主线程阻塞）落在遮罩后面，
+  // 登录卡片的淡出与页面切换不再被它冻住。
+  const [sceneOn, setSceneOn] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => setSceneOn(true));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   useEffect(() => {
     // 首帧渲染完成由浏览器绘制回调确认，不依赖固定延时。
     const raf = requestAnimationFrame(() => {
@@ -291,10 +342,11 @@ export function TwinShowcasePage() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  // 开孔只等页面首帧渲染完成，3D 资源在开孔后继续渐进加载，避免遮罩长时间挡住页面。
-  const loading = !firstFrame;
   // iframe 预加载等 3D 资源加载完成后再开始，避免与场景初始化争抢主线程。
   const assetsReady = !webgl || (!active && progress >= 100);
+  // 开屏页就是给后面加载用的：室内模型、着色器与贴图全部预热完才掀幕，
+  // 登录之后不再出现任何加载（开屏页自带硬兜底，不会一直挂着）。
+  const loading = !firstFrame || (webgl && !sceneSettled);
   const introReleased = useRef(false);
 
   // 等登录页 / 大厅资源加载并完成渲染后，再掀开开屏遮罩，避免提前露出未完成的画面。
@@ -310,35 +362,115 @@ export function TwinShowcasePage() {
     return () => cancelAnimationFrame(raf);
   }, [loading]);
 
-  const finishEntry = () => {
-    setEntered(true);
-    setDeparting(false);
-    setHudIn(true);
-    // 教师与管理员登录后直接进入教学工作台；学生留在数字孪生网点。
-    if (user && user.role !== "student") {
-      navigate("/teacher", { replace: true });
-      return;
-    }
+  // 只同步地址栏，不触发路由卸载：画布与场景始终保持同一实例。
+  // 选了教学模式的人会跳到网页实训中心，不能把地址栏改回 /twin。
+  const syncTwinUrl = () => {
+    if (mode === "teaching") return;
+    // 入店完成的同一拍里路由可能已经跳走：此时再改地址栏会让人停在错误路径上。
+    const path = window.location.pathname;
+    if (path !== "/login" && path !== "/twin") return;
     try {
-      // 只同步地址栏，不触发路由卸载：画布与场景始终保持同一实例。
       window.history.replaceState(null, "", "/twin");
     } catch {
       // 忽略无法改写地址的场景。
     }
   };
 
+  // 任何角色登录都播同一段入店运镜，落地后一律留在数字孪生网点：
+  // 教师与学生看到的界面一致，只是顶栏多一个「进入教学工作台」入口。
+  const finishEntry = () => {
+    setEntered(true);
+    setDeparting(false);
+    setHudIn(true);
+    syncTwinUrl();
+  };
+
+  // 室内家具与人物在网点页加载时就按需下载（模块级预热）；登录态失效时把就绪标记复位。
+  const [interiorReady, setInteriorReady] = useState(false);
+  const handleInteriorReady = useCallback(() => setInteriorReady(true), []);
+  useEffect(() => {
+    if (!authed) setInteriorReady(false);
+  }, [authed]);
+
+  const handleCameraSettled = useCallback(() => setCameraSettled(true), []);
+  const [sceneWarmed, setSceneWarmed] = useState(false);
+  const handleSceneWarmed = useCallback(() => setSceneWarmed(true), []);
+  // 室内陈设挂载、全场景着色器与贴图预热完之后，再等几帧流畅的渲染才算「场景就绪」：
+  // 开屏页、画布与入店运镜都等这一刻，登录后不再有任何加载；按实际渲染帧数等，不用固定延时。
+  useEffect(() => {
+    if (!interiorReady || !sceneWarmed || sceneSettled) return;
+    let raf = 0;
+    let last = performance.now();
+    let steady = 0;
+    const tick = () => {
+      const now = performance.now();
+      // 连续 4 帧都流畅（每帧间隔 < 150ms）才算稳下来：预热与首帧上传会把某一帧拖到一两秒。
+      steady = now - last < 150 ? steady + 1 : 0;
+      last = now;
+      if (steady >= 4) {
+        setSceneSettled(true);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [interiorReady, sceneWarmed, sceneSettled]);
+  // 兜底：模型或预热迟迟不到时不能把开屏页一直挂着，20 秒后照常揭开（与开屏页硬上限一致）。
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSceneSettled(true), 20000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  // 大厅视角定格：室内陈设已挂载、3D 资源加载完成，且镜头已经停在机位预设上。
+  // 模式选择必须等这一刻才弹，否则弹窗会盖在还没渲染完、镜头还在缓动的大厅上。
+  const viewSettled = !webgl || (interiorReady && assetsReady && cameraSettled);
+
+  // 选了教学模式就离开 3D，去网页实训中心；没选过则等入店运镜定格后再弹一次模式选择：
+  // 运镜过程中弹窗会盖住镜头，登录后的第一眼应该是进店，而不是一张表单。
+  useEffect(() => {
+    if (gate) return;
+    if (mode === "teaching") {
+      // 教学模式没有 3D 场景：直接访问 /twin 时切到仿真模式并说明去向，不静默把人送走。
+      setMode("simulation");
+      writeTwinMode("simulation");
+      setNotice("当前是教学模式，已切到仿真模式；网页实训请回实训中心。");
+      return;
+    }
+    if (!mode && viewSettled && entered) setModeDialogOpen(true);
+  }, [gate, mode, navigate, viewSettled, entered]);
+
+  // 入店运镜起飞前等场景真正稳下来（室内挂载 + 着色器与贴图预热 + 几帧流畅渲染），避免穿门时看到半空的大厅、或被首次编译卡成幻灯片；最多等 12 秒，超时照常起飞。
+  // 起飞条件放在 effect 里判断：登录回调拿到的是登录前的旧闭包，不能直接读 sceneSettled。
+  const [pendingDepart, setPendingDepart] = useState(false);
   const handleDepart = () => {
     if (!webgl || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finishEntry();
       return;
     }
-    setDeparting(true);
+    setPendingDepart(true);
   };
 
-  // 登录成功后立刻预加载室内：门脸飞行的几秒里正好下载完，进店不卡；登录页本身不下载。
+  // 登录卡片在本页登录成功后发起入店运镜；直接进 /twin（已登录）不重播。
   useEffect(() => {
-    if (user && !entered) preloadTwinInterior();
-  }, [user, entered]);
+    if (!authed || entered || pendingDepart || departing) return;
+    handleDepart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authed, entered, pendingDepart, departing]);
+
+  useEffect(() => {
+    if (!pendingDepart) return;
+    // 任何角色登录都播同一段入店运镜：教师与学生看到的登录过程完全一致。
+    if (sceneSettled) {
+      setPendingDepart(false);
+      setDeparting(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPendingDepart(false);
+      setDeparting(true);
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [pendingDepart, sceneSettled]);
 
   // 入店运镜异常兜底，避免停在半程。
   useEffect(() => {
@@ -347,12 +479,13 @@ export function TwinShowcasePage() {
     return () => window.clearTimeout(timer);
   }, [departing]);
 
-  // 兜底：已登录但 6 秒内没完成入店（例如设备性能不足），直接进入大厅，避免停在没有界面的场景里。
+  // 兜底：已登录但 6 秒内没起飞（例如设备性能不足），直接进入大厅，避免停在没有界面的场景里。
+  // 等资源与运镜途中不重复计时：这两段各自有 4 秒 / 14 秒的兜底。
   useEffect(() => {
-    if (!user || entered) return;
+    if (!user || entered || pendingDepart || departing) return;
     const timer = window.setTimeout(finishEntry, 6000);
     return () => window.clearTimeout(timer);
-  }, [user, entered]);
+  }, [user, entered, pendingDepart, departing]);
 
   const station = stationOf(entryModule);
   const stationPreset = entryModule === "credit" ? "advisory" : "counter";
@@ -363,6 +496,7 @@ export function TwinShowcasePage() {
     setRoleSwitch(null);
     setSwitchedRole("");
     setPresetId(stationPreset);
+    refreshTraining();
   };
 
   // 离开电脑：界面缩回屏幕后停在此机位，不再自动飞回柜台预设。
@@ -370,6 +504,8 @@ export function TwinShowcasePage() {
     setCounterPhase("hold");
     setScreenAnchor(null);
     setPresetId(stationPreset);
+    // 终端里办的节点要立刻反映到 3D 工位、看板与办结校验上。
+    refreshTraining();
   };
 
   const startModuleEntry = (moduleKey: TwinModuleKey) => {
@@ -397,6 +533,8 @@ export function TwinShowcasePage() {
       setScreenAnchor(null);
       return;
     }
+    // 慢机器上走位兜底（9 秒）先切到屏幕、学生又已经离开：迟到的到位回调不能再把屏幕展开一次。
+    if (counterPhase !== "walk") return;
     setScreenAnchor(rect);
     setCounterPhase("screen");
   };
@@ -491,18 +629,199 @@ export function TwinShowcasePage() {
     }
   };
 
-  /* ---------- 岗位剧场：叫号 → 单据核验 → 终端办理 → 岗位接力 ---------- */
-  const theaterTarget = useMemo(() => {
-    const module = catalogQuery.data?.modules.find((item) => item.key === entryModule);
-    const projects = module?.projects ?? [];
-    const current = projects.find((project) => project.nodeCount > 0 && project.doneNodes < project.nodeCount) ?? projects.at(-1);
-    if (!current) return null;
-    return {
-      moduleKey: entryModule,
-      projectId: current.id,
-      nodeIndex: Math.min(current.doneNodes, Math.max(current.nodeCount - 1, 0)),
-    };
-  }, [catalogQuery.data, entryModule]);
+  const myHandoff = myHandoffs[0] ?? null;
+  // 仿真岗位与教学岗位同一套体系：由业务引擎的真实岗位派生（/api/training/roles），
+  // 岗位能办哪些模块的业务，就从那些模块的案例池里排客户。
+  const simRolesQuery = useQuery({
+    queryKey: ["training-sim-roles"],
+    queryFn: async () => {
+      const keys: TwinModuleKey[] = ["counter", "pay", "credit", "itl"];
+      const results = await Promise.all(
+        keys.map((key) => apiRequest<{ roles: string[] }>(`/api/training/roles?module=${key}`)),
+      );
+      const map = new Map<string, TwinModuleKey[]>();
+      keys.forEach((key, index) => {
+        (results[index]?.roles ?? []).forEach((name) => {
+          map.set(name, [...(map.get(name) ?? []), key]);
+        });
+      });
+      return [...map.entries()].map(([name, modules]) => ({
+        key: name,
+        name,
+        duty: roleDuty(name),
+        modules,
+      }));
+    },
+    enabled: authed && mode === "simulation",
+    staleTime: 5 * 60_000,
+  });
+  const simRoles = simRolesQuery.data?.length ? simRolesQuery.data : undefined;
+  // 单据资料要等「当前目标」确定后才查得到，用 ref 把最新资料交给仿真模式。
+  const specRef = useRef<SimSpec>({
+    materials: [],
+    docLabel: "",
+    caseCustomer: null,
+    target: null,
+  });
+  const getSpec = useCallback(() => specRef.current, []);
+  // 办结前同步一次判分目录：仿真模式据此判断节点是否判分通过。
+  // 用 fetchQuery 强制重取并在失败时抛出，避免拿缓存里的旧目录把做对的业务判成退单。
+  const syncCatalog = useCallback(
+    () =>
+      queryClient.fetchQuery<TrainingCatalog>({
+        queryKey: ["training-catalog"],
+        queryFn: () => apiRequest<TrainingCatalog>("/api/training/catalog"),
+        staleTime: 0,
+      }),
+    [queryClient],
+  );
+
+  const runIdRef = useRef("");
+
+  const simulation = useSimulation({
+    enabled: mode === "simulation",
+    catalog: catalogQuery.data,
+    roles: simRoles,
+    getSpec,
+    myHandoff,
+    entering: counterPhase !== "idle",
+    frozen: classroom?.frozen ?? false,
+    syncCatalog,
+    onNotice: setNotice,
+    onEnterTerminal: startModuleEntry,
+    onTrayArrived: (handoff) => {
+      setRoleError("");
+      setRolePicker({
+        moduleKey: handoff.moduleKey,
+        projectId: handoff.projectId,
+        nodeIndex: handoff.nodeIndex,
+        caseNo: handoff.caseNo,
+        handoff,
+      });
+    },
+    onRefresh: refreshTraining,
+    onPersist: (payload, finished) => {
+      // 本场营业的存档 id 跟着现场走：结算后再存档（进入夕会、离开前手动存档）续写同一条，不会另起一条结算记录。
+      const runId = runIdRef.current;
+      void saveSimulationRun({ ...payload, finish: finished, ...(runId ? { runId } : {}) })
+        .then((saved) => {
+          if (saved?.run?.id) runIdRef.current = saved.run.id;
+          if (!finished) return;
+          void queryClient.invalidateQueries({ queryKey: ["training-scores"] });
+          void queryClient.invalidateQueries({ queryKey: ["training-simulation-run"] });
+        })
+        .catch((error) => {
+          // 考核日限次、课堂冻结等服务端拒绝必须让学生看到，否则会以为存档成功了。
+          setNotice(error instanceof ApiError ? error.message : "营业日存档失败，请稍后重试");
+        });
+    },
+  });
+
+  // 断点续做：上次没结算的营业日还在，回到仿真模式就接着做。
+  const savedRunQuery = useQuery({
+    queryKey: ["training-simulation-run"],
+    queryFn: fetchSimulationRun,
+    enabled: authed && mode === "simulation",
+    staleTime: 0,
+  });
+  const hydratedRun = useRef("");
+  const declinedRun = useRef("");
+  const hydrateRun = simulation.hydrate;
+  // 未结算的营业日不再静默恢复：进店时由学生决定继续还是重新开始。
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const resumeRun = savedRunQuery.data?.run ?? null;
+  useEffect(() => {
+    const run = resumeRun;
+    // 模式选择与新手引导排在前面：它们没答完之前不弹断点续做，避免两层弹窗叠在一起。
+    if (gate || mode !== "simulation" || guidePromptOpen || guideOpen) return;
+    if (!run || run.phase === "briefing") return;
+    if (hydratedRun.current === run.id || declinedRun.current === run.id) return;
+    setResumeOpen(true);
+  }, [gate, mode, guidePromptOpen, guideOpen, resumeRun]);
+
+  // Esc / 遮罩关闭只对练习日开放：考核日若被关掉再重开，会把这一场考核静默冲掉。
+  const closeResume = () => {
+    if (!resumeRun || resumeRun.mode === "exam") return;
+    declinedRun.current = resumeRun.id;
+    setResumeOpen(false);
+  };
+  const resumePanelRef = useDialogA11y(resumeOpen && Boolean(resumeRun), closeResume);
+  // 考核日的续做弹窗没有「重新开始」出口：存档异常时必须给出可执行的求助路径，而不是让学生硬跑完。
+  const [resumeHelp, setResumeHelp] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  useEffect(() => {
+    if (!resumeOpen) setResumeHelp(false);
+  }, [resumeOpen]);
+
+  const continueSavedRun = () => {
+    const run = resumeRun;
+    if (!run) return;
+    hydratedRun.current = run.id;
+    runIdRef.current = run.id;
+    setResumeOpen(false);
+    hydrateRun({
+      phase: run.phase,
+      clock: run.clock,
+      speed: run.speed,
+      roleKey: run.roleKey,
+      roleName: run.roleName,
+      mode: run.mode,
+      scene: run.scene as unknown as SimPersist["scene"],
+      metrics: run.metrics,
+    });
+    setNotice("已恢复上次未结算的营业现场，可继续办理。");
+  };
+
+  const discardRun = () => {
+    if (discarding) return;
+    setDiscarding(true);
+    // 先删服务端存档，成功后再重置本地现场：删除被拒（课堂冻结 / 考核日不可放弃）时保持现状，
+    // 否则本地已回晨会而服务端旧存档还在，下次登录又会弹断点续做。
+    void discardSimulationRun()
+      .then(() => {
+        if (resumeRun) declinedRun.current = resumeRun.id;
+        hydratedRun.current = "";
+        runIdRef.current = "";
+        setResumeOpen(false);
+        simulation.restart();
+        return queryClient.invalidateQueries({ queryKey: ["training-simulation-run"] });
+      })
+      .catch((error) => {
+        setNotice(error instanceof ApiError ? error.message : "放弃本次营业失败，请稍后重试");
+      })
+      .finally(() => setDiscarding(false));
+  };
+
+  // 教师注入的事件与广播：直接作用在营业现场。
+  const injectEvent = simulation.inject;
+  useEffect(() => {
+    const injections = classroom?.injections ?? [];
+    injections.forEach((item) => {
+      if (consumedInjections.current.has(item.id)) return;
+      consumedInjections.current.add(item.id);
+      injectEvent(item.kind, item.title, item.detail);
+      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: ["training-classroom"] }));
+    });
+  }, [classroom?.injections, injectEvent, queryClient]);
+
+  useEffect(() => {
+    const broadcast = classroom?.broadcast;
+    if (!broadcast || seenBroadcast.current === broadcast.id) return;
+    seenBroadcast.current = broadcast.id;
+    setNotice(`教师广播：${broadcast.message}`);
+  }, [classroom?.broadcast]);
+
+  // 柜台前这位客户的项目与节点才是当前目标。
+  const theaterTarget = simulation.target;
+
+  // 仿真模式：终端办理期间轮询目录，判分通过后仿真模式才知道可以办结。
+  useEffect(() => {
+    if (mode !== "simulation" || counterPhase !== "screen" || !simulation.serving) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: ["training-catalog"] });
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [mode, counterPhase, simulation.serving, queryClient]);
 
   // 当前节点的资料与岗位：驱动柜台上的实体单据与流程条。
   const theaterSpec = useQuery({
@@ -516,49 +835,34 @@ export function TwinShowcasePage() {
   const nodeName = theaterSpec.data?.node.name ?? "柜面业务";
   const docLabel = theaterSpec.data?.node.document || `${nodeName}业务凭证`;
   const materials = theaterSpec.data?.materials ?? [];
-  // 队首客户就是案例里的这位客户：单据上的姓名必须和叫号广播一致。
-  const caseCustomer = useMemo(() => customerNameOf(materials), [materials]);
+  // 柜台前这位客户就是案例里的客户：单据上的姓名必须和受理的客户一致，姓名由服务端按案例判定。
+  const caseCustomer = theaterSpec.data?.customerName ?? null;
+  // 资料必须属于当前在办客户：查询键跟着目标走，资料没到位时 target 置空，仿真模式会等资料到位再递单据。
+  const specReady = Boolean(theaterSpec.data);
+  useEffect(() => {
+    specRef.current = { materials, docLabel, caseCustomer, target: specReady ? theaterTarget : null };
+  }, [materials, docLabel, caseCustomer, specReady, theaterTarget]);
+  // 终端要打开的节点：钉在正在办理的客户身上。
+  const terminalTarget = theaterTarget;
 
-  const myHandoff = myHandoffs[0] ?? null;
-  const {
-    queue,
-    serving,
-    documents,
-    docsReady,
-    activeDocKey,
-    tray,
-    step: theaterStep,
-    theater,
-    callNext,
-    pickDocument,
-    docAction,
-    enterTerminal,
-    finishServing,
-    trayClick,
-  } = useTheater({
-    authed,
-    entryModule,
-    nodeName,
-    docLabel,
-    materials,
-    caseCustomer,
-    projectId: theaterTarget?.projectId,
-    nodeIndex: theaterTarget?.nodeIndex,
-    myHandoff,
-    entering: counterPhase !== "idle",
-    onNotice: setNotice,
-    onEnterTerminal: startModuleEntry,
-    onTrayArrived: (handoff) => {
-      setRoleError("");
-      setRolePicker({
-        moduleKey: handoff.moduleKey,
-        projectId: handoff.projectId,
-        nodeIndex: handoff.nodeIndex,
-        caseNo: handoff.caseNo,
-        handoff,
-      });
-    },
-  });
+  // 3D 剧场层与流程条都由仿真现场驱动。
+  const hudProps = {
+    step: !simulation.serving ? 1 : !simulation.canEnterTerminal ? 2 : simulation.tray ? 4 : 3,
+    queue: simulation.queue,
+    serving: simulation.serving,
+    documents: simulation.documents,
+    docsReady: simulation.docsReady,
+    activeDocKey: simulation.activeDocKey,
+    tray: simulation.tray,
+    onCall: simulation.callNext,
+    onPickDocument: simulation.pickDocument,
+    onDocAction: simulation.docAction,
+    onEnterTerminal: simulation.enterTerminal,
+    onTray: simulation.trayClick,
+    onFinish: () => void simulation.finishServing(),
+    finishing: simulation.finishing,
+    nodeDone: simulation.nodeDone,
+  };
 
   // 第一人称入场异常兜底：走位超时也直接进入屏幕，避免停在半路。
   useEffect(() => {
@@ -580,40 +884,44 @@ export function TwinShowcasePage() {
   // 已登录（含会话恢复）时地址栏同步为 /twin，但仍不重建画布。
   useEffect(() => {
     if (!user || !entered) return;
-    try {
-      window.history.replaceState(null, "", "/twin");
-    } catch {
-      // 忽略。
-    }
-  }, [user, entered]);
+    syncTwinUrl();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, entered, mode]);
 
   const preset = cameraPresets.find((item) => item.id === presetId) ?? cameraPresets[0];
-  const internName = user?.name ?? "实训学员";
-  const internClass = user?.className ?? "未分班";
-  const internScore = overallScore;
-  const internRank =
-    internScore >= 85 ? "业务经理" : internScore >= 60 ? "业务员" : "实习生";
-  const internStages = [
-    { score: 0, label: "实习生" },
-    { score: 60, label: "业务员" },
-    { score: 85, label: "业务经理" },
-    { score: 100, label: "行长" },
-  ] as const;
+  // 大厅对所有身份呈现一致：职位按实训总评走，身份差异只体现在功能入口上。
+  const isStaff = user?.role !== "student";
+  const rank = overallScore >= 85 ? "业务经理" : overallScore >= 60 ? "业务员" : "实习生";
   const entryLabel = moduleRows.find((module) => module.key === entryModule)?.label ?? "柜面业务";
+  // 仿真 HUD 是否在渲染：机位卡据此让开仿真顶栏与第二排卡片。
+  const simHud = mode === "simulation" && !gate;
 
   return (
-    <div className={`twin-page ${tier === "performance" ? "is-perf" : ""} ${hudIn ? "is-hud-in" : ""} ${counterPhase === "walk" || counterPhase === "screen" ? "is-cinema" : ""}`}>
-      {webgl ? (
+    <div className={`twin-page ${tier === "performance" ? "is-perf" : ""} ${hudIn ? "is-hud-in" : ""} ${counterPhase === "walk" || counterPhase === "screen" ? "is-cinema" : ""} ${simHud ? "is-sim" : ""}`}>
+      {!webgl ? (
+        <div className="twin-no-webgl">
+          <CircleAlert size={30} />
+          <strong>当前设备未启用 WebGL</strong>
+          <p>请在浏览器设置中开启硬件加速，或使用支持 WebGL2 的浏览器访问数字孪生网点。</p>
+        </div>
+      ) : sceneOn ? (
         <BankLobbyTwin
           tier={tier}
           presetId={presetId}
           onStats={setStats}
           stations={stationStates}
-          theater={theater}
+          theater={simulation.theater}
+          paused={counterPhase === "screen"}
+          interior
+          onInteriorReady={handleInteriorReady}
+          onSceneWarmed={handleSceneWarmed}
+          onCameraSettled={handleCameraSettled}
           onStationSelect={(moduleKey) => {
             if (counterPhase === "idle" || counterPhase === "hold") startModuleEntry(moduleKey);
           }}
           gate={gate ? { departing, onArrived: finishEntry } : undefined}
+          // 场景稳下来之前不露出画布，避免先闪一下浅蓝天空。
+          reveal={sceneSettled}
           counterEntry={
             !gate && counterPhase !== "idle"
               ? {
@@ -626,20 +934,14 @@ export function TwinShowcasePage() {
               : undefined
           }
         />
-      ) : (
-        <div className="twin-no-webgl">
-          <CircleAlert size={30} />
-          <strong>当前设备未启用 WebGL</strong>
-          <p>请在浏览器设置中开启硬件加速，或使用支持 WebGL2 的浏览器访问数字孪生网点。</p>
-        </div>
-      )}
+      ) : null}
       <div className="twin-grain" aria-hidden="true" />
       <div className="twin-vignette" aria-hidden="true" />
 
       {gate ? (
         <>
           <div className="gate-scene-shade" aria-hidden="true" />
-          {!user ? <GateLoginCard departing={departing} onDepart={handleDepart} /> : null}
+          {!user ? <GateLoginCard departing={departing} /> : null}
         </>
       ) : null}
 
@@ -647,28 +949,44 @@ export function TwinShowcasePage() {
         <>
       <header className="twin-topbar">
         <div className="twin-title">
-          <span className="twin-title-mark">
-            <BrandLogo size={20} />
-          </span>
           <div>
             <strong>数字孪生网点</strong>
             <span>DIGITAL TWIN BRANCH · 学生实习现场</span>
           </div>
         </div>
         <div className="twin-top-actions">
-          <span className="twin-asset-chip" title="实训中">
+          <span
+            className="twin-asset-chip"
+            title={
+              myHandoffs.length
+                ? "有业务办结后需要换岗接力：下一位办理该业务的客户到柜时，办理台会出现传票箱"
+                : "实训中"
+            }
+          >
             <i className="twin-live-dot" aria-hidden="true" />
-            {pendingHandoffs.length ? `待接力 ${pendingHandoffs.length} 单` : `已完成 ${doneNodes}/${totalNodes} 节点`}
+            {myHandoffs.length ? `待接力 ${myHandoffs.length} 单` : `已完成 ${doneNodes}/${totalNodes} 节点`}
           </span>
           {currentRole ? (
             <span className="twin-asset-chip" title="当前岗位身份">
               岗位 {currentRole}
             </span>
           ) : null}
+          <button className="twin-ghost" onClick={() => setModeDialogOpen(true)}>
+            仿真模式 · 切换
+          </button>
+          <button className="twin-ghost" onClick={() => setGuideOpen(true)}>
+            新手引导
+          </button>
           <button className="twin-ghost" onClick={openRolePicker}>
             换岗
           </button>
-          {user?.role === "teacher" || user?.role === "admin" ? (
+          <button className="twin-ghost" onClick={() => navigate("/training/reinforce")}>
+            错题强化
+          </button>
+          <button className="twin-ghost" onClick={() => navigate("/training/report")}>
+            成绩与复盘
+          </button>
+          {isStaff ? (
             <button className="twin-ghost" onClick={() => navigate("/teacher")}>
               进入教学工作台
             </button>
@@ -683,7 +1001,6 @@ export function TwinShowcasePage() {
               setCounterPhase("idle");
               setScreenAnchor(null);
               setPresetId("overview");
-              setPanelOpen(true);
               void logout().then(() => navigate("/login", { replace: true }));
             }}
           >
@@ -692,222 +1009,64 @@ export function TwinShowcasePage() {
         </div>
       </header>
 
-      {panelOpen ? (
-        <aside className="twin-info twin-intern">
-          <button className="twin-collapse" onClick={() => setPanelOpen(false)} aria-label="收起实习看板">
-            <ChevronLeft size={15} />
-          </button>
-          <span className="twin-eyebrow">INTERNSHIP · 实习看板</span>
-
-          <div className="intern-profile">
-            <span className="intern-avatar">{internName.slice(0, 1)}</span>
-            <div>
-              <div className="intern-name-row">
-                <h1>{internName}</h1>
-                <span className="intern-role">{internRank}</span>
-              </div>
-              <p>{internClass} · 数字银行实习生</p>
-            </div>
-          </div>
-
-          <div className="intern-score-row">
-            <div className="intern-score">
-              <strong>{internScore}</strong>
-              <span>/ 100</span>
-              <em>课程总评 · {grade}</em>
-            </div>
-            <button className="twin-ghost" onClick={refreshTraining} title="刷新实训数据">
-              <RefreshCw size={13} />
-            </button>
-          </div>
-
-          <div className="intern-track" aria-label="实习晋升进度">
-            <div className="intern-track-bar">
-              <span style={{ width: `${internScore}%` }} />
-              {[60, 85, 100].map((value) => (
-                <i
-                  key={value}
-                  className={internScore >= value ? "is-done" : ""}
-                  style={{ left: `${value}%` }}
-                />
-              ))}
-            </div>
-            <div className="intern-track-labels">
-              {internStages.map((stage) => (
-                <span
-                  key={stage.score}
-                  className={internScore >= stage.score ? "is-done" : ""}
-                  style={{ left: `${stage.score}%` }}
-                >
-                  <b>{stage.score}</b>
-                  {stage.label}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div className="intern-entries">
-            <div className="intern-section-head">
-              <span>四大实训 · 点击工位入场</span>
-              <em>{moduleRows.filter((item) => item.enabled).length} 个开放</em>
-            </div>
-            <div className="intern-entry-grid">
-              {moduleRows.map((module) => (
-                <button
-                  key={module.key}
-                  className={`intern-entry ${module.status === "handoff" ? "is-handoff" : ""}`}
-                  disabled={!module.enabled}
-                  title={
-                    module.enabled
-                      ? `${module.label}（${module.role}）· 完成度 ${module.percent}% · 模块得分 ${module.score}`
-                      : `${module.label}：教师尚未对本班开放`
-                  }
-                  onClick={() => startModuleEntry(module.key)}
-                >
-                  <span className="intern-entry-label">
-                    <span>
-                      {module.label}
-                      <em>{module.enabled ? module.note : "未开放"}</em>
-                    </span>
-                    {module.enabled ? <ArrowRight size={10} /> : null}
-                  </span>
-                  <strong>{module.score}</strong>
-                  <div className="intern-entry-bar">
-                    <i style={{ width: `${module.percent}%` }} />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {pendingHandoffs.length ? (
-            <div className="intern-handoffs">
-              <div className="intern-section-head">
-                <span>岗位接力 · 待确认接手</span>
-                <em>{pendingHandoffs.length} 单</em>
-              </div>
-              {pendingHandoffs.slice(0, 3).map((handoff) => {
-                const mine = handoff.userKey === user?.id;
-                const canDecide = !mine || user?.role !== "student";
-                const canSwitch = mine && handoffMode === "switch";
-                return (
-                  <div className="intern-handoff" key={handoff.id}>
-                    <div>
-                      <b>
-                        {handoff.studentName} · {handoff.fromRole || "上一岗位"} → {handoff.toRole}
-                      </b>
-                      <small>
-                        {handoff.kind === "review" ? "复核 / 授权" : "换岗"} · 节点 {handoff.nodeIndex + 1}
-                      </small>
-                    </div>
-                    {canSwitch ? (
-                      <span className="intern-handoff-actions">
-                        <button
-                          onClick={() => {
-                            setRoleError("");
-                            setRolePicker({
-                              moduleKey: handoff.moduleKey,
-                              projectId: handoff.projectId,
-                              nodeIndex: handoff.nodeIndex,
-                              caseNo: handoff.caseNo,
-                              handoff,
-                            });
-                          }}
-                          disabled={handoffBusy === handoff.id}
-                        >
-                          换岗接手
-                        </button>
-                      </span>
-                    ) : canDecide ? (
-                      <span className="intern-handoff-actions">
-                        <button
-                          onClick={() => void decideHandoff(handoff, "approve")}
-                          disabled={handoffBusy === handoff.id}
-                        >
-                          接手
-                        </button>
-                        <button
-                          className="is-ghost"
-                          onClick={() => void decideHandoff(handoff, "reject")}
-                          disabled={handoffBusy === handoff.id}
-                        >
-                          退回
-                        </button>
-                      </span>
-                    ) : (
-                      <button className="intern-handoff-go" onClick={() => startModuleEntry(handoff.moduleKey)}>
-                        去办理
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-              {peerHandoffs.length ? (
-                <p className="intern-handoff-tip">同学发起接力时，可在此以「{user?.role === "student" ? "复核岗" : "教师"}」身份确认接手。</p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="intern-stats">
-            <div>
-              <span>完成节点</span>
-              <strong>
-                {doneNodes}
-                <small>/{totalNodes}</small>
-              </strong>
-            </div>
-            <div>
-              <span>实训项目</span>
-              <strong>
-                {doneProjects}
-                <small>/{totalProjects}</small>
-              </strong>
-            </div>
-            <div>
-              <span>待接力</span>
-              <strong>
-                {pendingHandoffs.length}
-                <small>单</small>
-              </strong>
-            </div>
-          </div>
-        </aside>
-      ) : (
-        <button className="twin-info-collapsed" onClick={() => setPanelOpen(true)}>
-          <GraduationCap size={16} />
-          <span>
-            <strong>实习看板</strong>
-            <small>{internName} · {internRank} · {internScore} 分</small>
-          </span>
-          <ChevronRight size={15} />
-        </button>
-      )}
-
       <nav className="twin-presets" aria-label="机位预设">
-        <span className="twin-eyebrow">CAMERA</span>
-        {cameraPresets.map((item) => (
-          <button
-            key={item.id}
-            className={presetId === item.id ? "is-active" : ""}
-            onClick={() => {
-              setPresetId(item.id);
-              setCounterPhase("idle");
-            }}
-          >
-            <Camera size={14} />
-            <span>
+        <span className="twin-eyebrow">CAMERA · 机位</span>
+        <div className="twin-preset-row">
+          {cameraPresets.map((item) => (
+            <button
+              key={item.id}
+              className={presetId === item.id ? "is-active" : ""}
+              title={`${item.label} · ${item.english}`}
+              onClick={() => {
+                setPresetId(item.id);
+                setCounterPhase("idle");
+              }}
+            >
+              <Camera size={13} />
               <strong>{item.label}</strong>
-              <small>{item.english}</small>
-            </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`twin-preset-more ${cameraToolsOpen ? "is-open" : ""}`}
+            onClick={() => setCameraToolsOpen((open) => !open)}
+            aria-expanded={cameraToolsOpen}
+            title="镜头微调：方向键与滚轮的同款操作"
+          >
+            视角微调
           </button>
-        ))}
-        <p className="twin-preset-hint">拖拽旋转 · 滚轮缩放</p>
+        </div>
+        {cameraToolsOpen ? (
+          <div className="twin-camera-panel">
+            <p className="twin-preset-hint">拖拽旋转 · 滚轮缩放 · 方向键旋转 · +/- 缩放</p>
+            <div className="twin-camera-keys" role="group" aria-label="镜头控制">
+              <button type="button" onClick={() => cameraAction("left")} aria-label="向左旋转">
+                左转
+              </button>
+              <button type="button" onClick={() => cameraAction("right")} aria-label="向右旋转">
+                右转
+              </button>
+              <button type="button" onClick={() => cameraAction("up")} aria-label="抬高视角">
+                抬高
+              </button>
+              <button type="button" onClick={() => cameraAction("down")} aria-label="压低视角">
+                压低
+              </button>
+              <button type="button" onClick={() => cameraAction("zoomIn")} aria-label="拉近镜头">
+                拉近
+              </button>
+              <button type="button" onClick={() => cameraAction("zoomOut")} aria-label="拉远镜头">
+                拉远
+              </button>
+            </div>
+          </div>
+        ) : null}
       </nav>
 
       <footer className="twin-footer">
         <span>{preset.label} · {preset.english}</span>
         <span className="twin-footer-tip">
-          学生实习现场 · 数字孪生网点 · 当前职位 {internRank}
+          {mode === "simulation" ? "仿真模式 · " : ""}3D 数字孪生网点 · 当前职位 {rank}
         </span>
       </footer>
 
@@ -950,33 +1109,146 @@ export function TwinShowcasePage() {
           moduleKey={entryModule}
           moduleLabel={entryLabel}
           deepLink={
-            theaterTarget && theaterTarget.moduleKey === entryModule
-              ? { projectId: theaterTarget.projectId, nodeIndex: theaterTarget.nodeIndex }
+            terminalTarget && terminalTarget.moduleKey === entryModule
+              ? { projectId: terminalTarget.projectId, nodeIndex: terminalTarget.nodeIndex }
               : null
           }
         />
       ) : null}
 
-      <TwinLoading visible={!firstFrame && !hudIn} />
-      {notice ? <div className="twin-notice">{notice}</div> : null}
-
-      {counterPhase === "idle" || counterPhase === "hold" ? (
-        <TheaterHud
-          step={theaterStep}
-          queue={queue}
-          serving={serving}
-          documents={documents}
-          docsReady={docsReady}
-          activeDocKey={activeDocKey}
-          tray={tray}
-          onCall={callNext}
-          onPickDocument={pickDocument}
-          onDocAction={docAction}
-          onEnterTerminal={enterTerminal}
-          onTray={trayClick}
-          onFinish={finishServing}
+      {mode === "simulation" && counterPhase === "screen" && simulation.phase === "open" ? (
+        <SimulationTerminalBar
+          clockLabel={simulation.clockLabel}
+          running={simulation.running}
+          serving={simulation.serving}
+          nodeDone={simulation.nodeDone}
+          trapHint={simulation.trapHint}
+          latest={simulation.events[0] ?? null}
+          onPause={simulation.togglePause}
+          onSoothe={simulation.soothe}
+          onReport={simulation.report}
         />
       ) : null}
+
+      {notice ? <div className="twin-notice">{notice}</div> : null}
+
+      {counterPhase === "idle" || counterPhase === "hold" ? <TheaterHud {...hudProps} /> : null}
+
+      {simHud ? (
+        <SimulationHud
+          phase={simulation.phase}
+          clockLabel={simulation.clockLabel}
+          running={simulation.running}
+          speed={simulation.speed}
+          mode={simulation.mode}
+          examRuns={scoresQuery.data?.composition?.examRuns ?? 0}
+          roles={simulation.roles}
+          role={simulation.role}
+          events={simulation.events}
+          serving={simulation.serving}
+          nodeDone={simulation.nodeDone}
+          trapHint={simulation.trapHint}
+          metrics={simulation.metrics}
+          plan={simulation.plan}
+          snapshots={simulation.snapshots}
+          frozen={classroom?.frozen ?? false}
+          broadcast={classroom?.broadcast?.message ?? null}
+          onSpeed={simulation.setSpeed}
+          onMode={simulation.setMode}
+          onRole={simulation.setRole}
+          onStart={simulation.startDay}
+          onPause={simulation.togglePause}
+          onDebrief={simulation.toDebrief}
+          onRestart={() => {
+            // 新的一天另起存档：不能续写上一场已结算的营业日。
+            runIdRef.current = "";
+            simulation.restart();
+          }}
+          onSoothe={simulation.soothe}
+          onReport={simulation.report}
+          onRestore={simulation.restore}
+          onOpenNode={(link) => {
+            // 离开 3D 前先存档：营业日暂停并保存，回来可以接着做。
+            simulation.saveNow();
+            navigate(`/training/${link.moduleKey}/${link.projectId}?node=${link.nodeIndex}`);
+          }}
+          onDiscard={discardRun}
+          onExit={() => chooseMode("teaching")}
+        />
+      ) : null}
+
+      <ModeSelectDialog
+        open={modeDialogOpen && !gate}
+        current={mode}
+        onChoose={(next) => chooseMode(next)}
+        // 还没选过模式时学生不允许 Esc / 遮罩关闭：关掉会停在没有仿真面板、叫号永久禁用的「死大厅」。
+        // 教师 / 管理员可以直接关掉（顶栏有「进入教学工作台」与「仿真模式 · 切换」），不会困在大厅里。
+        onClose={mode || isStaff ? () => setModeDialogOpen(false) : undefined}
+        onTeacherWorkbench={isStaff ? () => navigate("/teacher") : undefined}
+      />
+
+      {resumeOpen && resumeRun ? (
+        <div
+          className="sim-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="继续上次营业"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeResume();
+          }}
+        >
+          <div className="sim-panel" ref={resumePanelRef} tabIndex={-1}>
+            <span className="sim-eyebrow">RESUME · 断点续做</span>
+            <h2>上次还有一场没结算的营业</h2>
+            <p className="sim-lead">
+              {resumeRun.roleName} · {resumeRun.mode === "exam" ? "考核日" : "练习日"} · 营业至 {runClockLabel(resumeRun.clock)}。
+              继续会回到当时的现场；重新开始会丢弃这一天的全部进度，回到晨会重新排班。
+            </p>
+            <div className="sim-actions">
+              <button type="button" className="sim-primary" onClick={continueSavedRun}>
+                继续上次营业
+              </button>
+              {resumeRun.mode === "exam" ? (
+                <button
+                  type="button"
+                  className="sim-ghost"
+                  onClick={() => setResumeHelp((open) => !open)}
+                  aria-expanded={resumeHelp}
+                >
+                  联系指导教师
+                </button>
+              ) : (
+                <button type="button" className="sim-ghost" onClick={discardRun} disabled={discarding}>
+                  {discarding ? "正在放弃本次营业…" : "重新开始"}
+                </button>
+              )}
+            </div>
+            {resumeRun.mode === "exam" ? (
+              <p className="sim-mode-hint">考核日不可放弃重开：请继续本场营业并完成结算。</p>
+            ) : null}
+            {resumeRun.mode === "exam" && resumeHelp ? (
+              <p className="sim-mode-hint">
+                存档异常、无法继续时，请把账号与本场考核的开始时间告知指导教师，由教师在「课堂控制」解除冻结或重置本场考核存档。
+                考核日不可放弃重开，本场仍计入 3 次考核额度。
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <SimulationGuidePrompt
+        open={guidePromptOpen}
+        onAccept={() => {
+          setGuidePromptOpen(false);
+          setGuideOpen(true);
+        }}
+        onDecline={(never) => {
+          setGuidePromptOpen(false);
+          if (never) rememberGuideDismissed(user?.id);
+        }}
+      />
+
+      <SimulationGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
 
       <RolePickerDialog
         open={Boolean(rolePicker)}
@@ -1013,21 +1285,30 @@ function CounterWorkbenchScreen({
   deepLink?: { projectId: number; nodeIndex: number } | null;
 }) {
   const [loadedModules, setLoadedModules] = useState<Record<string, boolean>>({});
-  // 预加载串行排队：首个页面加载完成后再追加下一个，避免多个页面同时初始化拖死主线程。
-  const [preloadKeys, setPreloadKeys] = useState<Array<"counter" | "pay" | "credit" | "itl">>(["counter"]);
+  // 终端页面只保留当前模块：每多一个 iframe 就是一份完整的实训应用（实测整页 JS 堆约 1.2GB），
+  // 首次进入终端才创建，切换模块时旧页面销毁、新页面加载。
+  const [entered, setEntered] = useState(false);
   const ready = loadedModules[moduleKey] ?? false;
   const monitorRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLElement>(null);
   const leavingRef = useRef(false);
+
+  // 收起时整层不可聚焦：常驻预加载的 iframe 会抢走弹窗焦点，Esc 也会被 iframe 吞掉。
+  // 用 layout effect 赶在 iframe 文档加载之前就置上，否则慢机器上焦点已经被抢走。
+  useLayoutEffect(() => {
+    const layer = layerRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (layer) layer.inert = !active;
+  }, [active]);
 
   // 常驻预加载：进入时重置离场标记，避免第二次进入无法触发退出动画。
   useEffect(() => {
     if (active) leavingRef.current = false;
   }, [active]);
 
-  // 当前选中的模块必须优先加载。
+  // 首次进入终端才开始加载：进入前不建 iframe。
   useEffect(() => {
-    setPreloadKeys((current) => (current.includes(moduleKey) ? current : [...current, moduleKey]));
-  }, [moduleKey]);
+    if (active) setEntered(true);
+  }, [active]);
 
   // 以 3D 笔记本屏幕的投影矩形为起点，做一次“屏幕迎面展开”的过场。
   useLayoutEffect(() => {
@@ -1074,6 +1355,7 @@ function CounterWorkbenchScreen({
 
   return (
     <section
+      ref={layerRef}
       className={`twin-screen-layer ${active ? "" : "is-hidden"}`}
       aria-label={`${moduleLabel}实训选择`}
       aria-hidden={!active}
@@ -1105,26 +1387,15 @@ function CounterWorkbenchScreen({
                 正在唤醒柜员终端与工作台…
               </div>
             )}
-            {preloadKeys.map((key) => (
+            {entered ? (
               <iframe
-                key={key}
-                src={
-                  key === moduleKey && deepLink
-                    ? `/training/${key}/${deepLink.projectId}?node=${deepLink.nodeIndex}`
-                    : `/training/${key}`
-                }
-                title={key === moduleKey ? `${moduleLabel}实训选择` : "实训选择预加载"}
-                className={key === moduleKey ? "is-active" : ""}
-                onLoad={() => {
-                  setLoadedModules((current) => ({ ...current, [key]: true }));
-                  setPreloadKeys((current) => {
-                    if (current.length >= 4) return current;
-                    const next = (["counter", "pay", "credit", "itl"] as const).find((item) => !current.includes(item));
-                    return next ? [...current, next] : current;
-                  });
-                }}
+                key={moduleKey}
+                src={deepLink ? `/training/${moduleKey}/${deepLink.projectId}?node=${deepLink.nodeIndex}` : `/training/${moduleKey}`}
+                title={`${moduleLabel}实训选择`}
+                className="is-active"
+                onLoad={() => setLoadedModules((current) => ({ ...current, [moduleKey]: true }))}
               />
-            ))}
+            ) : null}
             <span className="twin-monitor-glare" aria-hidden="true" />
           </div>
           <div className="twin-monitor-chin">
@@ -1142,5 +1413,68 @@ function CounterWorkbenchScreen({
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * 终端期浮条：进入柜员终端后顶栏与事件流都被 3D 显示器盖住，
+ * 暂停 / 安抚 / 上报异常 / 事件流摘要浮在显示器之上；外层不拦截指针，只有浮条本身可点。
+ */
+function SimulationTerminalBar({
+  clockLabel,
+  running,
+  serving,
+  nodeDone,
+  trapHint,
+  latest,
+  onPause,
+  onSoothe,
+  onReport,
+}: {
+  clockLabel: string;
+  running: boolean;
+  serving: SimCustomer | null;
+  nodeDone: boolean;
+  trapHint: string | null;
+  latest: SimEvent | null;
+  onPause: () => void;
+  onSoothe: () => void;
+  onReport: () => void;
+}) {
+  return (
+    <div className="sim-terminal-layer">
+      <div className="sim-terminal-bar">
+        <span className="sim-clock">
+          <Clock size={14} />
+          {clockLabel}
+        </span>
+        <button type="button" className="sim-mini" onClick={onPause}>
+          {running ? <Pause size={13} /> : <Play size={13} />}
+          {running ? "暂停" : "继续"}
+        </button>
+        {serving ? (
+          <>
+            <span className="sim-terminal-serving">
+              <b>{serving.ticket}</b>
+              {serving.name}
+              <em className={nodeDone ? "is-ok" : "is-pending"}>{nodeDone ? "判分通过" : "判分未通过"}</em>
+            </span>
+            <button type="button" className="sim-mini" onClick={onSoothe} title="安抚客户：情绪回升，占用 4 分钟营业时间">
+              <HeartHandshake size={13} />
+              安抚
+            </button>
+            {trapHint ? (
+              <button type="button" className="sim-mini is-alert" onClick={onReport}>
+                <ShieldAlert size={13} />
+                上报异常
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        <span className="sim-terminal-event" title={latest ? `${latest.title}${latest.detail ? ` · ${latest.detail}` : ""}` : ""}>
+          {latest ? `事件流：${latest.title}` : "事件流暂无记录"}
+        </span>
+      </div>
+    </div>
   );
 }

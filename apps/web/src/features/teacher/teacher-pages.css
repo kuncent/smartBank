@@ -1,0 +1,1256 @@
+/* 教师端 v9 共用基元（五个教师页共用，由 teacher-shared.tsx 引入），
+   以及总览 / 学情 / 复盘的页面样式。判分明细与抽屉、弹层一起挂在 body 上，仍走 global.css 的弹层样式。 */
+
+/* ---------- 共用：页头、状态、空态、卡头补充件、状态坞 ---------- */
+
+.t9-page,
+.teacher-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.t9-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 2px 4px 0;
+}
+
+.t9-head h1 {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+}
+
+.t9-head p {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--v9-ink-2);
+}
+
+.t9-eyebrow {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--v9-ink-3);
+}
+
+.t9-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 面包屑：与页头眉标同一套小标题观感，上级可点、当前页不可点。 */
+.t9-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--v9-ink-3);
+}
+
+.t9-crumb span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t9-crumb i {
+  font-style: normal;
+  color: var(--v9-ink-3);
+  opacity: 0.55;
+}
+
+.t9-crumb a {
+  color: var(--v9-teal-3);
+  text-decoration: none;
+}
+
+.t9-crumb a:hover,
+.t9-crumb a:focus-visible {
+  text-decoration: underline;
+}
+
+.t9-crumb strong {
+  font-weight: 700;
+  color: var(--v9-ink-2);
+}
+
+/* 加载中：与「没有数据」「加载失败」分开，不退化成空态。 */
+.t9-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 320px;
+  color: var(--v9-ink-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.t9-error {
+  display: grid;
+  place-items: center;
+  min-height: 260px;
+}
+
+.t9-error .v9-alert {
+  max-width: 720px;
+}
+
+.v9-alert.is-ok {
+  background: #dcf5ea;
+  color: #2a9d74;
+}
+
+.t9-hd-sub {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--v9-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t9-hd-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.t9-more {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v9-teal-3);
+  white-space: nowrap;
+}
+
+.t9-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 卡住的学生进度条换成警示色：与状态药丸一起保留「卡住」信号。 */
+.t9-bar.is-warn i {
+  background: linear-gradient(90deg, #f7cf6a, #f0b429);
+}
+
+/* ---------- Toast：保存回执与撤销（右下角浮层，挂在 body 上，不压底部药丸与导航） ---------- */
+.t9-toasts {
+  position: fixed;
+  right: 28px;
+  bottom: 104px;
+  /* 高于抽屉（100）与弹层（110）遮罩：回执在弹层里操作完就要看得见，不能被模糊压在后面。 */
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.t9-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 12px 12px 12px 18px;
+  color: #fff;
+  border-radius: 16px;
+  background: #0b2a44;
+  box-shadow: 0 12px 32px rgba(6, 19, 31, 0.28);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+.t9-toast.is-error {
+  background: #b3261e;
+}
+
+.t9-toast-act {
+  flex: none;
+  padding: 4px 12px;
+  color: #9fe8ff;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.t9-toast-act:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.t9-toast-x {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.72);
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.t9-toast-x:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 总览 ---------- */
+
+/* 七张指标卡：四列两行，两张成绩口径卡相邻落在同一行，卡片不被挤窄。 */
+.teacher-page .v9-kpis.t9-kpis {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+/* 窄一档：左右内边距收紧，指标名与口径标签放不下时换行，不省略口径。 */
+@media (max-width: 1400px) {
+  .teacher-page .v9-kpis.t9-kpis .v9-kpi {
+    padding: 10px 16px;
+    gap: 10px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-lab {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .teacher-page .v9-kpis.t9-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .teacher-page .v9-kpis.t9-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 学生进度整行在上；图表与模块完成情况并排在下，各自按内容定高，不互相拉出空白。 */
+.teacher-page .teacher-main-grid {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.teacher-page .review-layout {
+  gap: 16px;
+  align-items: start;
+}
+
+.teacher-page .teacher-student-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+/* 整行可点：按钮默认外观全部去掉，行本身是一枚圆角条目。 */
+.teacher-page button.teacher-student-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background 0.3s, transform 0.45s var(--v9-ease);
+}
+
+.teacher-page button.teacher-student-row:hover {
+  background: #f2f8fd;
+  transform: translateX(3px);
+}
+
+/* 整行宽度下进度条不拉满：太长的轨道读不出比例。 */
+.teacher-page .teacher-student-row .v9-bar {
+  max-width: 460px;
+}
+
+.teacher-page .student-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.teacher-page .student-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.teacher-page .student-row-main > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.teacher-page .student-row-main strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.teacher-page .student-row-main span {
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+.teacher-page .student-row-score {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.teacher-page .student-row-score strong {
+  font-family: var(--v9-num);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.teacher-page .student-row-score span {
+  font-size: 11px;
+  color: var(--v9-ink-3);
+}
+
+/* 模块完成情况 / 共性差错：保持一行一条的密度，不拆成大卡片。 */
+.t9-issue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--v9-line-2);
+}
+
+.t9-issue:last-child {
+  border-bottom: 0;
+}
+
+/* 共性差错整行展示：两列排满，避免每条右边空一大截。 */
+.t9-issues {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+
+.t9-issue strong {
+  flex: none;
+  width: 150px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t9-issue p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: var(--v9-ink-3);
+}
+
+.t9-issue .v9-bar {
+  flex: none;
+  width: 140px;
+}
+
+/* ---------- 班级学情 ---------- */
+
+.t9-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.teacher-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.teacher-class-filter {
+  height: 36px;
+  padding: 0 14px;
+  color: var(--v9-ink-2);
+  border: 0;
+  border-radius: 18px;
+  background: #eef4fa;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.t9-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #eef4fa;
+}
+
+.t9-tabs button {
+  height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v9-ink-2);
+  transition: background 0.3s, color 0.3s, box-shadow 0.3s;
+}
+
+.t9-tabs button:hover {
+  color: var(--v9-teal-3);
+}
+
+.t9-tabs button.is-active {
+  background: #fff;
+  color: var(--v9-teal-3);
+  box-shadow: 0 6px 14px -8px rgba(12, 29, 48, 0.4);
+}
+
+/* 宽表在卡片内部横向滚动：出血量跟着卡片当前档位的内边距走（矮屏档是 20 / 14px）。
+   写死 -22px / -18px 时，矮屏档的表格会比卡片多出 2px，.v9-content 就带上 2px 横向溢出。 */
+.t9-table-wrap {
+  margin: 0 calc(-1 * var(--v9-card-px, 22px)) calc(-1 * var(--v9-card-pb, 18px));
+  overflow-x: auto;
+}
+
+/* 课堂控制页的表格出血写在 classroom.css 里（-22px 写死）：只覆盖左右两侧，下边距仍由那边决定。 */
+.tc-page .v9-card .tc-table-wrap {
+  margin-left: calc(-1 * var(--v9-card-px, 22px));
+  margin-right: calc(-1 * var(--v9-card-px, 22px));
+}
+
+/* 成绩口径常驻说明：压在表格上方的一行副标题，不再只靠表头悬停。 */
+.t9-table-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--v9-ink-3);
+}
+
+/* 带分页条时表格不再吃掉卡片下内边距，分页条才有落脚处。 */
+.t9-table-wrap.is-paged {
+  margin-bottom: 0;
+}
+
+.t9-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--v9-ink-2);
+}
+
+.t9-pager-total b {
+  font-family: var(--v9-num);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.t9-pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v9-ink-3);
+}
+
+.t9-pager-size select {
+  height: 32px;
+  padding: 0 10px;
+  color: var(--v9-ink-2);
+  border: 0;
+  border-radius: 16px;
+  background: #eef4fa;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.t9-pager-buttons {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.t9-pager-page {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--v9-ink-2);
+  border: 0;
+  border-radius: 16px;
+  background: #eef4fa;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.t9-pager-page:hover:not(:disabled) {
+  color: var(--v9-teal-3);
+}
+
+.t9-pager-page.is-active {
+  background: var(--v9-teal-3);
+  color: #fff;
+}
+
+.t9-pager-page:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.t9-pager-gap {
+  padding: 0 2px;
+  color: var(--v9-ink-3);
+}
+
+/* 排序表头按钮：热区至少 24px 高，鼠标与触屏都点得准。 */
+.teacher-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.teacher-sort.is-active {
+  color: var(--v9-teal-3);
+  font-weight: 700;
+}
+
+/* 学情表首列固定：横向滚动时学生姓名始终可见。 */
+.teacher-table th:first-child,
+.teacher-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #fff;
+}
+
+.teacher-table thead th:first-child {
+  z-index: 3;
+  background: #fafbfd;
+}
+
+.teacher-table tbody tr:hover td:first-child {
+  background: #fcfcff;
+}
+
+.teacher-page .table-student {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.teacher-page .table-student > span {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  /* 与顶栏头像同一套品牌蓝渐变 + 白字，尺寸与圆角不动。 */
+  background: var(--v9-grad);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 抽屉里的学生头像同样换成品牌蓝渐变（抽屉挂在 body 上，选择器不能依赖 .teacher-page）。 */
+body .student-profile-hero > span:first-child {
+  background: var(--v9-grad);
+  color: #fff;
+}
+
+.teacher-page .table-student strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.teacher-page .table-student small {
+  display: block;
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+.t9-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 130px;
+}
+
+.t9-progress .v9-bar {
+  flex: 1;
+}
+
+.t9-progress > span {
+  width: 40px;
+  font-family: var(--v9-num);
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+.teacher-page .score-number {
+  font-family: var(--v9-num);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.teacher-status-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 评价复盘 ---------- */
+
+.teacher-page .review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.teacher-page .review-list article {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #f5f9fd;
+}
+
+.teacher-page .review-list article > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.teacher-page .review-list article > div > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.teacher-page .review-list h3 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.teacher-page .review-list p {
+  margin: 5px 0;
+  font-size: 13px;
+  color: var(--v9-ink-2);
+}
+
+.teacher-page .review-list article > div > span {
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+.teacher-page .review-priority {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-family: var(--v9-num);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--v9-grad);
+}
+
+.review-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 干预队列的筛选条：与学情页的筛选胶囊同一套观感，单独占一行不挤卡头。 */
+.t9-queue-bar {
+  margin-top: 10px;
+}
+
+.t9-advice p {
+  margin: 10px 0 14px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* 深色建议卡里的空态：图标与文案换成浅色，不能沿用白底卡片上的深色字。 */
+.teacher-page .t9-advice .empty-state {
+  min-height: 0;
+  padding: 10px 0 6px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.teacher-page .t9-advice .empty-icon {
+  color: #9fe8ff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.teacher-page .t9-advice .empty-state h3 {
+  color: #fff;
+}
+
+.teacher-page .t9-advice .empty-state p {
+  margin: 6px 0 0;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* ---------- 判分明细（学生抽屉与复盘弹窗共用，挂在 body 上） ---------- */
+
+.grading-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.grading-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  /* 项目多时不能把节点明细挤出抽屉：最多占三行左右，其余在区域内滚动。 */
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.grading-project {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  color: #4b5870;
+  border: 1px solid #e0e6ef;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  font-size: var(--font-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: 0.18s ease;
+}
+
+.grading-project strong {
+  color: #2b3850;
+  font-size: var(--font-xs);
+}
+
+.grading-project span {
+  color: var(--muted-2);
+}
+
+.grading-project:hover {
+  border-color: var(--primary-line);
+}
+
+.grading-project.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.grading-node {
+  padding: 12px 14px;
+  border: 1px solid #e6ebf3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.grading-node.is-idle {
+  padding: 9px 14px;
+  background: #fafbfd;
+}
+
+.grading-node header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.grading-node header strong {
+  color: #2b3850;
+  font-size: 13px;
+}
+
+.grading-node-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+.grading-table-wrap {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.grading-fields th,
+.grading-fields td {
+  white-space: normal;
+  vertical-align: top;
+}
+
+.grading-reason {
+  max-width: 320px;
+  line-height: 1.7;
+}
+
+.grading-quiz {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e6ebf3;
+}
+
+.grading-quiz-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
+
+.grading-quiz-head strong {
+  color: #2b3850;
+}
+
+.grading-question {
+  margin-bottom: 10px;
+  font-size: var(--font-xs);
+  line-height: 1.8;
+}
+
+.grading-question ul {
+  margin: 4px 0 0 20px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.grading-question li.is-correct {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.grading-question li.is-picked {
+  color: var(--danger);
+}
+
+.grading-mark {
+  display: inline-block;
+  margin-right: 6px;
+  font-weight: 700;
+}
+
+.grading-mark.is-ok {
+  color: var(--success);
+}
+
+.grading-mark.is-bad {
+  color: var(--danger);
+}
+
+.grading-modal {
+  width: min(1080px, 92vw);
+  max-width: 1080px;
+}
+
+/* ---------- 打印 ---------- */
+
+/* 打印页眉：屏幕上不占位。 */
+.teacher-print-head {
+  display: none;
+}
+
+@media print {
+  .teacher-print-head {
+    display: block !important;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 12px;
+  }
+
+  .teacher-print-head strong {
+    display: block;
+    font-size: 14px;
+  }
+
+  /* 外壳与操作控件不打印：去掉深色衬底与内边距，只留内容，与 global.css 的打印约定一致。 */
+  .v9-stage {
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .v9-panel {
+    padding: 0 !important;
+  }
+
+  .v9-panel-body,
+  .v9-topbar,
+  .v9-pills,
+  .v9-notch,
+  .v9-bump,
+  .v9-btn,
+  .v9-search,
+  .t9-tabs,
+  .t9-more,
+  .teacher-class-filter {
+    display: none !important;
+  }
+
+  /* 抽屉单独打印：抽屉打开时只打印页眉与学生档案（模块进度、驳回字段与教学反馈）。 */
+  .teacher-page.has-drawer > *:not(.teacher-print-head) {
+    display: none !important;
+  }
+
+  body .drawer-backdrop {
+    position: static;
+    display: block !important;
+    background: none;
+    backdrop-filter: none;
+  }
+
+  body .student-drawer {
+    width: auto;
+    height: auto;
+    box-shadow: none;
+    animation: none;
+  }
+
+  body .student-drawer .drawer-body {
+    overflow: visible;
+    padding: 12px 0;
+  }
+
+  body .student-drawer .drawer-footer,
+  body .student-drawer .drawer-header .icon-button {
+    display: none !important;
+  }
+}
+
+/* 窄屏收敛：收紧列宽、收起学号与最近活跃，1024 宽度下整表不再横向滚动。 */
+@media (max-width: 1180px) {
+  .teacher-page .teacher-main-grid,
+  .teacher-page .review-layout,
+  .t9-issues {
+    grid-template-columns: 1fr;
+  }
+
+  .teacher-table th,
+  .teacher-table td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .teacher-table .teacher-col-secondary,
+  .teacher-table .teacher-student-id {
+    display: none;
+  }
+
+  .teacher-table .t9-progress {
+    min-width: 80px;
+  }
+
+  .teacher-table .table-student > div {
+    min-width: 0;
+  }
+
+  .teacher-table .table-student small {
+    display: block;
+    max-width: 92px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .teacher-table .teacher-status-cell {
+    gap: 4px;
+  }
+}
+
+/* 学情表整行可点：点哪一格都打开该学生的抽屉（行尾的眼睛按钮仍是键盘入口）。 */
+.teacher-table tbody tr {
+  cursor: pointer;
+}
+
+/* 待接力单处理列表：左信息右操作，窄屏自动堆叠。 */
+.handoff-queue ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.handoff-queue li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(18, 56, 110, 0.04);
+  border: 1px solid rgba(18, 56, 110, 0.1);
+}
+
+.handoff-queue li > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.handoff-queue .handoff-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.handoff-queue .v9-muted {
+  font-size: 12px;
+  color: var(--v9-ink-3);
+}
+
+@media (max-width: 720px) {
+  .handoff-queue li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .handoff-queue .handoff-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* ---------- 矮屏（≤820px）：教师页首屏让给主内容 ----------
+   标题区、指标卡、班级卡与吸顶控制条一起收紧：进度表 / 掌握度矩阵在首屏就能看到。
+   只动排布与字号，数据与交互逻辑不动。 */
+@media (max-height: 820px) and (min-width: 1181px) {
+  .v9-content .teacher-page,
+  .v9-content .tc-page {
+    gap: 10px;
+  }
+
+  .t9-head {
+    gap: 6px 16px;
+    padding: 0;
+  }
+
+  .t9-head h1 {
+    font-size: 22px;
+    line-height: 1.2;
+  }
+
+  .t9-head p {
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .t9-eyebrow {
+    margin-bottom: 2px;
+  }
+
+  .t9-crumb {
+    margin-bottom: -4px;
+  }
+
+  /* 指标卡：说明行收起来（口径短标签仍在标题行），卡片从两行 86 / 65px 压到一行 46px。 */
+  .teacher-page .v9-kpis.t9-kpis {
+    gap: 10px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-kpi {
+    padding: 7px 14px;
+    gap: 10px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-nt {
+    display: none;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-tile {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-tile svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-lab {
+    font-size: 12px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-val b {
+    font-size: 20px;
+  }
+
+  /* 班级卡改横排：班名 · 人数 · 本节课状态一行读完，整排从 93px 压到 37px。 */
+  .tc-page .tc-classes {
+    gap: 8px;
+  }
+
+  .tc-page .tc-class {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 6px 12px;
+  }
+
+  .tc-page .tc-class-state {
+    margin-top: 0;
+  }
+
+  /* 吸顶控制条：上下各收 4px，广播框与按钮同步降一档。 */
+  .tc-page .tc-control-bar {
+    gap: 8px;
+    padding: 6px 12px;
+  }
+
+  .tc-page .tc-control-bar .tc-broadcast {
+    padding: 4px 4px 4px 12px;
+  }
+
+  .tc-page .tc-broadcast input {
+    height: 28px;
+  }
+
+  .tc-page .tc-state,
+  .tc-page .tc-select {
+    height: 30px;
+  }
+
+  .tc-page .tc-control-bar .v9-btn.is-sm {
+    height: 30px;
+    padding: 0 12px;
+  }
+
+  /* 矩阵卡：卡头瓦片与说明文字再收一点，表格能多露一行。 */
+  .tc-page .v9-hd .v9-tile {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+  }
+
+  .tc-page .tc-desc {
+    margin: 4px 0 10px;
+  }
+}
+
+/* ---------- 矮屏第二档（≤700px）：13 寸本缩放后的视口，再收一档 ---------- */
+@media (max-height: 700px) and (min-width: 1181px) {
+  .v9-content .teacher-page,
+  .v9-content .tc-page {
+    gap: 8px;
+  }
+
+  .t9-head h1 {
+    font-size: 20px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-kpi {
+    padding: 5px 12px;
+  }
+
+  .teacher-page .v9-kpis.t9-kpis .v9-tile {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+
+  .tc-page .tc-control-bar {
+    padding: 4px 10px;
+  }
+}
+
+/* 三套案例开放开关：教学案例恒开（按钮禁用但保持「已开放」样式），未选班级时其余开关不可点。 */
+.tp-case[disabled] {
+  cursor: not-allowed;
+}
+
+.tp-case.is-active[disabled] {
+  cursor: default;
+}
+
+.tp-case.is-active[disabled]:hover {
+  background: #e8f3fb;
+}
+
+/* 「启用三套案例」的固定说明：中性灰，不占用混合态提示的橙色。 */
+.tp-open-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--v9-ink-3);
+}
+

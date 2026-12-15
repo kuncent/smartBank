@@ -4,8 +4,8 @@ import { RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
 import { stationOf, twinAssets } from "../../twin-assets";
 import { createModuleScreenTexture, drawModuleScreen } from "../screens";
-import { customerRigLooks, PersonBoundary, RiggedPerson, staffLooks } from "../people";
-import type { RiggedLook } from "../people";
+import { customerRigLooks, PersonBoundary, RiggedPerson, type HandRest, type Posture } from "../people";
+import { staffLooks, type RiggedLook } from "../../roles";
 import type { Props } from "./types";
 import { moduleScreenInput } from "./station-screen";
 import { AssetModel } from "./asset";
@@ -439,6 +439,9 @@ export function ScenePerson({
   look,
   fallback,
   seatHeight,
+  posture,
+  rest,
+  gaze,
 }: {
   pose: "seated" | "standing";
   position: [number, number, number];
@@ -446,15 +449,36 @@ export function ScenePerson({
   look: RiggedLook;
   fallback: PersonLook;
   seatHeight?: number;
+  posture?: Posture;
+  rest?: HandRest;
+  gaze?: [number, number, number];
 }) {
   return (
     <PersonBoundary fallback={<BankPerson pose={pose} position={position} rotation={rotation} look={fallback} />}>
       <Suspense fallback={<BankPerson pose={pose} position={position} rotation={rotation} look={fallback} />}>
-        <RiggedPerson pose={pose} position={position} rotation={rotation} look={look} seatHeight={seatHeight} />
+        <RiggedPerson
+          pose={pose}
+          position={position}
+          rotation={rotation}
+          look={look}
+          seatHeight={seatHeight}
+          posture={posture}
+          rest={rest}
+          gaze={gaze}
+        />
       </Suspense>
     </PersonBoundary>
   );
 }
+
+/**
+ * 办公桌台面高度：AssetModel 按目标尺寸取最小比例缩放，桌子宽度（1.65 m）先到上限，
+ * 所以实际台面是 0.65 m 而不是目标里的 0.78 m——柜员双手搭放的高度以实测为准。
+ */
+export const DESK_TOP = 0.65;
+/** 柜员座位相对柜台的偏移（柜员在桌子右后方，客户在桌子正前方）。 */
+export const TELLER_SEAT = [0.42, 0, -0.75] as const;
+export const CUSTOMER_SEAT = [0, 0, 0.88] as const;
 
 export function TellerZone({
   shadows,
@@ -510,18 +534,23 @@ export function TellerZone({
           <CounterChair position={[0.42, 0, -0.78]} />
           <ScenePerson
             pose="seated"
-            position={[0.42, 0, -0.75]}
+            position={[...TELLER_SEAT]}
             look={[staffLooks.tellerA, staffLooks.tellerB, staffLooks.tellerC][index % 3]}
             fallback={tellerLooks[index % tellerLooks.length]}
+            posture="desk"
+            rest={{ height: DESK_TOP + 0.08, reach: 0.38 }}
+            gaze={[x, 1.15, -4.3]}
           />
           {index === 0 && !hideDeskCustomer ? (
             <>
               <ScenePerson
                 pose="seated"
-                position={[0, 0, 0.88]}
+                position={[...CUSTOMER_SEAT]}
                 rotation={[0, Math.PI, 0]}
                 look={customerRigLooks.desk}
                 fallback={customerLooks[0]}
+                posture="desk"
+                gaze={[x + TELLER_SEAT[0], 1.2, -5.85]}
               />
               {/* 桌面放着客户填写中的开户申请表。 */}
               <mesh position={[0.05, 0.652, 0.3]} rotation={[-Math.PI / 2, 0, 0.08]} castShadow>
@@ -549,17 +578,8 @@ export function TellerZone({
               </mesh>
             </group>
           ) : null}
-          <mesh position={[0, 2.45, 0.75]}>
-            <boxGeometry args={[1.15, 0.9, 0.04]} />
-            <meshBasicMaterial color="#cfe4f5" toneMapped={false} />
-          </mesh>
         </group>
       ))}
-      <mesh position={[8, 3.9, -5.1]}>
-        <boxGeometry args={[7, 0.06, 0.12]} />
-        <meshBasicMaterial color="#eaf4ff" toneMapped={false} />
-      </mesh>
-      <AssetModel asset={twinAssets.shelf} position={[11.35, 0, -5.2]} rotation={[0, -Math.PI / 2, 0]} shadows={shadows} />
     </group>
   );
 }

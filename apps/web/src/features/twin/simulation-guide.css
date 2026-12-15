@@ -1,0 +1,974 @@
+/* 仿真模式新手引导：二次确认 + 步骤型引导（步骤条 / 示意图 / 做什么-在哪做-做完的标志），
+   沿用模式选择弹窗的深蓝玻璃风格与仿真 HUD 的语义色。 */
+
+.sg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  padding: clamp(10px, 2.4vh, 24px);
+  overflow: auto;
+  background: radial-gradient(60% 60% at 50% 40%, rgba(10, 38, 62, 0.74), rgba(6, 19, 31, 0.92));
+  backdrop-filter: blur(10px);
+  animation: sg-fade 0.2s ease;
+}
+
+@keyframes sg-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sg-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sg-eyebrow {
+  color: var(--brand-on-dark);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+}
+
+.sg-prompt,
+.sg-guide {
+  color: #dbe6f0;
+  border: 1px solid rgba(46, 143, 214, 0.32);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(10, 38, 62, 0.98), rgba(6, 19, 31, 0.98));
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.55);
+  animation: sg-rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---------- 二次确认 ---------- */
+
+.sg-prompt {
+  width: min(480px, 100%);
+  margin: auto;
+  padding: 26px 28px 24px;
+}
+
+.sg-prompt h3,
+.sg-guide-head h3 {
+  margin: 8px 0 10px;
+  color: #f2f7fc;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+}
+
+.sg-prompt p {
+  margin: 0;
+  color: #9fb6cc;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.sg-prompt-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-prompt-steps li {
+  padding: 3px 9px;
+  border: 1px solid rgba(143, 196, 234, 0.22);
+  border-radius: 999px;
+  color: #cfe2f1;
+  background: rgba(8, 32, 52, 0.7);
+  font-size: 12px;
+}
+
+.sg-never {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: #b9cadb;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sg-never input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.sg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.sg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: 0.18s ease;
+}
+
+.sg-btn.is-ghost {
+  color: #dbe6f0;
+  border: 1px solid rgba(143, 196, 234, 0.2);
+  background: transparent;
+}
+
+.sg-btn.is-ghost:hover {
+  background: rgba(143, 196, 234, 0.1);
+}
+
+.sg-btn.is-primary {
+  color: #06131f;
+  border: 1px solid rgba(46, 143, 214, 0.7);
+  background: linear-gradient(180deg, var(--brand-on-dark), var(--accent));
+}
+
+.sg-btn.is-primary:hover {
+  filter: brightness(1.08);
+}
+
+.sg-btn:focus-visible,
+.sg-close:focus-visible {
+  outline: 2px solid rgba(143, 196, 234, 0.85);
+  outline-offset: 2px;
+}
+
+/* ---------- 步骤型引导 ---------- */
+
+.sg-guide {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100%);
+  margin: auto;
+  overflow: hidden;
+}
+
+.sg-guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 22px 12px;
+  border-bottom: 1px solid rgba(143, 196, 234, 0.1);
+}
+
+.sg-guide-head h3 {
+  margin: 6px 0 0;
+}
+
+.sg-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: #9fb6cc;
+  border: 1px solid rgba(143, 196, 234, 0.16);
+  border-radius: 9px;
+  background: transparent;
+  transition: 0.18s ease;
+}
+
+.sg-close:hover {
+  color: #f2f7fc;
+  background: rgba(143, 196, 234, 0.1);
+}
+
+/* 步骤条：节点轨（已完成 / 进行中 / 待进行）+ 已完成部分的高亮。 */
+
+.sg-rail {
+  position: relative;
+  padding: 14px 22px 12px;
+  border-bottom: 1px solid rgba(143, 196, 234, 0.08);
+}
+
+.sg-rail ol {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-rail button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  color: #8fa6bd;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: center;
+  transition: 0.18s ease;
+}
+
+.sg-rail-node {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: #8fa6bd;
+  border: 1px solid rgba(143, 196, 234, 0.22);
+  border-radius: 50%;
+  background: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  transition: 0.18s ease;
+}
+
+.sg-rail-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sg-rail-text b {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sg-rail-text small {
+  color: #7f9db8;
+  font-size: 12px;
+}
+
+.sg-rail button:hover {
+  color: #f2f7fc;
+}
+
+.sg-rail button:focus-visible {
+  outline: 2px solid rgba(143, 196, 234, 0.8);
+  outline-offset: 4px;
+}
+
+.sg-rail li.is-current button {
+  color: #f2f7fc;
+}
+
+.sg-rail li.is-current .sg-rail-node {
+  color: #06131f;
+  border-color: var(--brand-on-dark);
+  background: linear-gradient(180deg, var(--brand-on-dark), var(--accent));
+  box-shadow: 0 0 0 4px rgba(46, 143, 214, 0.22);
+}
+
+.sg-rail li.is-done button {
+  color: #b9cadb;
+}
+
+.sg-rail li.is-done .sg-rail-node {
+  color: var(--ink);
+  border-color: rgba(63, 191, 143, 0.6);
+  background: var(--success-strong);
+}
+
+/* 轨道从第一个节点圆心贯穿到最后一个节点圆心（各列宽度的 10% ~ 90%）。 */
+.sg-rail::before {
+  content: "";
+  position: absolute;
+  left: calc(22px + (100% - 44px) / 10);
+  right: calc(22px + (100% - 44px) / 10);
+  top: 27px;
+  height: 2px;
+  background: rgba(143, 196, 234, 0.12);
+}
+
+.sg-rail-progress {
+  position: absolute;
+  left: calc(22px + (100% - 44px) / 10);
+  top: 27px;
+  height: 2px;
+  width: calc((100% - 44px) * 0.8 * var(--sg-progress, 0));
+  background: linear-gradient(90deg, var(--success-strong), var(--accent));
+  transition: width 0.28s ease;
+}
+
+/* ---------- 单步内容：左示意图，右「做什么 / 在哪做 / 做完的标志」 ---------- */
+
+.sg-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  padding: 18px 22px;
+  animation: sg-stage-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sg-visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 252px;
+  padding: 34px 16px 16px;
+  border: 1px solid rgba(143, 196, 234, 0.14);
+  border-radius: 14px;
+  background:
+    radial-gradient(80% 70% at 50% 0%, rgba(46, 143, 214, 0.12), rgba(46, 143, 214, 0) 70%),
+    rgba(6, 19, 31, 0.6);
+}
+
+.sg-visual-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: #d7ecff;
+  border: 1px solid rgba(46, 143, 214, 0.45);
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(46, 143, 214, 0.32), rgba(18, 52, 93, 0.5));
+}
+
+.sg-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sg-side h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: #f2f7fc;
+  font-size: 18px;
+}
+
+.sg-side h4 span {
+  color: var(--brand-on-dark);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.sg-side p {
+  margin: 0 0 12px;
+  color: #b9cadb;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.sg-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-actions-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid rgba(143, 196, 234, 0.1);
+  border-radius: 11px;
+  background: rgba(143, 196, 234, 0.06);
+}
+
+.sg-action-no {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: #d7ecff;
+  border-radius: 50%;
+  background: rgba(46, 143, 214, 0.28);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sg-actions-list b {
+  display: block;
+  color: var(--brand-on-dark);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.sg-actions-list em {
+  display: block;
+  margin-top: 2px;
+  color: #e4edf6;
+  font-size: 13px;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+/* 关键规则：徽标式提示条，不铺成大段文字。 */
+
+.sg-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: auto 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-rules li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  color: #b9cadb;
+  border: 1px solid rgba(143, 196, 234, 0.14);
+  border-radius: 999px;
+  background: rgba(143, 196, 234, 0.06);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sg-rules li::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sg-rules li.tone-warn {
+  color: var(--warning-strong);
+  border-color: rgba(240, 180, 41, 0.4);
+  background: rgba(240, 180, 41, 0.1);
+}
+
+.sg-rules li.tone-bad {
+  color: var(--danger-strong);
+  border-color: rgba(239, 95, 107, 0.42);
+  background: rgba(239, 95, 107, 0.1);
+}
+
+.sg-rules li.tone-good {
+  color: var(--success-strong);
+  border-color: rgba(63, 191, 143, 0.36);
+  background: rgba(63, 191, 143, 0.08);
+}
+
+.sg-guide-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 22px 16px;
+  border-top: 1px solid rgba(143, 196, 234, 0.1);
+}
+
+.sg-guide-foot .sg-actions {
+  margin-top: 0;
+}
+
+.sg-progress {
+  color: #6f8aa6;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- 示意图：晨会面板缩略 ---------- */
+
+.sg-mock {
+  width: min(300px, 100%);
+  overflow: hidden;
+  border: 1px solid rgba(143, 196, 234, 0.24);
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(10, 38, 62, 0.96), rgba(5, 20, 34, 0.97));
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.4);
+}
+
+.sg-mock-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(143, 196, 234, 0.14);
+  background: rgba(143, 196, 234, 0.06);
+}
+
+.sg-mock-bar i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(143, 196, 234, 0.25);
+}
+
+.sg-mock-bar span {
+  margin-left: 4px;
+  color: var(--brand-on-dark);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+
+.sg-mock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.sg-mock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sg-mock-row > span {
+  color: #8fb2ce;
+  font-size: 12px;
+}
+
+.sg-mock-chips {
+  display: flex;
+  gap: 4px;
+}
+
+.sg-mock-chips b {
+  padding: 2px 7px;
+  color: #cfe2f1;
+  border: 1px solid rgba(143, 196, 234, 0.22);
+  border-radius: 999px;
+  background: rgba(8, 32, 52, 0.7);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sg-mock-chips b.is-on {
+  color: #f4faff;
+  border-color: rgba(143, 196, 234, 0.7);
+  background: rgba(46, 143, 214, 0.3);
+}
+
+.sg-mock-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-mock-plan li {
+  display: grid;
+  grid-template-columns: 38px 40px 1fr;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(143, 196, 234, 0.06);
+  font-size: 12px;
+}
+
+.sg-mock-plan span {
+  color: #7f9db8;
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-mock-plan b {
+  color: var(--brand-on-dark);
+  font-weight: 600;
+}
+
+.sg-mock-plan em {
+  color: #cfe2f1;
+  font-style: normal;
+}
+
+.sg-mock-cta {
+  position: relative;
+  align-self: flex-end;
+  padding: 5px 14px;
+  color: #f7fbff;
+  border-radius: 8px;
+  background: linear-gradient(118deg, var(--brand), #0a6fb3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sg-cursor {
+  position: absolute;
+  right: -9px;
+  bottom: -9px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  clip-path: polygon(0 0, 0 100%, 32% 72%, 52% 100%, 68% 92%, 48% 66%, 82% 66%);
+}
+
+/* ---------- 示意图：动作顺序卡 ---------- */
+
+.sg-seq {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-seq li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 12px 14px;
+  border: 1px solid rgba(143, 196, 234, 0.16);
+  border-radius: 11px;
+  background: rgba(143, 196, 234, 0.06);
+}
+
+.sg-seq li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid rgba(143, 196, 234, 0.8);
+  border-right: 2px solid rgba(143, 196, 234, 0.8);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.sg-seq-no {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: #06131f;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--brand-on-dark), var(--accent));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sg-seq b {
+  color: #e4edf6;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sg-seq small {
+  color: #8fb2ce;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------- 示意图：流程 / 分支小图 ---------- */
+
+.sg-svg {
+  width: 100%;
+  max-width: 440px;
+  height: auto;
+}
+
+.sg-svg-boxes rect,
+.sg-svg-boxes circle {
+  fill: rgba(143, 196, 234, 0.08);
+  stroke: rgba(143, 196, 234, 0.34);
+  stroke-width: 1.2;
+}
+
+.sg-svg-boxes .is-ok {
+  fill: rgba(63, 191, 143, 0.14);
+  stroke: rgba(63, 191, 143, 0.6);
+}
+
+.sg-svg-boxes .is-bad {
+  fill: rgba(239, 95, 107, 0.14);
+  stroke: rgba(239, 95, 107, 0.6);
+}
+
+.sg-svg-boxes .is-panel {
+  fill: rgba(6, 19, 31, 0.6);
+  stroke: rgba(143, 196, 234, 0.24);
+}
+
+.sg-svg-arrows path {
+  fill: none;
+  stroke: rgba(143, 196, 234, 0.7);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sg-svg-arrows .is-loop {
+  stroke: rgba(239, 95, 107, 0.6);
+  stroke-dasharray: 4 4;
+}
+
+.sg-svg-labels text {
+  fill: #e4edf6;
+  font-size: 12px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.sg-svg-labels .is-ok {
+  fill: var(--success-strong);
+}
+
+.sg-svg-labels .is-bad {
+  fill: var(--danger-strong);
+}
+
+.sg-svg-labels .is-note {
+  fill: #8fb2ce;
+  font-size: 12px;
+}
+
+.sg-svg-ticket rect {
+  fill: rgba(240, 180, 41, 0.16);
+  stroke: rgba(240, 180, 41, 0.6);
+  stroke-width: 1.2;
+}
+
+.sg-svg-ticket path {
+  fill: none;
+  stroke: rgba(240, 180, 41, 0.6);
+  stroke-width: 1.2;
+}
+
+.sg-svg-btn rect {
+  fill: rgba(46, 143, 214, 0.3);
+  stroke: rgba(143, 196, 234, 0.7);
+}
+
+.sg-svg-btn text {
+  fill: #f4faff;
+  font-size: 12px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+/* ---------- 示意图：时间轴 + 事件流 + 四维评分 ---------- */
+
+.sg-settle {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(360px, 100%);
+}
+
+.sg-settle-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sg-timeline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sg-timeline span {
+  padding: 3px 8px;
+  color: #7f9db8;
+  border-radius: 999px;
+  background: rgba(143, 196, 234, 0.08);
+  font-size: 12px;
+}
+
+.sg-timeline span.is-on {
+  color: #f4faff;
+  background: linear-gradient(118deg, var(--brand), #0a6fb3);
+}
+
+.sg-timeline em {
+  margin-left: 4px;
+  padding: 3px 8px;
+  color: #cfe2f1;
+  border-radius: 999px;
+  background: rgba(6, 19, 31, 0.6);
+  font-size: 12px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-speed {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(6, 19, 31, 0.6);
+}
+
+.sg-speed b {
+  padding: 3px 8px;
+  color: #7f9db8;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sg-speed b.is-on {
+  color: #f4faff;
+  background: rgba(46, 143, 214, 0.35);
+}
+
+.sg-events {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sg-events li {
+  display: flex;
+  gap: 8px;
+  padding: 6px 9px;
+  color: #cfe2f1;
+  border-left: 3px solid rgba(143, 196, 234, 0.35);
+  border-radius: 8px;
+  background: rgba(143, 196, 234, 0.06);
+  font-size: 12px;
+}
+
+.sg-events li span {
+  color: #7f9db8;
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-events li.tone-good {
+  border-left-color: var(--success-strong);
+}
+
+.sg-events li.tone-warn {
+  border-left-color: var(--warning-strong);
+}
+
+.sg-scores {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sg-scores div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: 9px;
+  background: rgba(143, 196, 234, 0.08);
+}
+
+.sg-scores span {
+  color: #8fb2ce;
+  font-size: 12px;
+}
+
+.sg-scores b {
+  color: #f4faff;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-scores .is-total {
+  background: rgba(46, 143, 214, 0.24);
+}
+
+.sg-scores .is-total b {
+  color: var(--brand-on-dark);
+}
+
+/* ---------- 自适应 ---------- */
+
+@media (max-width: 920px) {
+  .sg-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .sg-visual {
+    min-height: 200px;
+  }
+
+  .sg-seq {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sg-seq li::after {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .sg-rail-text small {
+    display: none;
+  }
+
+  .sg-rail-text b {
+    font-size: 12px;
+  }
+
+  .sg-guide-head h3 {
+    font-size: 16px;
+  }
+
+  .sg-guide-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sg-guide-foot .sg-actions {
+    justify-content: space-between;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-layer,
+  .sg-prompt,
+  .sg-guide,
+  .sg-stage {
+    animation: none;
+  }
+}

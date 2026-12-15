@@ -25,10 +25,11 @@ const OPT = {
   currencyFx: ['HKD 港币', 'GBP 英镑', 'USD 美元', 'JPY 日元', 'EUR 欧元'],
   cashFlag: ['C 钞户', 'R 汇户'],
   priceTerms: ['FOB', 'CIF', 'CFR', 'OTHER TERMS'],
-  priceClause: ['FOB', 'CIF', 'CRF', 'OTHER TERMS'],
+  priceClause: ['FOB', 'CIF', 'CFR', 'OTHER TERMS'],
   payTerms: ['LC', 'DA', 'DP', 'TT_Before Shipment', 'TT_After Shipment'],
   remitKind: ['电汇telegraph transfer', '信汇mail transfer', '票汇demand draft', '旅行支票traveller cheques', '现钞cash'],
   remitNature: ['已进口货品import proceeds', '未进口货品non-delivery imported proceeds'],
+  bopCode: ['121010 一般贸易', '121020 进料对口贸易', '121030 来料加工装配贸易', '121050 寄售代销贸易', '121060 边境小额贸易', '121090 保税仓库进出境货物', '121190 其他货物贸易'],
   payeeIdentity: ['民间 others', '政府government', '事业单位government-owned enterprise'],
   country: ['AU', 'CA', 'CN', 'FR', 'HK', 'JP', 'RU', 'SG', 'CH', 'GB', 'US'],
   fxDeal: ['牌价', '询价'],
@@ -36,6 +37,7 @@ const OPT = {
   yesNo: ['是', '否'],
   remitWayIn: ['电汇T/T', '信汇M/T', '票汇D/T', '其他'],
   handleMode: ['立即解付', '挂账'],
+  dishonorHandle: ['退回单据', '留单待委托人指示', '作成拒绝证书'],
   corpFlag: ['对公', '对私'],
   swiftBank: ['BKCHCNBJ110', 'BKCHCNBJ300', 'BKCHCNBJ400', 'BARCGB22', 'ROYCCAT2MIA', 'BOFAUS3NXXX', 'NYCBHKHH', 'LUXEMBOURG', 'BKCHFRPP', 'BKCHKRSEXXX', 'BKCHJPJTOSA'],
   cableFee: ['远洋电费', '远洋平邮费', '港澳快邮费', '汇款电报费', '港澳平邮费'],
@@ -56,7 +58,7 @@ const OPT = {
   lcNature: ['贷款', '其他'],
   sightUsance: ['Sight', 'Usance'],
   guaranteMode: ['担保', '抵押', '质押'],
-  finDays: ['3 个月', '6 个月', '9 个月', '12 个月', '24 个月', '36 个月'],
+  finDays: ['1 个月', '2 个月', '3 个月', '6 个月'],
   loanNature: ['额度贷款', '其他'],
   pressCheck: ['YES', 'NO'],
   replyType: ['付款', '承兑'],
@@ -91,6 +93,11 @@ const LBL = {
   origCurrency: '原币种', fxDealMode: '外汇买卖方式', destAmount: '目的金额', feeAcct: '扣手续费账号',
   instr1: '指示一：寄送客户通知书', instr2: '指示二：海外银行费用承担', instr3: '指示三：通知书留柜待领', remitterSign: '汇款人签署',
   auditResult: '审核结果', auditNote: '审核意见',
+  /* 外汇真实性审核 / 国际收支申报 */
+  bgDocs: '交易背景单证', inList: '是否在名录内', docConsist: '单证是否一致', scopeFit: '收汇是否在账户收支范围内',
+  fxAuthNote: '真实性审核意见',
+  declareName: '申报主体', counterCountry: '对手方国别', bopCode: '交易编码', declareAmt: '申报金额',
+  declareCurrency: '申报币种', declareNote: '交易附言',
   remitCurrency: '汇款币种', remitAmount: '汇款金额', ourBankSwift: '我行账户行代码', payeeCountry: '收款国别',
   payeeBankCode: '收款银行代码', cableFeeType: '电报费类型', isDeclare: '是否申报', feeMode: '收费方式',
   /* 汇入汇款 */
@@ -102,12 +109,13 @@ const LBL = {
   authorizeSign: '授权签署 Authorize Signature', dateIssue: '签发日期 Date of issue', originalNo: '原始票据号码 Original NO.',
   acctNoR: '账户号 A/C NO', remitBankName: '汇款银行名称 Remitting bank', applicantSign: "申请人签署 Application's signature",
   creditAcct: '入账账号', creditCurrency: '入账币种', creditAmount: '入账金额', creditDate: '入账日期', valueDate: '起息日',
+  creditMode: '入账方式', collType: '托收类型', feeAmount: '手续费金额', billCurrency: '单据币种', sightUsance: '即期/远期',
   /* 退汇 */
   refundTo: '退汇至 Please refund the payment to', stopDetail: '附言 Details of Stop Payment', refundReason: '退汇原因',
   applyDate: '申请日期 Date', refundAmt: '退汇金额', refundAcct: '退汇账号', refundCurrency: '退汇币种', refundMode: '退汇方式',
   /* 光票 / 跟单托收 */
   collWay: '托收方式 Collection type', draftAmount: '汇票金额 Draft amount', mailWay: '邮寄方式',
-  tenorDays: '期限/到期日 NO. of days', beneficiary: '委托人 Beneficary\'s name', paymentInstr: '支付指示 Payment instructions',
+  tenorDays: '期限/到期日 NO. of days', beneficiary: '委托人 Beneficiary\'s name', paymentInstr: '支付指示 Payment instructions',
   bankAddrField: '开户银行地址 address', feeAcctNo: '扣手续费号', deliverMode: '交单方式', collCurrency: '托收币种',
   collAmount: '托收金额', feeCurrency: '扣费币种', tenor: '期限', collCode: '托收代码', payerNameAddr: '付款人名址',
   items: '票据种类 Items', draftCount: '票据张数', billTypeName: '票据类型', billAmt: '票据金额',
@@ -121,7 +129,7 @@ const LBL = {
   blNo: '提单号 B/L NO', placeIssueDate: '签发地点与日期 PLACE AND DATE OF ISSUE',
   insured: '被保险人 Insured', insuranceGoods: '保险货物项目 GOODS', insuredAmt: '保险金额 AMOUNT INSURED',
   totalInsured: '总保险金额 Total Amount Insured', premium: '保费 Premium', conveyance: '装载运输工具 Per conveyance',
-  commenceDate: '启运日期 Date of Commencent', fromPort: '自 From', toPort: '至 To',
+  commenceDate: '启运日期 Date of Commencement', fromPort: '自 From', toPort: '至 To',
   docCount: '单据种类数', docNames: '随附单据',
   /* 代收 */
   agencyAmt: '进口代收金额', docReceiveDate: '收单日', agencyCurrency: '代收币种',
@@ -131,7 +139,7 @@ const LBL = {
   /* 信用证 */
   applicant: '申请人 APPLICANT', applicantAddr: '申请人名址', beneName: '受益人 BENEFICIARY', beneAddrLc: '受益人名址',
   lcCurrency: '信用证币别', lcAmount: '信用证金额', lcType: '信用证类型', lcPayMode: '信用证支付方式',
-  expiryDate: '信用证有效期 DATE OF EXPIRY', presentExpiry: '交单截止日 DATE OF EXPIRY', payDueDate: '付款到期日',
+  expiryDate: '信用证有效期 DATE OF EXPIRY', presentExpiry: '交单截止日 LATEST DATE OF PRESENTATION', payDueDate: '付款到期日',
   latestShip: '最晚装运日 NOT LATER THAN', partialShip: '分批发运 PARTIAL SHIPMENTS', tranship: '转运 TRANSHIPMENT',
   loadingPort: '装运港 LOADING ON BOARD', destPort: '到货港 FOR TRANSPORTATION TO',
   goodsDescLc: '货物描述', priceClause: '价格条款 Price Clause', addTerms: '附加条款', marginAcct: '保证金账号', marginRatio: '保证金比例',
@@ -146,7 +154,7 @@ const LBL = {
   draftCurrency: '汇票币种', draftAmt: '汇票金额', payAcceptCurrency: '付款/承兑币种', payAcceptAmt: '付款/承兑金额',
   payerAcct: '付款人账号', payerName: '付款人名称', debitAmt2: '借记金额', replyType: '回电类型',
   returnPrincipal: '返还融资本金', returnAcct: '本次融资返还账号', returnDate: '返还日期',
-  pressCheck: '是否为压印核符', pressCheckNote: '压印核符说明',
+  pressCheck: '是否为压印核符', pressCheckNote: '压印核符说明', importCheckNote: '审单意见',
   /* 运行时生成 */
   seqNo: '业务流水号', voucherNoGen: '凭证号', acct: '账号', balance: '账户余额', lcNoGen: '信用证号', adviceNo: '面函号'
 };

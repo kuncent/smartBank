@@ -1,0 +1,144 @@
+/* ============================================================================
+   设计基元（Design Tokens）
+   ----------------------------------------------------------------------------
+   全站唯一的取值来源：颜色、字号、间距、圆角、阴影、动效都在这里定义一次。
+   业务样式只允许引用本文件的变量或使用 var()，不再写死具体色值。
+
+   主品牌色：#0066b3（品牌蓝，与 3D 数字孪生网点同色系）。旧版并存的两代变量（--blue/--indigo 与
+   --primary/--success）已在下面统一映射到同一套语义 name 上，业务页无需改动。
+   ========================================================================== */
+
+:root {
+  /* ---------- 品牌色带（与 3D 数字孪生网点同一套蓝：深海蓝 / 品牌蓝 / 天蓝 / 冰蓝） ---------- */
+  --brand: #0066b3; /* 主：主按钮、导航激活、标题强调、焦点环 */
+  --brand-strong: #004a85; /* 深：按下态、渐变深端 */
+  --brand-bright: #1f7fc8; /* 亮：悬停态、渐变亮端 */
+  --brand-soft: #e8f3fb; /* 浅底：选中行、标签底 */
+  --brand-line: #d7ecfb; /* 浅描边：软边框、分割线 */
+  --brand-glow: rgba(0, 102, 179, 0.22); /* 品牌投影 */
+  /* 深色底（侧边栏 / 3D 场景）上的品牌色：抬高明度保证对比度，不能直接用 --brand */
+  --brand-on-dark: #8fc4ea;
+  --brand-on-dark-soft: rgba(143, 196, 234, 0.24);
+  --brand-on-dark-line: rgba(143, 196, 234, 0.42);
+
+  /* 数据强调色：图表、进度、数据可视化用，比品牌色更亮，避免整页发闷 */
+  --accent: #2e8fd6;
+  --accent-soft: #e8f3fb;
+  --accent-line: #cfe4f7;
+
+  /* ---------- 中性色 ---------- */
+  --bg: #eef3f8;
+  --surface: #ffffff;
+  --surface-soft: #f7fbff;
+  --ink: #0c1d30; /* 主文字 */
+  --ink-2: #16304b; /* 卡片标题 */
+  --muted: #4a6480; /* 次要文字（全站最高频） */
+  --muted-2: #5f7890; /* 三级文字（白底 4.6:1，过 AA） */
+  --line: #e4edf5; /* 常规分割线 */
+  --line-strong: #cfdeec; /* 输入框、需要更实的边框 */
+
+  /* ---------- 语义色 ---------- */
+  --success: #1c7251; /* 文字用深绿：配 --success-soft 浅底与白底都过 AA；填充与图标用 --success-strong */
+  --success-strong: #3fbf8f;
+  --success-soft: #dcf5ea;
+  --success-line: #bfe9d6;
+
+  --warning: #8a5a00; /* 文字用深琥珀：配 --warning-soft 浅底与白底都过 AA；填充与图标用 --warning-strong */
+  --warning-strong: #f0b429;
+  --warning-soft: #fdf0cf;
+  --warning-line: #f6dfa6;
+
+  --danger: #c2274a; /* 文字用深红：配 --danger-soft 浅底也过 AA；填充与图标用 --danger-strong */
+  --danger-strong: #ef5f6b;
+  --danger-soft: #fde8ea;
+  --danger-line: #f9c9ce;
+
+  --info: #2e8fd6;
+  --info-soft: #d7ecfb;
+  --info-line: #bcdcf5;
+
+  /* ---------- 字号阶梯（八档，禁止小数） ---------- */
+  --fs-11: 11px; /* 角标、极次要说明 */
+  --fs-12: 12px; /* 辅助文字、表格附注 */
+  --fs-13: 13px; /* 正文下限 */
+  --fs-14: 14px; /* 正文标准 */
+  --fs-16: 16px; /* 卡片标题 */
+  --fs-18: 18px; /* 区块标题 */
+  --fs-22: 22px; /* 指标数字 */
+  --fs-28: 28px; /* 页面标题 */
+
+  /* ---------- 间距（4 基准六档） ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---------- 圆角（四档） ---------- */
+  --r-sm: 6px; /* 标签、小按钮 */
+  --r-md: 10px; /* 输入框、次级容器 */
+  --r-lg: 14px; /* 卡片 */
+  --r-pill: 999px; /* 胶囊 */
+
+  /* ---------- 阴影（三档） ---------- */
+  --shadow-rest: 0 1px 2px rgba(23, 35, 58, 0.04), 0 14px 30px -26px rgba(23, 35, 58, 0.32);
+  --shadow-hover: 0 16px 30px -16px rgba(18, 56, 110, 0.32);
+  --shadow-overlay: 0 24px 60px -20px rgba(11, 24, 46, 0.28), 0 2px 8px rgba(23, 35, 58, 0.06);
+
+  /* ---------- 版式常量 ---------- */
+  --sidebar-w: 244px;
+  --topbar-h: 64px;
+  --content-max: 1580px;
+
+  /* ---------- 动效 ---------- */
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --dur-fast: 0.15s;
+  --dur: 0.18s;
+  --dur-slow: 0.32s;
+
+  /* ---------- 断点（只出现在 @media 里，此处仅作文档） ----------
+     640  手机               768  抽屉侧边栏 / 双栏改单栏
+     920  窄平板             1024 小笔记本 / 侧栏收窄
+     1100 实训三栏降两栏     1180 表单四列降两列
+     1280 常规笔记本         1500 以上放宽内边距（min-width） */
+
+  /* ==========================================================================
+     旧变量别名：保持历史页面无需改动即可跟随主色迁移
+     ========================================================================== */
+  --blue: var(--accent);
+  --indigo: var(--brand-bright);
+  --teal: var(--success-strong);
+  --orange: var(--warning-strong);
+  --red: var(--danger-strong);
+  --purple: var(--accent);
+
+  --sidebar: #111a2d;
+  --shadow: var(--shadow-rest);
+
+  --primary: var(--brand);
+  --primary-strong: var(--brand-bright);
+  --primary-ink: var(--brand);
+  --primary-soft: var(--brand-soft);
+  --primary-line: var(--brand-line);
+
+  --text-muted: var(--muted);
+  --radius-card: var(--r-lg);
+  --radius-control: 8px;
+  --font-xs: var(--fs-12);
+  --font-sm: var(--fs-13);
+  --font-md: var(--fs-14);
+}
+
+/* 动效偏好：系统开启「减少动态效果」时，全站动画压到最短，只保留状态切换。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

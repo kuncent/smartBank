@@ -54,6 +54,10 @@ export interface TheaterHudProps {
   onEnterTerminal: () => void;
   onTray: () => void;
   onFinish: () => void;
+  /** 办结前正在同步判分结果：期间禁用按钮并给出提示。 */
+  finishing?: boolean;
+  /** 柜台前这位客户的节点是否已判分通过：未通过时办结会被退单并扣情绪，需要二次确认。 */
+  nodeDone?: boolean;
 }
 
 /** 岗位剧场 HUD：底部流程条 + 右侧单据核验托盘。 */
@@ -71,11 +75,27 @@ export function TheaterHud({
   onEnterTerminal,
   onTray,
   onFinish,
+  finishing = false,
+  nodeDone = true,
 }: TheaterHudProps) {
   useTick(30_000);
   const verified = documents.filter(documentVerified).length;
   const activeDoc = documents.find((doc) => doc.key === activeDocKey) ?? null;
   const needsStamp = activeDoc ? activeDoc.kind === "voucher" || activeDoc.kind === "form" : false;
+  // 判分未通过时办结必被复核退单（情绪 -25、计入退单与合规扣分）：第一次点击只进入确认态。
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  useEffect(() => {
+    setConfirmFinish(false);
+  }, [serving?.ticket, nodeDone]);
+  const askFinish = () => {
+    if (finishing) return;
+    if (nodeDone || confirmFinish) {
+      setConfirmFinish(false);
+      onFinish();
+      return;
+    }
+    setConfirmFinish(true);
+  };
 
   return (
     <>
@@ -170,13 +190,24 @@ export function TheaterHud({
                     {tray.status === "ready" ? "放入传票箱" : tray.status === "moving" ? "传送中…" : "选择岗位接手"}
                   </button>
                 ) : null}
-                <button className="th-btn is-ghost" onClick={onFinish}>
-                  办结并叫下一位
+                <button
+                  className={`th-btn is-ghost ${confirmFinish ? "is-danger" : ""}`}
+                  onClick={askFinish}
+                  disabled={finishing}
+                  title={nodeDone ? undefined : "判分未通过，现在办结会被退单并扣情绪"}
+                >
+                  {finishing ? "正在同步判分结果…" : confirmFinish ? "再点一次确认办结（会被退单）" : "办结本笔业务"}
                 </button>
               </div>
             </>
           )}
         </div>
+
+        {serving && !nodeDone ? (
+          <p className="th-warn" role="status">
+            判分未通过：现在办结会被复核退单，客户情绪 -25，并计入退单与合规扣分。
+          </p>
+        ) : null}
       </div>
 
       {activeDoc ? (

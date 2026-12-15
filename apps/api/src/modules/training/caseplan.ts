@@ -90,6 +90,14 @@ function cpShiftDate(d: string, days: number) {
   return `${t.getFullYear()}-${cpPad(t.getMonth() + 1, 2)}-${cpPad(t.getDate(), 2)}`;
 }
 
+/** 到期日上一个月最后一天（展期开始时间下限）。 */
+function cpPrevMonthEnd(d: string) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  if (!m) return "";
+  const last = new Date(Number(m[1]), Number(m[2]) - 1, 0);
+  return `${last.getFullYear()}-${cpPad(last.getMonth() + 1, 2)}-${cpPad(last.getDate(), 2)}`;
+}
+
 function cpPhone(rnd: () => number) {
   const head = ["133", "135", "136", "137", "138", "139", "150", "151", "158", "159", "177", "180", "182", "186", "188", "189"];
   let s = head[Math.floor(rnd() * head.length)];
@@ -354,6 +362,18 @@ export function buildCaseVariant(
   };
 
   walk(c);
+  // 跨字段日期约束：展期开始时间须落在「原贷款到期日上个月最后一天」与到期日之间。
+  // 全部日期统一平移后一旦跨越月份边界就会越界，必须回到窗口内，否则展期申请节点无法通过。
+  const biz = c.biz as AnyRecord | undefined;
+  if (biz && typeof biz.contractEnd === "string" && typeof biz.extStart === "string") {
+    const end = biz.contractEnd.trim();
+    const start = biz.extStart.trim();
+    const lower = cpPrevMonthEnd(end);
+    if (lower && (start < lower || start > end)) {
+      biz.extStart = lower;
+      reg(start, lower);
+    }
+  }
   cpFixDup(c, map);
   const story = cpTextObj(clone(baseStory), map) as AnyRecord;
   return { case: c, story };

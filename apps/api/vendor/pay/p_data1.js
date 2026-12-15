@@ -33,12 +33,14 @@ const OPT = {
   billTypeBR: ['现金本票', '转账本票'],
   billTypeBD: ['现金汇票', '转账汇票'],
   billTypeCK: ['现金支票', '转账支票'],
-  billTypeAll: ['银行本票', '银行汇票', '银行支票', '银行承兑汇票', '商业承兑汇票', '其他'],
+  /* 通用票据种类：与各开票节点的专用枚举同口径，现金/转账分列，避免挂失、托收、交换环节选不到本笔票种 */
+  billTypeAll: ['银行本票', '现金本票', '转账本票', '银行汇票', '现金汇票', '转账汇票', '银行支票', '现金支票', '转账支票', '银行承兑汇票', '商业承兑汇票', '其他'],
   appIdType: ['11 身份证', '12 护照', '13 户口本', '14 军官证', '15 警官证', '16 士兵证', '17 回乡证', '21 营业执照', '22 机构代码证'],
   transferable: ['是', '否'],
   margin: ['30%', '50%', '70%', '100%'],
   payFlag: ['是', '否'],
   payMode: ['同城票据交换系统', '人行支付系统'],
+  exchSession: ['第一场', '第二场', '第三场'],
   reportType: ['正常报文', '退汇报文', '其他报文'],
   remitType: ['汇票', '电汇', '信汇', '贷记凭证', '其他'],
   writeType: ['正常核销', '退票核销']
@@ -63,9 +65,11 @@ const LBL = {
   payeeAcct: '收款人账号', payeeName: '收款人名称', payeeBank: '收款人行名',
   billType: '票据类型', billNo: '票据号码', appIdType: '申请人证件类型', appIdNo: '证件号码',
   issueDate: '出票日期', dueDate: '到期日期', amount: '金额', transferable: '是否转让', margin: '缴存保证金比例',
+  contractNo: '合同编号', noEnd: '票据止号',
   /* 处理要素 */
   seqNo: '业务顺序号', origSeq: '原业务顺序号', lossName: '挂失人名', lossIdType: '挂失人证件类型',
   lossIdNo: '挂失人证件号码', addr: '联系地址', payFlag: '是否付款', payMode: '划款方式', oppExch: '对方交换号',
+  lossDate: '丧失时间', purpose: '汇款用途',
   payerAcct: '付款人账号', payerName: '付款人名称', payerExch: '付款人交换号', payerBank: '付款人行名',
   payeeExch: '收款人交换号', exchArea: '交换区域', exchSession: '交换场次', reportType: '报文性质',
   payerBankNo: '付款人联行号', payeeBankNo: '收款人联行号', writeType: '核销类型',
@@ -99,7 +103,7 @@ const DOCS = {
     ]
   },
   openP: {
-    org: ORG, en: 'PERSONAL ACCOUNT', title: '个人活期账户开立申请书', seal: '账户业务专用章',
+    org: ORG, en: 'PERSONAL ACCOUNT', title: '个人银行结算账户开立申请书', seal: '账户业务专用章',
     note: '个人结算账户凭本人有效身份证件开立；凭证号取该类凭证号段首张；支取密码由客户两次录入，不一致须重新录入。',
     sign: ['客户签名', '经办柜员'],
     rows: [
@@ -134,7 +138,7 @@ const DOCS = {
     ]
   },
   openC: {
-    org: ORG, en: 'CORPORATE ACCOUNT', title: '公司人民币活期账户开立申请书', seal: '账户业务专用章',
+    org: ORG, en: 'CORPORATE ACCOUNT', title: '单位银行结算账户开立申请书', seal: '账户业务专用章',
     note: '开立基本存款账户须核对客户号；登记证为 J 加 13 位数字；开户信息经授权后打印开户通知书。',
     sign: ['法定代表人', '经办柜员'],
     rows: [['客户号', '@customerNo', '账户性质', '@acctNature'], ['登记证', '@regNo', '账号', '#rt:account']]
@@ -147,8 +151,8 @@ const DOCS = {
     ['存款后余额', '#rt:balance', '—', '—']]
   },
   baOpen: {
-    org: ORG, en: 'BANK ACCEPTANCE BILL', title: '银行承兑汇票开票申请书', seal: '票据业务专用章',
-    note: '银行承兑汇票须约定缴存保证金比例，出票人须在承兑行开立基本存款账户；票据号码、出票日期、到期日期须与申请书一致。',
+    org: ORG, en: 'BANK ACCEPTANCE BILL', title: '银行承兑汇票承兑申请书', seal: '票据业务专用章',
+    note: '银行承兑汇票须有真实贸易背景并约定缴存保证金比例，出票人须在承兑行开立存款账户；票据号码、出票日期、到期日期须与申请书一致。',
     sign: ['出票人', '经办柜员'],
     rows: [
       ['交易类型', '@txType', '出票人账号', '@drawAcct'],
@@ -156,7 +160,7 @@ const DOCS = {
       ['收款人账号', '@payeeAcct', '收款人名称', '@payeeName'],
       ['收款人行名', '@payeeBank', '票据类型', '@billType'],
       ['票据号码', '@billNo', '申请人证件类型', '@appIdType'],
-      ['证件号码', '@appIdNo', '—', '—'],
+      ['证件号码', '@appIdNo', '合同编号', '@contractNo'],
       ['出票日期', '@issueDate', '到期日期', '@dueDate'],
       ['币种', '@currency', '金额', '@amount'],
       ['是否转让', '@transferable', '缴存保证金比例', '@margin'],
@@ -173,15 +177,15 @@ const DOCS = {
       ['收款人账号', '@payeeAcct', '收款人名称', '@payeeName'],
       ['收款人行名', '@payeeBank', '票据类型', '@billType'],
       ['票据号码', '@billNo', '申请人证件类型', '@appIdType'],
-      ['证件号码', '@appIdNo', '—', '—'],
+      ['证件号码', '@appIdNo', '合同编号', '@contractNo'],
       ['出票日期', '@issueDate', '到期日期', '@dueDate'],
       ['币种', '@currency', '金额', '@amount'],
       ['是否转让', '@transferable', '业务顺序号', '#rt:seqNo']
     ]
   },
   brOpen: {
-    org: ORG, en: 'BANK PROMISSORY NOTE', title: '银行本票开票申请书', seal: '票据业务专用章',
-    note: '现金本票须注明“现金”字样，收款人凭票支取现金；转账本票用于账户间划转。本票到期日按约定期限顺推。',
+    org: ORG, en: 'BANK PROMISSORY NOTE', title: '银行本票申请书', seal: '票据业务专用章',
+    note: '现金本票须注明“现金”字样且申请人与收款人须均为个人；转账本票用于账户间划转。本票提示付款期限自出票日起最长 2 个月。',
     sign: ['申请人', '经办柜员'],
     rows: [
       ['交易类型', '@txType', '出票人账号', '@drawAcct'],
@@ -195,8 +199,8 @@ const DOCS = {
     ]
   },
   bdOpen: {
-    org: ORG, en: 'BANK DRAFT', title: '银行汇票开票申请书', seal: '票据业务专用章',
-    note: '现金汇票须注明“现金”字样；出票金额、出票日期、到期日期不得涂改，实际结算金额不得超出出票金额。',
+    org: ORG, en: 'BANK DRAFT', title: '银行汇票申请书', seal: '票据业务专用章',
+    note: '现金汇票须注明“现金”字样且申请人与收款人须均为个人；票据金额、日期与收款人名称不得更改，实际结算金额不得超出出票金额。银行汇票提示付款期限自出票日起 1 个月。',
     sign: ['申请人', '经办柜员'],
     rows: [
       ['交易类型', '@txType', '出票人账号', '@drawAcct'],
@@ -210,31 +214,35 @@ const DOCS = {
     ]
   },
   chequeSell: {
-    org: ORG, en: 'CHEQUE ISSUE', title: '银行支票出售登记簿', seal: '票据业务专用章',
-    note: '支票出售须登记起止号码与领用单位；转账支票用于账户间划转，现金支票用于支取现金；支票提示付款期限为 10 日。',
+    org: ORG, en: 'CHEQUE ISSUE', title: '支票出售（领用）登记簿', seal: '票据业务专用章',
+    note: '支票出售须登记起止号码与领用单位；转账支票用于账户间划转，现金支票用于支取现金；支票提示付款期限自出票日起 10 日。',
     sign: ['购票单位', '经办柜员'],
     rows: [
       ['交易类型', '@txType', '出票人账号', '@drawAcct'],
       ['出票人行名', '@drawBank', '票据类型', '@billType'],
-      ['票据号码', '@billNo', '申请人证件类型', '@appIdType'],
-      ['证件号码', '@appIdNo', '出票日期', '@issueDate'],
-      ['到期日期', '@dueDate', '币种', '@currency'],
-      ['业务顺序号', '#rt:seqNo', '已售张数', '#rt:billsSold']
+      ['票据号码', '@billNo', '票据止号', '@noEnd'],
+      ['申请人证件类型', '@appIdType', '证件号码', '@appIdNo'],
+      ['出票日期', '@issueDate', '到期日期', '@dueDate'],
+      ['币种', '@currency', '业务顺序号', '#rt:seqNo'],
+      ['已售张数', '#rt:billsSold', '—', '—']
     ]
   },
   billLoss: {
     org: ORG, en: 'LOSS REPORT', title: '票据挂失止付通知书', seal: '票据业务专用章',
-    note: '挂失止付须由失票人提交书面通知并签章，注明票据种类、号码、金额与出票日期；银行收到通知后暂停支付。',
+    note: '挂失止付须由失票人提交书面通知并签章，注明票据种类、号码、金额、出票日期以及票据丧失的时间、地点与原因；银行收到通知后暂停支付。',
     sign: ['挂失人', '经办柜员'],
     rows: [
       ['业务顺序号', '@seqNo', '挂失人名', '@lossName'],
       ['挂失人证件类型', '@lossIdType', '证件号码', '@lossIdNo'],
       ['联系电话', '@phone', '联系地址', '@addr'],
-      ['票据状态', '#rt:lossStatus', '—', '—']
+      ['票据类型', '@billType', '票据号码', '@billNo'],
+      ['票据金额', '@amount', '出票日期', '@issueDate'],
+      ['到期日期', '@dueDate', '丧失时间', '@lossDate'],
+      ['挂失原因', '@lossReason', '票据状态', '#rt:lossStatus']
     ]
   },
   billUnloss: {
-    org: ORG, en: 'LOSS RELEASE', title: '票据挂失解挂申请书', seal: '票据业务专用章',
+    org: ORG, en: 'LOSS RELEASE', title: '解除挂失止付申请书', seal: '票据业务专用章',
     note: '失票人找回票据后可申请解除挂失，须交回挂失止付通知书并核验身份；解挂后票据恢复流通。',
     sign: ['申请人', '经办柜员'],
     rows: [
@@ -244,8 +252,8 @@ const DOCS = {
   },
   baPay: {
     org: ORG, en: 'ACCEPTANCE PAYMENT', title: '银行承兑汇票兑付凭证', seal: '票据交换专用章',
-    note: '兑付由收款人开户行办理；出票人账号、出票行名址须与票据实物逐项核对，兑付后票据作废留存。',
-    sign: ['收款人签收', '复核柜员'],
+    note: '本节点由承兑行（付款行）办理：收款人开户行受理委托收款并提示付款后，承兑行审核出票人账号、行名址与票据要素，票据到期由承兑行付款。',
+    sign: ['承兑行经办', '复核柜员'],
     rows: [
       ['交易类型', '@txType', '票据类型', '@type'],
       ['出票人账号', '@drawAcct', '票据号码', '@no'],
@@ -260,13 +268,14 @@ const DOCS = {
   },
   chequePay: {
     org: ORG, en: 'CHEQUE PAYMENT', title: '银行支票兑付凭证', seal: '结算业务专用章',
-    note: '兑付须核对出票人账号、票据号码与金额；收款人账号与户名须与进账单一致；核对无误后办理入账。',
+    note: '兑付须核对出票人账号、票据号码、金额与出票日期（提示付款期限自出票日起 10 日），并核验预留印鉴与背书连续性；收款人账号与户名须与进账单一致。',
     sign: ['收款人', '经办柜员'],
     rows: [
       ['业务顺序号', '@seqNo', '出票人账号', '@drawAcct'],
-      ['票据号码', '@billNo', '收款人账号', '@payeeAcct'],
-      ['收款人名称', '@payeeName', '收款人行名', '@payeeBank'],
-      ['金额', '@amount', '入账状态', '#rt:acctStatus']
+      ['票据号码', '@billNo', '出票日期', '@issueDate'],
+      ['收款人账号', '@payeeAcct', '收款人名称', '@payeeName'],
+      ['收款人行名', '@payeeBank', '金额', '@amount'],
+      ['入账状态', '#rt:acctStatus', '—', '—']
     ]
   },
   erRecv: {
@@ -313,9 +322,24 @@ const DOCS = {
       ['处理状态', '#rt:lossStatus', '—', '—']
     ]
   },
+  erAccept: {
+    org: ORG, en: 'ENTRUSTED COLLECTION · ACCEPT', title: '委托收款受理登记单', seal: '托收业务专用章',
+    note: '收款人开户行受理持票人提交的票据及委托收款凭证，须审核票据真实、要素完整、背书连续，并与委托收款凭证记载逐项一致；受理后生成业务顺序号。',
+    sign: ['委托收款人', '经办柜员'],
+    rows: [
+      ['交易类型', '@txType', '票据类型', '@billType'],
+      ['票据号码', '@billNo', '出票日期', '@issueDate'],
+      ['到期日期', '@dueDate', '币种', '@currency'],
+      ['金额', '@amount', '划款方式', '@payMode'],
+      ['出票人账号', '@drawAcct', '出票人名称', '@drawName'],
+      ['出票人行名', '@drawBank', '收款人账号', '@payeeAcct'],
+      ['收款人名称', '@payeeName', '收款人行名', '@payeeBank'],
+      ['业务顺序号', '#rt:seqNo', '处理状态', '#rt:lossStatus']
+    ]
+  },
   erSendReg: {
     org: ORG, en: 'ENTRUSTED COLLECTION · SEND', title: '委托收款发出登记单', seal: '托收业务专用章',
-    note: '收款人开户行受理委托收款后登记发出，须核对票据号码与金额；发出后由付款人开户行办理付款。',
+    note: '收款人开户行受理委托收款后登记发出，向承兑行（付款行）提示付款，须核对票据号码与金额；发出后由付款人开户行办理付款。',
     sign: ['经办柜员', '复核柜员'],
     rows: [['业务顺序号', '@seqNo', '票据号码', '@billNo'], ['金额', '@amount', '处理状态', '#rt:lossStatus']]
   },
@@ -367,31 +391,31 @@ const DOCS = {
     sign: ['经办柜员', '复核柜员'],
     rows: [
       ['交易类型', '@txType', '交换区域', '@exchArea'],
-      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
-      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
-      ['票据类型', '@billType', '票据号码', '@billNo'],
-      ['金额', '@amount', '出票日期', '@issueDate'],
-      ['业务顺序号', '#rt:seqNo', '—', '—']
+      ['交换场次', '@exchSession', '付款人账号', '@payerAcct'],
+      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
+      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
+      ['票据号码', '@billNo', '金额', '@amount'],
+      ['出票日期', '@issueDate', '业务顺序号', '#rt:seqNo']
     ]
   },
   ldOutAudit: {
     org: ORG, en: 'LOCAL EXCHANGE · OUTWARD DEBIT REVIEW', title: '同城交换提出借方复核单', seal: '复核专用章',
-    note: '复核提出借方登记要素，确认交换号、票据号码与金额无误后提出交换所。',
+    note: '复核提出借方登记要素，确认交换区域、交换场次、交换号、票据号码与金额无误后提出交换所。',
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
-      ['交换区域', '@exchArea', '付款人账号', '@payerAcct'],
-      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
-      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
-      ['票据号码', '@billNo', '金额', '@amount'],
-      ['出票日期', '@issueDate', '—', '—']
+      ['交换区域', '@exchArea', '交换场次', '@exchSession'],
+      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
+      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
+      ['票据类型', '@billType', '票据号码', '@billNo'],
+      ['金额', '@amount', '出票日期', '@issueDate']
     ]
   },
   ldInReg: {
     org: ORG, en: 'LOCAL EXCHANGE · INWARD DEBIT', title: '同城交换提回借方登记单', seal: '同城交换专用章',
     note: '提回借方由付款人开户行登记，凭提出行交换清单核对票据号码与金额，登记后进入复核。',
     sign: ['经办柜员', '复核柜员'],
-    rows: [['业务顺序号', '@seqNo', '票据号码', '@billNo'], ['金额', '@amount', '处理状态', '#rt:lossStatus']]
+    rows: [['业务顺序号', '@seqNo', '票据号码', '@billNo'], ['交换场次', '@exchSession', '金额', '@amount'], ['处理状态', '#rt:lossStatus', '—', '—']]
   },
   ldInAudit: {
     org: ORG, en: 'LOCAL EXCHANGE · INWARD DEBIT REVIEW', title: '同城交换提回借方复核单', seal: '复核专用章',
@@ -399,11 +423,12 @@ const DOCS = {
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
-      ['交换区域', '@exchArea', '付款人账号', '@payerAcct'],
-      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
-      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
-      ['票据号码', '@billNo', '币种', '@currency'],
-      ['金额', '@amount', '出票日期', '@issueDate']
+      ['交换区域', '@exchArea', '交换场次', '@exchSession'],
+      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
+      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
+      ['票据类型', '@billType', '票据号码', '@billNo'],
+      ['币种', '@currency', '金额', '@amount'],
+      ['出票日期', '@issueDate', '—', '—']
     ]
   },
   lcOutReg: {
@@ -412,11 +437,11 @@ const DOCS = {
     sign: ['经办柜员', '复核柜员'],
     rows: [
       ['交易类型', '@txType', '交换区域', '@exchArea'],
-      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
-      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
-      ['票据类型', '@billType', '票据号码', '@billNo'],
-      ['金额', '@amount', '出票日期', '@issueDate'],
-      ['业务顺序号', '#rt:seqNo', '—', '—']
+      ['交换场次', '@exchSession', '付款人账号', '@payerAcct'],
+      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
+      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
+      ['票据号码', '@billNo', '金额', '@amount'],
+      ['出票日期', '@issueDate', '业务顺序号', '#rt:seqNo']
     ]
   },
   lcOutAudit: {
@@ -425,18 +450,18 @@ const DOCS = {
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
-      ['交换区域', '@exchArea', '付款人账号', '@payerAcct'],
-      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
-      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
-      ['票据号码', '@billNo', '金额', '@amount'],
-      ['出票日期', '@issueDate', '—', '—']
+      ['交换区域', '@exchArea', '交换场次', '@exchSession'],
+      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
+      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
+      ['票据类型', '@billType', '票据号码', '@billNo'],
+      ['金额', '@amount', '出票日期', '@issueDate']
     ]
   },
   lcInReg: {
     org: ORG, en: 'LOCAL EXCHANGE · INWARD CREDIT', title: '同城交换提回贷方登记单', seal: '同城交换专用章',
     note: '提回贷方由收款人开户行登记，核对交换清单与进账金额后登记入账。',
     sign: ['经办柜员', '复核柜员'],
-    rows: [['业务顺序号', '@seqNo', '票据号码', '@billNo'], ['金额', '@amount', '处理状态', '#rt:lossStatus']]
+    rows: [['业务顺序号', '@seqNo', '票据号码', '@billNo'], ['交换场次', '@exchSession', '金额', '@amount'], ['处理状态', '#rt:lossStatus', '—', '—']]
   },
   lcInAudit: {
     org: ORG, en: 'LOCAL EXCHANGE · INWARD CREDIT REVIEW', title: '同城交换提回贷方复核单', seal: '复核专用章',
@@ -444,16 +469,17 @@ const DOCS = {
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
-      ['交换区域', '@exchArea', '付款人账号', '@payerAcct'],
-      ['付款人交换号', '@payerExch', '收款人账号', '@payeeAcct'],
-      ['收款人交换号', '@payeeExch', '票据类型', '@billType'],
-      ['票据号码', '@billNo', '币种', '@currency'],
-      ['金额', '@amount', '出票日期', '@issueDate']
+      ['交换区域', '@exchArea', '交换场次', '@exchSession'],
+      ['付款人账号', '@payerAcct', '付款人交换号', '@payerExch'],
+      ['收款人账号', '@payeeAcct', '收款人交换号', '@payeeExch'],
+      ['票据类型', '@billType', '票据号码', '@billNo'],
+      ['币种', '@currency', '金额', '@amount'],
+      ['出票日期', '@issueDate', '—', '—']
     ]
   },
   msgInReg: {
     org: ORG, en: 'INCOMING REMITTANCE', title: '来账登记单', seal: '资金汇划专用章',
-    note: '来账登记须核对报文性质、收付款人联行号与金额；联行号为 10 位，收付款行名须与联行号对应。',
+    note: '本单由收款人开户行办理：收到付款行发来的汇划报文后登记，须核对报文性质、收付款人联行号与金额；联行号为 10 位，收付款行名须与联行号对应。',
     sign: ['经办柜员', '复核柜员'],
     rows: [
       ['交易类型', '@txType', '报文性质', '@reportType'],
@@ -463,12 +489,13 @@ const DOCS = {
       ['收款人联行号', '@payeeBankNo', '收款人行名', '@payeeBank'],
       ['票据类型', '@billType', '凭证号码', '@voucherNo'],
       ['币种', '@currency', '金额', '@amount'],
-      ['出票日期', '@issueDate', '业务顺序号', '#rt:seqNo']
+      ['汇款用途', '@purpose', '汇款日期', '@issueDate'],
+      ['业务顺序号', '#rt:seqNo', '—', '—']
     ]
   },
   msgInAudit: {
     org: ORG, en: 'INCOMING REMITTANCE · REVIEW', title: '来账复核单', seal: '复核专用章',
-    note: '来账复核须逐项核对收付款人账号、名称、联行号与金额，核对无误后入账。',
+    note: '本单由收款人开户行复核岗办理：逐项核对收付款人账号、名称、联行号、金额与汇款用途，核对无误后入账。',
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
@@ -478,12 +505,12 @@ const DOCS = {
       ['收款人名称', '@payeeName', '收款人联行号', '@payeeBankNo'],
       ['收款人行名', '@payeeBank', '票据类型', '@billType'],
       ['凭证号码', '@voucherNo', '币种', '@currency'],
-      ['金额', '@amount', '—', '—']
+      ['金额', '@amount', '汇款用途', '@purpose']
     ]
   },
   msgOutReg: {
     org: ORG, en: 'OUTWARD REMITTANCE', title: '往账登记单', seal: '资金汇划专用章',
-    note: '往账登记由付款人开户行发起，须录入付款人联行号与收款人联行号；凭证号码取电汇凭证号。',
+    note: '本单由付款人开户行（本行）办理：须录入付款人联行号与收款人联行号；凭证号码取电汇凭证号。',
     sign: ['经办柜员', '复核柜员'],
     rows: [
       ['交易类型', '@txType', '报文性质', '@reportType'],
@@ -492,12 +519,12 @@ const DOCS = {
       ['收款人联行号', '@payeeBankNo', '收款人行名', '@payeeBank'],
       ['票据类型', '@billType', '凭证号码', '@voucherNo'],
       ['币种', '@currency', '金额', '@amount'],
-      ['业务顺序号', '#rt:seqNo', '—', '—']
+      ['汇款用途', '@purpose', '业务顺序号', '#rt:seqNo']
     ]
   },
   msgOutAudit: {
     org: ORG, en: 'OUTWARD REMITTANCE · REVIEW', title: '往账复核单', seal: '复核专用章',
-    note: '往账复核须核对联行号、收款人信息与金额，复核通过后报文发出，不得重复发送。',
+    note: '本单由付款人开户行（本行）复核岗办理：须核对联行号、收款人信息、金额与汇款用途，复核通过后报文发出，不得重复发送。',
     sign: ['复核柜员', '日期'],
     rows: [
       ['业务顺序号', '@seqNo', '交易类型', '@txType'],
@@ -506,7 +533,7 @@ const DOCS = {
       ['收款人名称', '@payeeName', '收款人联行号', '@payeeBankNo'],
       ['收款人行名', '@payeeBank', '票据类型', '@billType'],
       ['凭证号码', '@voucherNo', '币种', '@currency'],
-      ['金额', '@amount', '—', '—']
+      ['金额', '@amount', '汇款用途', '@purpose']
     ]
   }
 };

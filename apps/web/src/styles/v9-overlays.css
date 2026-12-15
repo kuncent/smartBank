@@ -1,0 +1,451 @@
+/* ============================================================================
+   v9 语境下的旧基元（Badge / Button / 弹层 / 抽屉 / 提示条 / 空态）
+   ----------------------------------------------------------------------------
+   教师端的弹层、抽屉与少量按钮仍复用 components/ui.tsx 与 global.css 的历史类名，
+   观感停留在旧版（方角徽标、矩形按钮、18px 圆角弹层）。这里把它们统一到 v9 的
+   胶囊按钮 / 药丸徽标 / 大圆角浮层上，避免同一页里出现两套设计语言。
+
+   弹层与抽屉用 portal 挂在 body 上，拿不到 .v9-stage 祖先，所以作用域取 body 上的
+   v9-body 类（V9Shell 挂载时加上、卸载时移除），页面内与弹层内一并覆盖。
+   ========================================================================== */
+
+/* ---------- 徽标：药丸形，与 .v9-pill 同一套配色 ---------- */
+.v9-body .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 22px;
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.v9-body .badge-neutral {
+  color: var(--v9-ink-3);
+  background: #edf3f8;
+}
+
+.v9-body .badge-success {
+  color: #2a9d74;
+  background: #dcf5ea;
+}
+
+.v9-body .badge-warning {
+  color: #b7791f;
+  background: #fdf0cf;
+}
+
+.v9-body .badge-danger {
+  color: #d64550;
+  background: #fde8ea;
+}
+
+.v9-body .badge-info {
+  color: var(--v9-teal-3);
+  background: #dcedfb;
+}
+
+.v9-body .badge-purple {
+  color: #5b43d6;
+  background: #ece7ff;
+}
+
+/* ---------- 按钮：胶囊形，与 .v9-btn 同一套尺寸与动效 ---------- */
+.v9-body .button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 19px;
+  gap: 8px;
+  font-family: var(--v9-sans);
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.35s var(--v9-spring), box-shadow 0.35s, background 0.3s, color 0.3s;
+}
+
+.v9-body .button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.v9-body .button:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.v9-body .button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.v9-body .button-primary {
+  color: #fff;
+  background: linear-gradient(118deg, #0066b3, #0a6fb3 55%, #004a85);
+  box-shadow: 0 12px 22px -12px rgba(10, 111, 179, 0.95);
+}
+
+.v9-body .button-primary:hover:not(:disabled) {
+  color: #fff;
+  box-shadow: 0 16px 26px -12px rgba(10, 111, 179, 1);
+}
+
+.v9-body .button-secondary {
+  color: var(--v9-ink-2);
+  background: #eef4fa;
+}
+
+.v9-body .button-secondary:hover:not(:disabled) {
+  color: var(--v9-teal-3);
+  background: #dcedfb;
+}
+
+.v9-body .button-ghost {
+  color: var(--v9-ink-2);
+  background: transparent;
+}
+
+.v9-body .button-ghost:hover:not(:disabled) {
+  color: var(--v9-teal-3);
+  background: #eef4fa;
+}
+
+.v9-body .button-danger {
+  color: #d64550;
+  background: #fde8ea;
+}
+
+.v9-body .button-danger:hover:not(:disabled) {
+  color: #b42318;
+  background: #fbd5d9;
+}
+
+.v9-body .button-sm {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.v9-body .button:focus-visible,
+.v9-body .icon-button:focus-visible {
+  outline: 3px solid rgba(79, 163, 224, 0.45);
+  outline-offset: 2px;
+}
+
+.v9-body .icon-button {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--v9-ink-2);
+}
+
+.v9-body .icon-button:hover {
+  color: var(--v9-teal-3);
+  background: #eef4fa;
+}
+
+/* ---------- 弹层：大圆角 + 深色衬底，与外壳的深色舞台同一套 ---------- */
+.v9-body .modal-backdrop,
+.v9-body .drawer-backdrop {
+  background: rgba(6, 19, 31, 0.52);
+  backdrop-filter: blur(6px);
+}
+
+.v9-body .modal-panel {
+  border: 0;
+  border-radius: 26px;
+  box-shadow: 0 40px 80px -30px rgba(6, 19, 31, 0.55), 0 4px 12px rgba(6, 19, 31, 0.08);
+}
+
+.v9-body .modal-header {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--v9-line);
+}
+
+.v9-body .modal-header h2 {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.v9-body .modal-header .eyebrow,
+.v9-body .drawer-header .eyebrow {
+  margin-bottom: 6px;
+  color: var(--v9-ink-3);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.v9-body .modal-body {
+  padding: 20px 24px;
+}
+
+.v9-body .modal-body p {
+  margin: 0;
+  color: var(--v9-ink-2);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.v9-body .modal-footer {
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--v9-line);
+  background: #f7fbff;
+}
+
+/* ---------- 抽屉：左圆角，贴着右侧滑出 ---------- */
+.v9-body .student-drawer {
+  width: min(540px, 100%);
+  border-radius: 28px 0 0 28px;
+  box-shadow: -30px 0 60px -30px rgba(6, 19, 31, 0.55);
+}
+
+.v9-body .drawer-header {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--v9-line);
+}
+
+.v9-body .drawer-header h2 {
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.v9-body .drawer-body {
+  padding: 20px 24px;
+}
+
+.v9-body .drawer-footer {
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--v9-line);
+  background: #f7fbff;
+}
+
+/* 学生档案头：头像用第一个 span，状态徽标是第二个 span，不能一起套头像样式（徽标会被撑成 67px 方块、白字压浅黄底）。 */
+.v9-body .student-profile-hero > span:first-child {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 12px;
+  border-radius: 20px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.v9-body .student-profile-hero h3 {
+  margin-bottom: 10px;
+  color: var(--v9-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.v9-body .student-profile-stats {
+  padding: 16px 8px;
+  border: 0;
+  border-radius: 18px;
+  background: #f2f8fd;
+}
+
+.v9-body .student-profile-stats > div {
+  gap: 5px;
+  border-right-color: var(--v9-line);
+}
+
+.v9-body .student-profile-stats span {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.v9-body .student-profile-stats strong {
+  color: var(--ink);
+  font-family: var(--v9-num);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.v9-body .detail-section h3 {
+  margin-bottom: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ---------- 提示条与空态 ---------- */
+.v9-body .notice {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.v9-body .notice-error {
+  color: #b42318;
+  background: #fde8ea;
+}
+
+.v9-body .notice-success {
+  color: #2a9d74;
+  background: #dcf5ea;
+}
+
+.v9-body .empty-state {
+  min-height: 170px;
+  color: var(--v9-ink-3);
+}
+
+.v9-body .empty-icon {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 12px;
+  color: #2e8fd6;
+  border-radius: 18px;
+  background: #d7ecfb;
+}
+
+.v9-body .empty-state h3 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.v9-body .empty-state p {
+  max-width: 320px;
+  margin-top: 6px;
+  color: var(--v9-ink-3);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* ---------- 弹层里的表单：输入框与外壳的搜索框同一套（浅底、无硬边、胶囊圆角） ---------- */
+.v9-body .modal-panel .field input,
+.v9-body .modal-panel .field textarea,
+.v9-body .modal-panel .field select,
+.v9-body .student-drawer .field input,
+.v9-body .student-drawer .field textarea,
+.v9-body .student-drawer .field select {
+  padding: 10px 14px;
+  color: var(--ink);
+  border: 0;
+  border-radius: 14px;
+  background: #eef4fa;
+  font-size: 13px;
+}
+
+.v9-body .modal-panel .field textarea,
+.v9-body .student-drawer .field textarea {
+  border-radius: 16px;
+  line-height: 1.7;
+}
+
+.v9-body .modal-panel .field input:focus,
+.v9-body .modal-panel .field textarea:focus,
+.v9-body .modal-panel .field select:focus,
+.v9-body .student-drawer .field input:focus,
+.v9-body .student-drawer .field textarea:focus,
+.v9-body .student-drawer .field select:focus {
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(79, 163, 224, 0.28);
+}
+
+.v9-body .modal-panel .field label,
+.v9-body .student-drawer .field label {
+  color: var(--v9-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- 表格与判分明细：表头更轻、行更透气 ---------- */
+/* 只改颜色与字重，不动内边距与字号：学情表八列在 1500 宽度下刚好排得下，动了就要横向滚动。 */
+.v9-body .data-table th {
+  color: var(--v9-ink-3);
+  border-top: 0;
+  border-bottom: 1px solid var(--v9-line);
+  background: #f5f9fd;
+  font-weight: 600;
+}
+
+.v9-body .data-table td {
+  color: var(--v9-ink-2);
+  border-bottom-color: var(--v9-line-2);
+}
+
+.v9-body .data-table tbody tr:hover {
+  background: #f7fbff;
+}
+
+.v9-body .grading-project {
+  padding: 9px 13px;
+  color: var(--v9-ink-2);
+  border: 1px solid var(--v9-line);
+  border-radius: 14px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.v9-body .grading-project strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.v9-body .grading-project span {
+  color: var(--v9-ink-3);
+}
+
+.v9-body .grading-project:hover {
+  border-color: rgba(46, 143, 214, 0.5);
+}
+
+.v9-body .grading-project.is-active {
+  border-color: rgba(46, 143, 214, 0.75);
+  background: #e8f3fb;
+}
+
+.v9-body .grading-node {
+  padding: 14px 16px;
+  border: 1px solid var(--v9-line);
+  border-radius: 18px;
+}
+
+.v9-body .grading-node.is-idle {
+  padding: 11px 16px;
+  background: #f7fbff;
+}
+
+.v9-body .grading-node header strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.v9-body .grading-node-meta {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.v9-body .grading-quiz {
+  border-top-color: var(--v9-line);
+}
+
+.v9-body .grading-quiz-head,
+.v9-body .grading-question {
+  color: var(--v9-ink-2);
+  font-size: 13px;
+}
+
+.v9-body .grading-quiz-head strong {
+  color: var(--ink);
+}
+
+.v9-body .grading-question ul {
+  color: var(--v9-ink-3);
+}

@@ -5,6 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "./lib/auth";
 import { queryClient } from "./lib/query-client";
 import App from "./App";
+import "./styles/tokens.css";
 import "./styles/global.css";
 
 /**
@@ -18,7 +19,7 @@ function exitIntro() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <App />
@@ -28,11 +29,21 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   </React.StrictMode>,
 );
 
-/* 登录页 / 数字孪生网点由页面组件在自身首帧渲染完成后开孔，
-   避免 React 懒加载 chunk 还没到达、页面还是空白时就掀幕；其他路由首帧后直接放行。 */
-const isGateRoute = /^\/(login|twin)?\/?$/.test(window.location.pathname);
-if (!isGateRoute) {
+/* 数字孪生网点由页面组件在自身首帧渲染完成后开孔，
+   避免 React 懒加载 chunk 还没到达、页面还是空白时就掀幕；
+   已登录的内页直接跳过开屏，其余路由首帧后放行。
+   /login 现在也由网点页承载（登录卡片叠在同一块画布上），开屏页由它等场景全部预热完再掀。 */
+const isTwinRoute = /^\/twin\/?$/.test(window.location.pathname);
+const isLoginRoute = /^\/login\/?$/.test(window.location.pathname);
+let hasSession = false;
+try {
+  hasSession = Boolean(localStorage.getItem("smartbank_token"));
+} catch {
+  // 存储不可用（受限 iframe 等）按未登录处理。
+}
+if (!isTwinRoute && !isLoginRoute) {
+  const host = window as Window & { __introExit?: (reason?: string) => void; __introSkip?: () => void };
   requestAnimationFrame(() => {
-    requestAnimationFrame(exitIntro);
+    requestAnimationFrame(() => (hasSession ? host.__introSkip?.() : exitIntro()));
   });
 }

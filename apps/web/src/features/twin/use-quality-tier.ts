@@ -57,15 +57,11 @@ export function useQualityTier() {
     }
   };
 
-  // 运行时按实测帧率自动降档：保留自动匹配标记，下次进入直接沿用。
+  // 运行时按实测帧率自动降档：只改本次会话的档位，不写本地存储。
+  // 写进去会被下次进入当成「手动选择」，从此不再自动降档，而提示仍然写着「已自动切换」。
   const setAutoTier = (next: QualityTier) => {
     setTierState(next);
     setManual(false);
-    try {
-      localStorage.setItem(storageKey, next);
-    } catch {
-      // 忽略隐私模式下的存储异常。
-    }
   };
 
   return { tier, setTier, setAutoTier, detected: initial.detected, manual };

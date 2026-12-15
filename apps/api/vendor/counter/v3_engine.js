@@ -7,6 +7,12 @@
    ══════════════════════════════════════════════════════════════ */
 const TELLER = { no: '000000006', pwd: '888888' };
 
+/* 项目八「通知存款支取通知」与项目十七「大额现金预约」共用 reserveAdd / reserveDel 节点类型，
+   按案例业务种类区分单据、岗位与规则 */
+function isNotice(c) { return !!(c && c.biz && c.biz.kind === '通知存款'); }
+/* 外币账户（美元、港币等）的定期存期档位不含三年、五年 */
+function isFx(c) { return !!(c && c.acct && c.acct.currency && !/^CNY/.test(String(c.acct.currency))); }
+
 function pad(n, w) { return String(n).padStart(w, '0'); }
 function norm(s) {
   return String(s == null ? '' : s).trim().replace(/[\s\u3000]/g, '')
@@ -16,7 +22,7 @@ function num(s) { const v = Number(String(s).replace(/[,，\s¥￥]/g, '')); ret
 /* 单据金额取值：各单据的金额栏位命名不一（amount / deposit / withdraw …），依次取第一个有效数值 */
 function amtOf(v) {
   if (!v) return 0;
-  const keys = ['amount', 'deposit', 'depositAmt', 'openAmt', 'drawAmt', 'withdraw', 'transAmt', 'payAmt', 'remitAmt', 'settleAmt', 'amt'];
+  const keys = ['amount', 'deposit', 'depositAmt', 'openAmt', 'drawAmt', 'withdraw', 'transfer', 'transAmt', 'payAmt', 'remitAmt', 'settleAmt', 'amt'];
   for (const k of keys) {
     const n = num(v[k]);
     if (isFinite(n) && n !== 0) return n;
@@ -162,7 +168,7 @@ const BUILD = {
     f: [
       ['rt.customerNo', '客户号', 'text', '从本笔记账数据抄录，客户号是修改的唯一索引。'],
       ['cust.phone~a', '修改后联系电话', 'text', '填写变更后的号码（案例中箭头右侧的值）。'],
-      ['biz.reason', '变更原因', 'text', '须具体可核，如「原手机号停用」。']
+      ['biz.changeReason', '变更原因', 'text', '须具体可核，如「原手机号停用」。', null, 'reason']
     ],
     prod: (rt) => { rt.phoneChanged = '1'; }
   }),
@@ -173,7 +179,7 @@ const BUILD = {
       ['rt.customerNo', '客户号', 'text', '从本笔记账数据抄录。'],
       ['corp.name', '中文名称', 'text', '名称变更须提供工商核准通知书。'],
       ['corp.capital~a', '注册资本（元）', 'num', '填写变更后的注册资本（箭头右侧值）。'],
-      ['biz.reason', '变更原因', 'text', '如「引进战略投资者，注册资本变更」。']
+      ['biz.changeReason', '变更原因', 'text', '如「引进战略投资者，注册资本变更」。', null, 'reason']
     ],
     prod: (rt) => { rt.capitalChanged = '1'; }
   }),
@@ -187,6 +193,7 @@ const BUILD = {
       ['acct.currency', '币种', 'select', '按客户申请币种选择，开户后不可随意变更。', OPT.ccy],
       ['acct.cashFlag', '钞汇', 'select', '钞户为现金存取，汇户为跨境汇款。', OPT.cashFlag],
       ['acct.acctNature', '账户性质', 'select', '结算户可办理转账，储蓄户仅存取现金。', OPT.acctNature],
+      ['acct.acctClass', '账户类别', 'select', '个人银行账户分 I、II、III 类，柜面开立的实体账户为 I 类户，同一客户在同一家银行只能开立一个 I 类户。', OPT.acctClass],
       ['acct.voucherType', '凭证类型', 'select', '按客户申请介质选择，凭证号码须在该类号段内。', VNAMES],
       [c => stockStart(c), '凭证号码', 'text', '取该类凭证号段的起始号码（案例「凭证与授权」栏凭证号段）。', null, 'voucherNo', '案例资料·凭证号段'],
       ['acct.drawType', '支取方式', 'select', '个人账户一般为 4 密码。', OPT.drawType],
@@ -197,6 +204,28 @@ const BUILD = {
       rt.account = '200000' + pad(123250000 + rt.__pid * 1000 + rt.__ni * 7, 9);
       rt.cardNo = (stockOf(rt.__vt) || STOCK['902']).start;
       rt.balance = num(rt.balance) || 0;
+    }
+  }),
+  /* 同一客户已有 I 类户时新开的个人活期账户：账号记入 rt.newAccount，不覆盖原账户与信用卡卡号 */
+  openP2: c => ({
+    d: 'openP2', r: '临柜柜员',
+    rules: ['同一客户在同一家银行只能开立一个 I 类户，原 I 类户未销户前新开账户只能为 II 类户。', '凭证号码须按钱箱内该类型凭证的顺序取下一张可用号，不得跳号、不得与已用卡号重复。', '支取密码由客户在密码键盘自行录入两次，两次须一致。'],
+    f: [
+      ['cust.idType', '证件类型', 'select', '与客户信息建立时一致。', OPT.idTypeP],
+      ['cust.idNo', '证件号码', 'text', '与客户信息建立时一致。'],
+      ['acct.currency', '币种', 'select', '按客户申请币种选择，开户后不可随意变更。', OPT.ccy],
+      ['acct.cashFlag', '钞汇', 'select', '钞户为现金存取，汇户为跨境汇款。', OPT.cashFlag],
+      ['acct.acctNature', '账户性质', 'select', '结算户可办理转账，储蓄户仅存取现金。', OPT.acctNature],
+      ['acct.acctClass~a', '账户类别', 'select', '原 I 类户尚未销户，本次新开账户为 II 类户（案例箭头右侧值）。', OPT.acctClass],
+      ['acct.voucherType', '凭证类型', 'select', '按客户申请介质选择，凭证号码须在该类号段内。', VNAMES],
+      [c => pad(num(stockStart(c)) + 1, 8), '凭证号码', 'text', '首张已用于原账户，按号段顺序取下一张可用号。', null, 'voucherNo', '案例资料·凭证号段'],
+      ['acct.drawType', '支取方式', 'select', '个人账户一般为 4 密码。', OPT.drawType],
+      ['biz.newPwd', '支取密码', 'pwd', '6 位数字，由客户自行录入（新账户密码）。', null, 'pwd'],
+      ['same:acct.pwd', '确认密码', 'pwd2', '再录入一次，两次必须一致。']
+    ],
+    prod: (rt) => {
+      rt.newAccount = '200000' + pad(123310000 + rt.__pid * 1000 + rt.__ni * 7, 9);
+      rt.newCardNo = pad(num(stockStart(c)) + 1, 8);
     }
   }),
   openT: c => {
@@ -211,6 +240,7 @@ const BUILD = {
         ['acct.currency', '币种', 'select', '零存整取、教育储蓄、存本取息仅人民币。', OPT.ccy],
         ['acct.cashFlag', '钞汇', 'select', '现钞存取选 C 钞户。', OPT.cashFlag],
         ['acct.acctNature', '账户性质', 'select', '储蓄存款选 02 个人储蓄户。', OPT.acctNature],
+        ['acct.acctClass', '账户类别', 'select', '个人银行账户分 I、II、III 类，柜面开立的实体账户为 I 类户，同一客户在同一家银行只能开立一个 I 类户。', OPT.acctClass],
         ['acct.voucherType', '凭证类型', 'select', '按案例凭证类型选择。', VNAMES],
         [c => stockStart(c), '凭证号码', 'text', '取该类凭证号段的起始号码（案例「凭证与授权」栏）。', null, 'voucherNo', '案例资料·凭证号段'],
         ...(has('term') ? [['acct.term', '存期', 'select', '按案例存期选择，与利率档位联动。', OPT.termZ]] : []),
@@ -230,7 +260,7 @@ const BUILD = {
   },
   openC: c => ({
     d: 'openC', r: '临柜柜员',
-    rules: ['单位开户须先有客户号，客户号可从本笔记账数据抄录。', '开立基本存款账户须核发开户登记证，格式为 J + 13 位数字。', '账户类型、账户科目须与存款品种匹配。'],
+    rules: ['单位开户须先有客户号，客户号可从本笔记账数据抄录。', '开立基本存款账户须经银行审核并向人民银行备案；本行系统登记开户登记证号，格式为 J + 13 位数字。', '账户类型、账户科目须与存款品种匹配。'],
     f: [
       ['rt.customerNo', '客户号', 'text', '客户号由建立客户节点生成。'],
       ['acct.currency', '币种', 'select', '人民币基本户选 CNY 人民币。', OPT.ccy],
@@ -251,7 +281,7 @@ const BUILD = {
     f: [
       ['rt.customerNo', '客户号', 'text', '客户号由建立客户节点生成。'],
       ['acct.currency', '币种', 'select', '按外汇登记证币种选择。', OPT.ccy],
-      ['acct.cashFlag', '钞汇', 'select', '外币结算一般开 C 钞户。', OPT.cashFlag],
+      ['acct.cashFlag', '钞汇', 'select', '外币结算一般开 R 汇户，现钞存取才开 C 钞户。', OPT.cashFlag],
       ['acct.acctType', '账户类型', 'select', '活期结算选 01 结算户。', OPT.acctTypeC],
       ['acct.interest', '计息方式', 'select', '外币活期按季或按半年结息。', OPT.interest],
       ['acct.subject', '账户科目', 'select', '外贸企业选 2013 外贸存款。', OPT.subject],
@@ -263,32 +293,34 @@ const BUILD = {
     prod: (rt) => { rt.account = '200000' + pad(123280000 + rt.__pid * 1000 + rt.__ni * 7, 9); rt.balance = num(rt.balance) || 0; }
   }),
   openTc: c => ({
-    d: 'openC', r: '临柜柜员', title: '单位定期存款开户申请书',
+    d: 'openTc', r: '临柜柜员', title: '单位定期存款开户申请书',
     rules: ['定期账户类型为 13 定期存款户，账户科目 2051 定期存款。', '定期支取方式为印鉴、支付密码或印鉴＋支付密码。', '开户后须从同客户号活期账户转入资金。'],
     f: [
       ['rt.customerNo', '客户号', 'text', '从本笔记账数据抄录。'],
       ['acct.currency', '币种', 'select', '与活期账户同币种。', OPT.ccy],
       ['acct.cashFlag', '钞汇', 'select', '与活期账户同钞汇。', OPT.cashFlag],
-      ['acct.acctType', '账户类型', 'select', '定期存款户选 13。', OPT.acctTypeC],
-      ['acct.interest', '计息方式', 'select', '定期一般到期计息。', OPT.interest],
-      ['acct.subject', '账户科目', 'select', '定期存款选 2051。', OPT.subject],
+      ['acct.acctType~a', '账户类型', 'select', '定期存款户选 13。', OPT.acctTypeC],
+      ['acct.interest~a', '计息方式', 'select', '定期一般到期计息。', OPT.interest],
+      ['acct.subject~a', '账户科目', 'select', '定期存款选 2051。', OPT.subject],
+      ['acct.term', '存期', 'select', '按案例存期选择，存期与利率档位联动。', OPT.termZ],
       ['acct.drawType', '支取方式', 'select', '公司定期常用印鉴＋支付密码。', OPT.drawType],
-      ['acct.pwd', '支付密码', 'pwd', '定期账户支付密码，按案例录入。']
+      ['acct.pwd~a', '支付密码', 'pwd', '定期账户支付密码，按案例录入。']
     ],
     prod: (rt) => { rt.termAccount = '200000' + pad(123290000 + rt.__pid * 1000 + rt.__ni * 7, 9); }
   }),
   openFxT: c => ({
-    d: 'openFx', r: '临柜柜员', title: '外币定期存款开户申请书',
+    d: 'openFxT', r: '临柜柜员', title: '外币定期存款开户申请书',
     rules: ['外币定期账户类型为 13 定期存款户，科目 2051。', '外汇证号须在有效期内。', '定期存期档位不含三年、五年。'],
     f: [
       ['rt.customerNo', '客户号', 'text', '从本笔记账数据抄录。'],
       ['acct.currency', '币种', 'select', '与外币活期同币种。', OPT.ccy],
       ['acct.cashFlag', '钞汇', 'select', '与活期账户同钞汇。', OPT.cashFlag],
-      ['acct.acctType', '账户类型', 'select', '定期存款户选 13。', OPT.acctTypeC],
-      ['acct.interest', '计息方式', 'select', '定期到期计息。', OPT.interest],
-      ['acct.subject', '账户科目', 'select', '定期存款选 2051。', OPT.subject],
+      ['acct.acctType~a', '账户类型', 'select', '定期存款户选 13。', OPT.acctTypeC],
+      ['acct.interest~a', '计息方式', 'select', '定期到期计息。', OPT.interest],
+      ['acct.subject~a', '账户科目', 'select', '定期存款选 2051。', OPT.subject],
+      ['biz.term', '存期', 'select', '外币定期存期为一月、三月、六月、一年、二年，不含三年、五年。', OPT.termFx],
       ['acct.drawType', '支取方式', 'select', '按案例选择支付密码。', OPT.drawType],
-      ['acct.pwd', '支付密码', 'pwd', '按案例密码录入。'],
+      ['acct.pwd~a', '支付密码', 'pwd', '按案例密码录入。'],
       ['acct.forexNo', '外汇证号', 'text', '与外币活期账户同一外汇证号。'],
       ['acct.forexEnd', '外汇证有效期至', 'date', '外汇登记证有效期截止日。']
     ],
@@ -309,15 +341,17 @@ const BUILD = {
     prod: (rt, v) => { rt.balance = (num(rt.balance) || 0) + amtOf(v); rt.serial = 'SN' + pad(20261126001 + rt.__pid * 100 + rt.__ni, 8); }
   }),
   depT: c => ({
-    d: 'deposit', r: '临柜柜员', title: '定期储蓄存款存入凭条',
-    rules: ['定期存入须核对账号、币种与钞汇，金额按案例录入。', '现金存入选 01 现金；转账存入须填转出方账号。'],
+    d: 'termDeposit', r: '临柜柜员', title: '定期储蓄存款存入凭条',
+    rules: ['定期存入须核对账号、币种与钞汇，金额按案例录入。', '现金存入选 01 现金；转账存入须填转出方账号。']
+      .concat(c.biz && c.biz.authFlag ? ['本笔金额较大，须由授权柜员当场刷卡授权并录入授权密码。'] : []),
     f: [
       ['rt.account', '账号', 'text', '从本笔记账数据抄录定期账号。'],
       ['cust.cn', '户名', 'text', '须与账户登记户名一致。'],
       ['acct.currency', '币种', 'select', '与账户币种一致。', OPT.ccy],
       ['acct.cashFlag', '钞汇', 'select', '与账户钞汇标志一致。', OPT.cashFlag],
       ['biz.deposit', '金额（小写）', 'num', '按案例存入金额录入。'],
-      ['biz.source', '存款类别', 'select', '现金存入选 01 现金。', OPT.sourceP]
+      ['biz.source', '存款类别', 'select', '现金存入选 01 现金。', OPT.sourceP],
+      ...(c.biz && c.biz.authFlag ? AUTHF : [])
     ],
     prod: (rt, v) => { rt.balance = (num(rt.balance) || 0) + amtOf(v); rt.serial = 'SN' + pad(20261126101 + rt.__pid * 100 + rt.__ni, 8); }
   }),
@@ -336,8 +370,9 @@ const BUILD = {
     prod: (rt, v) => { rt.balance = (num(rt.balance) || 0) - amtOf(v); rt.serial = 'SN' + pad(20261126201 + rt.__pid * 100 + rt.__ni, 8); }
   }),
   wdT: c => ({
-    d: 'withdraw', r: '临柜柜员', title: '定期储蓄存款支取凭条',
-    rules: ['定期支取须核对账号、密码与余额。', '提前支取按活期利率计息，须客户本人办理。'],
+    d: 'termWithdraw', r: '临柜柜员', title: '定期储蓄存款支取凭条',
+    rules: ['定期支取须核对账号、密码与余额。', '提前支取按活期利率计息，须客户本人办理。']
+      .concat(c.biz && c.biz.authFlag ? ['本笔金额较大，须由授权柜员当场刷卡授权并录入授权密码。'] : []),
     f: [
       ['rt.account', '账号', 'text', '从本笔记账数据抄录定期账号。'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
@@ -345,7 +380,8 @@ const BUILD = {
       ['acct.cashFlag', '钞汇', 'select', '与账户钞汇标志一致。', OPT.cashFlag],
       ['biz.withdraw', '金额（小写）', 'num', '按案例支取金额录入。'],
       ['biz.source', '支取类别', 'select', '取现选 01 现金。', OPT.sourceP],
-      ['acct.pwd', '支取密码', 'pwd', '验证账户支取密码。']
+      ['acct.pwd', '支取密码', 'pwd', '验证账户支取密码。'],
+      ...(c.biz && c.biz.authFlag ? AUTHF : [])
     ],
     prod: (rt, v) => { rt.balance = (num(rt.balance) || 0) - amtOf(v); rt.serial = 'SN' + pad(20261126301 + rt.__pid * 100 + rt.__ni, 8); }
   }),
@@ -383,7 +419,7 @@ const BUILD = {
       ['rt.account', '账号', 'text', '从本笔记账数据抄录。'],
       ['corp.name', '户名', 'text', '与开户登记名称一致。'],
       ['acct.chequeType', '取款凭证种类', 'select', '现金支票为 604。', ['604 现金支票', '605 人民币转账支票']],
-      ['biz.chequeNo', '凭证号码', 'text', '客户已购现金支票的号码，按案例录入。'],
+      ['biz.cashChequeNo', '凭证号码', 'text', '客户已购现金支票的号码，按案例录入。', null, 'chequeNo'],
       ['biz.checkDate', '签发日期', 'date', '须在操作日期前 10 日内。'],
       ['biz.withdraw', '支取金额', 'num', '按案例取款金额录入。'],
       ['biz.analysis', '分析码', 'select', '按款项用途选择分析码。', OPT.analysis]
@@ -400,32 +436,34 @@ const BUILD = {
       ['biz.transfer', '转账金额', 'num', '按案例转账金额录入。'],
       ['biz.toAccount', '转入账号', 'text', '按案例收款账号录入。'],
       ['acct.chequeType2', '转账凭证种类', 'select', '人民币转账支票为 605。', ['605 人民币转账支票', '610 外币转账支票']],
-      ['biz.chequeNo', '凭证号码', 'text', '客户已购转账支票号码。'],
+      ['biz.transferChequeNo', '凭证号码', 'text', '客户已购转账支票号码。', null, 'chequeNo'],
       ['biz.checkDate', '签发日期', 'date', '须在操作日期前 10 日内。']
     ],
     prod: (rt, v) => { rt.balance = (num(rt.balance) || 0) - amtOf(v); rt.serial = 'SN' + pad(20261126701 + rt.__pid * 100 + rt.__ni, 8); }
   }),
   depTc: c => ({
-    d: 'transfer', r: '临柜柜员', title: '单位定期存款存入凭证',
-    rules: ['定期存入的转出账户须为同客户号、同币种、同钞汇的活期账户。', '转账支票须为客户已购买的凭证，号码按案例录入。', '转入账号为定期账户，存期与利率档位联动。'],
+    d: 'termDepC', r: '临柜柜员', title: '单位定期存款存入凭证',
+    rules: ['定期存入的转出账户须为同客户号、同币种、同钞汇的活期账户。', '转账支票须为客户已购买的凭证，号码按案例录入，签发日期须在操作日期前 10 日内。', '转入账号为定期账户，存期与利率档位联动。'],
     f: [
-      [(c.acct && c.acct.account) ? 'acct.account' : 'rt.account', '转出账号', 'text', '本公司活期结算账号，按案例「账户与产品要素」录入。'],
+      ['rt.account', '转出账号', 'text', '本公司活期结算账号，从本笔记账数据抄录。'],
       ['rt.termAccount', '转入账号', 'text', '前开立的定期账号，从记账数据抄录。'],
       ['biz.termVoucherType', '凭证类型', 'select', '人民币定期用 605，外币用 610。', ['605 人民币转账支票', '610 外币转账支票']],
       ['biz.termChequeNo', '凭证号码', 'text', '客户已购转账支票号码。'],
+      ['biz.checkDate', '签发日期', 'date', '转账支票签发日期，须在操作日期前 10 日内。'],
       ['biz.deposit', '金额（小写）', 'num', '按案例定期存入金额录入。'],
-      [(c.acct && c.acct.term) ? 'acct.term' : 'biz.term', '存期', 'select', '按案例存期选择。', OPT.termZ]
+      [(c.acct && c.acct.term) ? 'acct.term' : 'biz.term', '存期', 'select', isFx(c) ? '外币定期存期为一月、三月、六月、一年、二年，不含三年、五年。' : '按案例存期选择。', isFx(c) ? OPT.termFx : OPT.termZ]
     ],
     prod: (rt, v) => { rt.termBalance = amtOf(v); rt.balance = (num(rt.balance) || 0); rt.serial = 'SN' + pad(20261126801 + rt.__pid * 100 + rt.__ni, 8); }
   }),
   wdTc: c => ({
-    d: 'withdrawC', r: '临柜柜员', title: '单位定期存款支取凭证',
-    rules: ['定期支取须核对定存编号与余额。', '支取款项转回同客户号活期账户，不得提现。'],
+    d: 'termWdC', r: '临柜柜员', title: '单位定期存款支取凭证',
+    rules: ['定期支取须核对定存编号与余额。', '支取款项转回同客户号活期账户，不得提现。', '转账支票签发日期须在操作日期前 10 日内。'],
     f: [
       ['rt.termAccount', '转出账号', 'text', '定期账号，从记账数据抄录。'],
       ['corp.name', '户名', 'text', '与开户登记名称一致。'],
       ['biz.termVoucherType', '凭证类型', 'select', '人民币用 605，外币用 610。', ['605 人民币转账支票', '610 外币转账支票']],
-      ['biz.termChequeNo', '凭证号码', 'text', '客户已购转账支票号码，按案例录入。'],
+      ['biz.wdChequeNo', '凭证号码', 'text', '支取所用转账支票号码，与存入所用支票不得为同一张。', null, 'termChequeNo'],
+      ['biz.checkDate', '签发日期', 'date', '转账支票签发日期，须在操作日期前 10 日内。'],
       ['biz.withdraw', '支取金额', 'num', '全额支取时与定期余额一致。'],
       [(c, rt) => rt.account || pick(c, {}, 'acct.account'), '转入账号', 'text', '转回本公司活期账户。', null, 'account', '本笔记账数据']
     ],
@@ -433,7 +471,7 @@ const BUILD = {
   }),
   settle: c => ({
     d: 'settle', r: '临柜柜员',
-    rules: ['结清须结付全部利息，余额按「01 现金 / 02 转账」方式支取。', '选转账支取时须填写转入方账号。'],
+    rules: ['结清须结付全部利息，余额按「01 现金 / 02 转账」方式支取。', '结清后账户即行销户，不得再发生任何交易。'],
     f: [
       ['rt.account', '账号', 'text', '从本笔记账数据抄录。'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
@@ -472,12 +510,12 @@ const BUILD = {
     prod: (rt) => { rt.closed = '1' }
   }),
   closeTc: c => ({
-    d: 'close', r: '临柜柜员', title: '单位定期账户销户申请书',
+    d: 'closeTc', r: '临柜柜员', title: '单位定期账户销户申请书',
     rules: ['定期销户前账户下不得有未结清的定期存款。', '销户须核验支付密码与预留印鉴，收回单位定期存单。'],
     f: [
       ['rt.termAccount', '账号', 'text', '定期账号，从记账数据抄录。'],
       ['corp.name', '户名', 'text', '与开户登记名称一致。'],
-      ['acct.pwd', '支付密码', 'pwd', '验证定期账户支付密码。'],
+      ['acct.pwd~a', '支付密码', 'pwd', '验证定期账户支付密码。'],
       ['biz.reason', '销户原因', 'text', '按案例事由录入。']
     ],
     prod: (rt) => { rt.closed = '1' }
@@ -488,7 +526,7 @@ const BUILD = {
     rules: ['冻结须凭有权机关正式法律文书，文书编号为「8 位日期 + 5 位顺序号」。', '冻结到期日默认为 6 个月后，可按文书调整。', '冻结业务编号由系统生成，变更、解冻均须凭该编号。'],
     f: [
       ['biz.freezeType', '冻结方式', 'select', '按文书要求选择账户冻结或金额冻结。', OPT.freezeType],
-      ['acct.account', '账号', 'text', '被冻结账户账号，按案例录入。'],
+      ['rt.account', '账号', 'text', '被冻结账户账号，从本笔记账数据抄录。', null, 'account'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
       ['biz.docNo', '冻结文书编号', 'text', '13 位：8 位日期 + 5 位顺序号。'],
       ['biz.startDate', '冻结起始日', 'date', '冻结生效日期。'],
@@ -502,7 +540,7 @@ const BUILD = {
     rules: ['变更须凭新的法律文书，仅可延长到期日。', '冻结方式、账号等要素由系统带出不可修改。'],
     f: [
       ['rt.freezeNo', '冻结业务编号', 'text', '冻结节点生成的编号，从记账数据抄录。'],
-      ['acct.account', '账号', 'text', '被冻结账户账号。'],
+      ['rt.account', '账号', 'text', '被冻结账户账号，从本笔记账数据抄录。', null, 'account'],
       ['biz.oldEnd', '原冻结到期日', 'date', '冻结时的到期日。'],
       ['biz.newEndDate', '新冻结到期日', 'date', '变更后的到期日，须晚于原到期日。'],
       ['biz.changeDoc', '变更文书编号', 'text', '13 位，按案例录入。']
@@ -514,7 +552,7 @@ const BUILD = {
     rules: ['解冻须凭解冻通知书办理。', '计息标志 Y 计息时补发冻结期间利息，N 不计息则不发。'],
     f: [
       ['rt.freezeNo', '冻结业务编号', 'text', '冻结节点生成的编号。'],
-      ['acct.account', '账号', 'text', '被冻结账户账号。'],
+      ['rt.account', '账号', 'text', '被冻结账户账号，从本笔记账数据抄录。', null, 'account'],
       ['biz.interestFlag', '计息标志', 'select', '按文书要求选择 Y 计息 / N 不计息。', OPT.interestFlag],
       ['biz.unfreezeDoc', '解冻文书编号', 'text', '13 位，按案例录入。'],
       ...AUTHF
@@ -525,7 +563,7 @@ const BUILD = {
     d: 'pwdReset', r: '账户服务柜员',
     rules: ['密码重置须本人持有效身份证件办理并留存影像。', '新密码两次输入须一致，重置后原密码立即失效。'],
     f: [
-      ['acct.account', '账号', 'text', '需重置密码的账号。'],
+      ['rt.account', '账号', 'text', '需重置密码的账号，从本笔记账数据抄录。', null, 'account'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
       ['cust.idType', '证件类型', 'select', '与开户证件一致。', OPT.idTypeP],
       ['cust.idNo', '证件号码', 'text', '与开户证件一致。'],
@@ -538,10 +576,10 @@ const BUILD = {
     d: 'vouLost', r: '账户服务柜员',
     rules: ['挂失后账户只收不付，须核对证件与账户密码。', '挂失业务编号由系统生成，解挂时须提供。'],
     f: [
-      ['acct.account', '账号', 'text', '挂失账户账号。'],
+      ['rt.account', '账号', 'text', '挂失账户账号，从本笔记账数据抄录。', null, 'account'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
       ['acct.voucherType', '凭证类型', 'select', '按账户介质选择。', VNAMES],
-      ['acct.voucherNo', '凭证号码', 'text', '挂失的卡号/凭证号。'],
+      ['rt.cardNo', '凭证号码', 'text', '挂失的卡号，从本笔记账数据抄录。', null, 'voucherNo'],
       ['cust.idType', '证件类型', 'select', '与开户证件一致。', OPT.idTypeP],
       ['cust.idNo', '证件号码', 'text', '与开户证件一致。'],
       ['acct.pwd', '账户密码', 'pwd', '验证账户密码。'],
@@ -555,7 +593,7 @@ const BUILD = {
     rules: ['解挂恢复卡片使用；选「01 补发」须录入新凭证号码并设置密码。', '须核验本人证件与凭证密码。'],
     f: [
       [() => '02 解挂', '业务类别', 'select', '本节点为凭证解挂，业务类别选 02 解挂。', OPT.bizLost, 'bizType'],
-      ['acct.account', '账号', 'text', '挂失账户账号。'],
+      ['rt.account', '账号', 'text', '挂失账户账号，从本笔记账数据抄录。', null, 'account'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
       ['rt.lostNo', '挂失业务编号', 'text', '挂失节点生成的编号，从记账数据抄录。'],
       ['cust.idType', '证件类型', 'select', '与开户证件一致。', OPT.idTypeP],
@@ -568,20 +606,26 @@ const BUILD = {
     d: 'reMag', r: '账户服务柜员',
     rules: ['补写磁须验证卡密码，写磁后当场试刷。', '仍无法读卡须办理换卡。'],
     f: [
-      ['acct.voucherNo', '卡号', 'text', '需补写磁的卡号。'],
+      ['rt.cardNo', '卡号', 'text', '需补写磁的卡号，从本笔记账数据抄录。', null, 'voucherNo'],
       ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
       ['acct.pwd', '支取密码', 'pwd', '验证卡密码。']
     ]
   }),
   cardReplace: c => ({
     d: 'cardReplace', r: '账户服务柜员',
-    rules: ['换卡须收回旧卡当场剪角作废。', '新卡号为钱箱内同卡类可用号段首张。'],
+    rules: ['换卡须收回旧卡当场剪角作废。', '新卡号按钱箱内同卡类号段的顺序取下一张可用号，不得跳号。'],
     f: [
-      ['acct.voucherNo', '原卡号', 'text', '需更换的旧卡号。'],
+      ['rt.cardNo', '原卡号', 'text', '需更换的旧卡号，从本笔记账数据抄录。', null, 'voucherNo'],
       ['acct.voucherType', '新卡类型', 'select', '与旧卡同类介质。', VNAMES],
       ['acct.pwd', '支取密码', 'pwd', '验证旧卡密码。']
     ],
-    prod: (rt) => { const st = stockOf(rt.__vt) || STOCK['902']; rt.oldCard = rt.cardNo; rt.cardNo = pad(Number(st.start) + 5, 8); rt.replaced = '1'; }
+    prod: (rt, v) => {
+      const st = stockOf(rt.__vt) || STOCK['902'];
+      const old = num(v && v.voucherNo);
+      rt.oldCard = rt.cardNo || (isFinite(old) ? pad(old, 8) : '');
+      rt.cardNo = isFinite(old) && old > 0 ? pad(old + 1, 8) : pad(Number(st.start) + 5, 8);
+      rt.replaced = '1';
+    }
   }),
   cardPwdChg: c => ({
     d: 'cardPwdChg', r: '账户服务柜员',
@@ -773,7 +817,21 @@ const BUILD = {
       ['biz.post', '职位', 'text', '修改后的职位，按案例录入。']
     ]
   }),
-  reserveAdd: c => ({
+  reserveAdd: c => (isNotice(c) ? {
+    d: 'noticeBook', r: '临柜柜员',
+    rules: ['一天通知存款须提前一日通知银行，通知支取日期为业务日的次日。', '通知支取金额不得超过账户余额；未按通知日期与金额支取的，按活期利率计息。'],
+    f: [
+      [() => '01 添加', '业务类型', 'select', '本节点为支取通知登记，业务类型选 01 添加。', OPT.bizReserve, 'bizType'],
+      ['rt.account', '通知存款账号', 'text', '从本笔记账数据抄录通知存款账号。'],
+      ['cust.cn', '户名', 'text', '与账户登记户名一致。'],
+      ['cust.idType', '证件类型', 'select', '与开户证件一致。', OPT.idTypeP],
+      ['cust.idNo', '证件号码', 'text', '与开户证件一致。'],
+      ['biz.reserveDate', '通知支取日期', 'date', '一天通知存款须为业务日的次日。'],
+      ['biz.reserveAmt', '通知支取金额', 'num', '按案例通知金额录入，不得超过账户余额。'],
+      ['cust.phone', '联系电话', 'text', '本人手机号。']
+    ],
+    prod: (rt) => { rt.reserveNo = 'TZ' + pad(20261126001 + rt.__pid, 6); }
+  } : {
     d: 'reserve', r: '电子银行柜员',
     rules: ['预约支取金额不得低于 5 万元。', '预约日期须为未来日期，未按约支取需重新预约。'],
     f: [
@@ -800,7 +858,16 @@ const BUILD = {
       ['cust.phone', '联系电话', 'text', '本人手机号。']
     ]
   }),
-  reserveDel: c => ({
+  reserveDel: c => (isNotice(c) ? {
+    d: 'noticeBook', r: '临柜柜员',
+    rules: ['通知取消后本次通知作废，须重新办理支取通知。', '取消通知后支取的，按活期利率计息。'],
+    f: [
+      [() => '03 删除', '业务类型', 'select', '本节点为通知取消，业务类型选 03 删除。', OPT.bizReserve, 'bizType'],
+      ['rt.account', '通知存款账号', 'text', '原通知的存款账号。'],
+      ['rt.reserveNo', '通知编号', 'text', '待取消的通知编号，从记账数据抄录。']
+    ],
+    prod: (rt) => { rt.reserveDeleted = '1' }
+  } : {
     d: 'reserve', r: '电子银行柜员',
     rules: ['删除状态所有信息不可修改，只能查看。', '提交即删除，预约编号作废。'],
     f: [
@@ -874,7 +941,7 @@ const BUILD = {
     prod: (rt) => { rt.certBound = '1' }
   }),
   certChgC: c => ({
-    d: 'certC', r: '电子银行柜员', title: '企业数字证书更换申请表',
+    d: 'certChgC', r: '电子银行柜员', title: '企业数字证书更换申请表',
     rules: ['更换须录入新证书编号，原证书同时失效。', '更换前须核对原证书绑定的操作员。'],
     f: [
       [() => '02 更换', '受理业务类型', 'select', '本节点为证书更换，受理业务类型选 02 更换。', OPT.bizCertC, 'bizType'],
@@ -933,7 +1000,7 @@ const BUILD = {
   }),
   cardDep: c => ({
     d: 'creditDep', r: '信用卡柜员',
-    rules: ['存现金额超过透支额度部分形成溢缴款。', '溢缴款不计息，取现时优先使用溢缴款。'],
+    rules: ['存入金额超出当前欠款的部分形成溢缴款。', '溢缴款不计息，取现时优先使用溢缴款。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '已激活的信用卡号。'],
       ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
@@ -951,62 +1018,94 @@ const BUILD = {
       ['biz.cashAdvance', '取现金额', 'num', '按案例取现金额录入（溢缴款取现 3624 元）。'],
       ['cust.idNo', '证件号码', 'text', '持卡人证件号码。'],
       ['biz.tradePwd', '交易密码', 'pwd', '验证交易密码。'],
-      ['biz.feeType', '收费类型', 'select', '按案例选择现金收费。', OPT.fee]
+      ['biz.feeType', '收费类型', 'select', '按案例收费状态选择（溢缴款取现免收手续费）。', OPT.fee]
+    ],
+    prod: (rt, v) => { rt.cashOut = amtOf(v); rt.creditBal = (num(rt.creditBal) || 0) + amtOf(v); }
+  }),
+  /* 透支取现：与溢缴款取现分两笔办理，取现类型、金额、收费取案例箭头右侧值 */
+  cardCashAdv: c => ({
+    d: 'creditCash', r: '信用卡柜员', title: '信用卡透支取现凭条',
+    rules: ['透支取现占用信用额度并按日计息，取现金额不得超过可用额度。', '透支取现须验证交易密码，并按案例收取手续费。'],
+    f: [
+      ['rt.cardNo', '信用卡号', 'text', '已激活的信用卡号。'],
+      ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
+      ['biz.cashType~a', '取现类型', 'select', '本节点为透支取现，取现类型选 01 透支取现（案例箭头右侧值）。', OPT.cashType],
+      ['biz.cashAdvance~a', '取现金额', 'num', '按案例透支取现金额录入（1186 元）。'],
+      ['cust.idNo', '证件号码', 'text', '持卡人证件号码。'],
+      ['biz.tradePwd', '交易密码', 'pwd', '验证交易密码。'],
+      ['biz.feeType~a', '收费类型', 'select', '透支取现按案例收取手续费（箭头右侧值）。', OPT.fee]
     ],
     prod: (rt, v) => { rt.cashOut = amtOf(v); rt.creditBal = (num(rt.creditBal) || 0) + amtOf(v); }
   }),
   cardRepay: c => ({
     d: 'repay', r: '信用卡柜员',
-    rules: ['付款账户须有足够余额，可为非同一客户号账户。', '还款金额不得超过欠款总额。'],
+    rules: ['付款账户须有足够余额，可为非同一客户号账户。', '还款前须查询欠款总额，还款金额不得超过欠款总额。'],
     f: [
       ['rt.cardNo', '转入卡号', 'text', '已激活的信用卡号。'],
       ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
-      ['biz.repay', '还款金额', 'num', '按案例还款金额录入。'],
-      ['rt.account', '付款卡号', 'text', '本行活期账户，从记账数据抄录。'],
+      ['biz.repay', '还款金额', 'num', '按案例还款金额录入，不得超过欠款总额。'],
+      ['rt.account', '付款卡号', 'text', '付款方活期账号（借记卡号），从记账数据抄录。'],
+      ['biz.debt', '当前欠款金额', 'num', '还款前查询到的欠款总额，按案例录入。'],
       ['biz.tradePwd', '交易密码', 'pwd', '验证信用卡交易密码。']
     ],
     prod: (rt, v) => { rt.creditBal = num(rt.creditBal) + amtOf(v); rt.serial = 'SN' + pad(20261127101 + rt.__pid * 100 + rt.__ni, 8); }
   }),
   cardLink: c => ({
     d: 'cardLink', r: '信用卡柜员',
-    rules: ['扣款账户须为同客户号下的个人活期 I 类账户。', '全额还款于到期还款日自动扣划全部欠款。'],
+    rules: ['扣款账户须为同客户号下的个人活期 I 类账户；客户已持有 I 类户的，可新开 II 类户后变更扣款账户。', '全额还款于到期还款日自动扣划全部欠款。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '已激活的信用卡号。'],
       ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
       ['biz.repayType', '还款类别', 'select', '按案例选择 01 全额还款。', OPT.repayType],
-      ['rt.account', '扣款账号', 'text', '本人活期 I 类账户。']
+      ['rt.account', '扣款账号', 'text', '本人同客户号下的活期账户（首次签约为 I 类户）。']
     ],
     prod: (rt) => { rt.linkAcc = rt.account; rt.linked = '1' }
   }),
   cardLinkChg: c => ({
     d: 'cardLinkChg', r: '信用卡柜员',
-    rules: ['变更须输入信用卡交易密码。', '新账户须为同客户号下个人活期 I 类账户。'],
+    rules: ['变更须输入信用卡交易密码。', '新账户须为同客户号下的个人活期账户（I 类户或 II 类户）。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '已签约的信用卡号。'],
-      ['rt.oldAccount', '当前扣款账号', 'text', '原已注销的活期账号，从记账数据抄录。'],
-      ['rt.account', '新扣款账号', 'text', '新开立的活期账号。'],
+      ['rt.account', '当前扣款账号', 'text', '原签约的扣款账号，从本笔记账数据抄录。', null, 'oldAccount'],
+      ['rt.newAccount', '新扣款账号', 'text', '新开立的活期账号，从本笔记账数据抄录。', null, 'account'],
       ['biz.tradePwd', '交易密码', 'pwd', '验证信用卡交易密码。']
     ],
-    prod: (rt) => { rt.linkAcc = rt.account; rt.linkChanged = '1' }
+    prod: (rt) => { rt.linkAcc = rt.newAccount; rt.linkChanged = '1' }
   }),
   cardLinkCancel: c => ({
     d: 'cardLinkCancel', r: '信用卡柜员',
     rules: ['撤销后不再自动扣款，持卡人须自行还款。', '撤销须验证交易密码。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '已签约的信用卡号。'],
-      ['rt.account', '扣款账号', 'text', '当前关联的活期账号。'],
+      ['rt.newAccount', '扣款账号', 'text', '当前关联的活期账号，从本笔记账数据抄录。', null, 'account'],
       ['cust.idNo', '证件号码', 'text', '持卡人证件号码。'],
       ['biz.tradePwd', '交易密码', 'pwd', '验证信用卡交易密码。']
     ],
     prod: (rt) => { rt.linked = ''; rt.linkCancelled = '1' }
   }),
+  /* 电话临时挂失：正式挂失的前置环节，临时挂失编号供柜面转正式挂失时使用 */
+  cardLostTmp: c => ({
+    d: 'cardLostTmp', r: '信用卡客服专员',
+    rules: ['临时挂失由持卡人通过电话银行办理，须核验持卡人身份与查询密码。', '临时挂失自登记之日起 5 日内有效，逾期自动失效；柜面正式挂失须凭临时挂失编号办理。'],
+    f: [
+      ['rt.cardNo', '信用卡号', 'text', '需临时挂失的信用卡号，从本笔记账数据抄录。'],
+      ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
+      ['cust.idNo', '证件号码', 'text', '持卡人证件号码。'],
+      ['biz.lostDate', '丢失日期', 'date', '按案例日期录入。'],
+      ['biz.lostReason', '丢失事由', 'text', '按案例事由录入。'],
+      ['biz.queryPwd', '查询密码', 'pwd', '电话核验持卡人身份的查询密码。'],
+      ['biz.lostChannel', '挂失渠道', 'select', '本节点为电话受理，挂失渠道选 01 电话银行。', OPT.lostChannel]
+    ],
+    prod: (rt) => { rt.tmpLostNo = 'LS' + pad(20261126001 + rt.__pid, 6); rt.cardLost = '临时'; rt.cardStatus = '临时挂失'; }
+  }),
   cardLost: c => ({
     d: 'cardLost', r: '信用卡柜员',
-    rules: ['挂失后卡片只收不付。', '须使用最新交易密码，并登记丢失日期与事由。'],
+    rules: ['挂失后卡片只收不付。', '须使用最新交易密码，并登记丢失日期与事由。', '柜面正式挂失须凭电话临时挂失编号办理，临时挂失逾期未转正式的自动失效。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '需挂失的信用卡号。'],
       ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
       ['cust.idNo', '证件号码', 'text', '持卡人证件号码。'],
+      ['rt.tmpLostNo', '临时挂失编号', 'text', '电话临时挂失生成的编号，从本笔记账数据抄录。'],
       ['biz.lostDate', '丢失日期', 'date', '按案例日期录入。'],
       ['biz.lostReason', '丢失事由', 'text', '按案例事由录入。'],
       ['biz.newPwd', '交易密码', 'pwd', '密码重置后须使用最新交易密码。']
@@ -1028,7 +1127,7 @@ const BUILD = {
   }),
   cardLimit: c => ({
     d: 'cardLimit', r: '信用卡柜员',
-    rules: ['调额须查询征信并登记资金用途。', '调额金额为调整后的授信额度，提交后需授权。'],
+    rules: ['调额须核查持卡人资信状况（查询征信）并登记调额理由。', '调额金额为调整后的授信额度，提交后需授权。'],
     f: [
       ['rt.cardNo', '信用卡号', 'text', '申请调额的信用卡号。'],
       ['cust.cn', '持卡人', 'text', '与客户信息一致。'],
@@ -1059,6 +1158,7 @@ const BUILD = {
       ['corp.name', '客户名称', 'text', '与开户登记名称一致。'],
       ['rt.account', '账号', 'text', '公司活期账号，从记账数据抄录。'],
       ['acct.chequeType', '支票类型', 'select', '现金支票 604 / 转账支票 605。', ['604 现金支票', '605 人民币转账支票']],
+      ['biz.cashCheck', '购买数量', 'num', '按案例购买张数录入，结束号 = 起始号 + 数量 − 1。'],
       ['biz.startNo', '凭证起始号', 'text', '钱箱内该类凭证起始号。'],
       ['biz.endNo', '凭证结束号', 'text', '结束号 = 起始号 + 数量 − 1。'],
       ['biz.feeType', '收费类型', 'select', '按案例选择收费方式。', ['C 现金', 'T 本账户扣款', 'F 免费']]
@@ -1072,6 +1172,7 @@ const BUILD = {
       ['corp.name', '客户名称', 'text', '与购买客户一致。'],
       ['rt.account', '账号', 'text', '购买支票的账户。'],
       ['acct.chequeType', '支票类型', 'select', '与被注销支票一致。', ['604 现金支票', '605 人民币转账支票']],
+      ['biz.backCount', '注销张数', 'num', '按案例缴回张数录入，结束号 = 起始号 + 张数 − 1。'],
       ['biz.backStart', '凭证起始号', 'text', '按案例缴回起始号录入。'],
       ['biz.backEnd', '凭证结束号', 'text', '按案例缴回结束号录入。'],
       ['biz.reason', '注销原因', 'text', '按案例原因录入。']
@@ -1079,10 +1180,10 @@ const BUILD = {
   }),
   agreeOpen: c => ({
     d: 'agree', r: '临柜柜员',
-    rules: ['协定存款账户须为基本户或一般户，余额须大于留存额度。', '协定利率须在 0.72%–2.60% 之间，期限不超过一年。'],
+    rules: ['协定存款账户须为基本户或一般户，余额须大于留存额度。', '协定利率由银行与客户在协议中约定（本行系统允许区间 0.72%–2.60%），期限不超过一年。'],
     f: [
       ['corp.name', '客户名称', 'text', '与开户登记名称一致。'],
-      ['acct.account', '结算账号', 'text', '公司人民币活期账号。'],
+      ['rt.account', '结算账号', 'text', '公司人民币活期账号，从本笔记账数据抄录。', null, 'account'],
       [c => pick(c, {}, 'biz.limit') || pick(c, {}, 'acct.limit'), '留存额度', 'num', '不得少于 10 万元，按案例录入。', null, 'limit'],
       [c => pick(c, {}, 'biz.rate') || pick(c, {}, 'acct.rate'), '协定利率（%）', 'num', '0.72–2.60 之间，按案例录入。', null, 'rate'],
       ['biz.startDate', '协定开始日', 'date', '按案例日期录入。'],
@@ -1095,7 +1196,7 @@ const BUILD = {
     d: 'agreeEnd', r: '临柜柜员',
     rules: ['终止须凭协定编号办理，可由客户书面申请。', '终止后全部存款按活期利率计息。'],
     f: [
-      ['acct.account', '结算账号', 'text', '已开立协定存款的活期账号。'],
+      ['rt.account', '结算账号', 'text', '已开立协定存款的活期账号，从本笔记账数据抄录。', null, 'account'],
       ['corp.name', '客户名称', 'text', '与开户登记名称一致。'],
       ['rt.agreementNo', '协定存款编号', 'text', '开户节点生成的编号，从记账数据抄录。']
     ],

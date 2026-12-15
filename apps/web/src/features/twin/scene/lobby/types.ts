@@ -39,6 +39,8 @@ export interface Props {
   onStats: (stats: TwinStats) => void;
   initialCamera?: [number, number, number];
   gate?: { departing: boolean; onArrived: () => void };
+  /** 场景预热完成前先不露出画布：场景背景是浅蓝天空，模型没上完时会闪一下蓝屏。 */
+  reveal?: boolean;
   /** 柜面业务第一人称入场：走到柜台后回传电脑屏幕在视口中的位置。 */
   counterEntry?: {
     entryId: number;
@@ -53,4 +55,14 @@ export interface Props {
   theater?: TheaterState;
   /** 点击 3D 工位牌/信标时进入对应模块工位。 */
   onStationSelect?: (moduleKey: TwinModuleKey) => void;
+  /** 柜员终端占满屏幕时暂停 3D 渲染：画面被显示器完全挡住，继续渲染只是白白占用核显。 */
+  paused?: boolean;
+  /** 是否加载室内陈设与人物：登录页只渲染外壳，登录后按需加载。 */
+  interior?: boolean;
+  /** 室内陈设与人物挂载完成（入店运镜可以起飞）。 */
+  onInteriorReady?: () => void;
+  /** 全场景着色器与贴图预热完成：此后渲染不再有首次编译的卡顿。 */
+  onSceneWarmed?: () => void;
+  /** 大厅镜头已经停在机位预设上（视角定格）：模式选择等界面据此决定何时弹出。 */
+  onCameraSettled?: () => void;
 }

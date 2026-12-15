@@ -288,7 +288,7 @@ const BUILD = {
   }),
   custEditP: c => ({
     d: 'custEditP', r: '信贷员',
-    rules: ['收入信息与房产信息为非必填项，但直接影响授信额度测算。', '单位地址须与工作单位一致，证明人须为单位在职人员。', '房产信息须与权证记载一致，用于抵押物预评估。'],
+    rules: ['收入与房产信息在建立客户档案时允许暂缺，但办理贷款申请前必须补齐并经审核，否则无法测算授信额度。', '单位地址须与工作单位一致，证明人须为单位在职人员。', '房产信息须与权证记载一致，用于抵押物预评估。'],
     f: [
       ['cust.phone', '手机号', 'text', '与客户档案一致，变更须留存凭证。'],
       ['cust.employer', '工作单位', 'text', '按收入证明单位全称录入。'],
@@ -349,7 +349,7 @@ const BUILD = {
   }),
   openC: c => ({
     d: 'openC', r: '信贷员',
-    rules: ['开立基本存款账户须核发开户登记证，并与人行账户管理系统备案一致。', '账户科目、计息方式须与营业执照经营范围相匹配。', '支取方式为公司客户必设项，印鉴须与预留印鉴一致。'],
+    rules: ['基本存款账户由开户银行直接办理并通过人民银行账户管理系统备案，不再核发开户许可证；本表「登记证」栏按账户备案编号填写（沿用原开户登记证号格式，具体以本行系统为准）。', '账户科目、计息方式须与营业执照经营范围相匹配。', '支取方式为公司客户必设项，印鉴须与预留印鉴一致。'],
     f: [
       ['corp.name', '户名', 'text', '与公司客户档案一致。'],
       ['acctC.currency', '币种', 'select', '按开户申请选择。', OPT.currency],
@@ -359,7 +359,7 @@ const BUILD = {
       ['acctC.rate', '利率', 'num', '活期存款挂牌利率，单位：%。'],
       ['acctC.subject', '账户科目', 'select', '按主营行业选择存款科目。', OPT.subject],
       ['acctC.drawType', '支取方式', 'select', '公司客户一般凭印鉴支取。', OPT.drawTypeC],
-      ['acctC.regNo', '登记证', 'text', '开户登记证号，按人民银行核发号录入。'],
+      ['acctC.regNo', '登记证', 'text', '账户备案编号，按人民银行账户管理系统备案信息录入。'],
       ['acctC.pwd', '支取密码', 'pwd', '6 位数字，由法定代表人设定。'],
       ['same:acctC.pwd', '确认密码', 'pwd2', '再次录入同一密码。']
     ],
@@ -386,6 +386,9 @@ const BUILD = {
       ['fin.assets', '资产总额', 'num', '按资产负债表期末数填写。'],
       ['fin.liab', '负债总额', 'num', '按资产负债表期末数填写。'],
       ['fin.equity', '所有者权益', 'num', '资产总额－负债总额。'],
+      ['fin.inventory', '存货', 'num', '按资产负债表期末数填写，用于测算存货周转天数。'],
+      ['fin.receivable', '应收账款', 'num', '按资产负债表期末数填写，用于测算应收账款周转天数。'],
+      ['fin.payable', '应付账款', 'num', '按资产负债表期末数填写，用于测算应付账款周转天数。'],
       ['fin.revenue', '营业收入', 'num', '按利润表本年累计数填写。'],
       ['fin.profit', '净利润', 'num', '按利润表本年累计数填写。'],
       ['fin.ratio', '资产负债率', 'text', '负债总额÷资产总额×100%，保留两位小数。']
@@ -442,13 +445,13 @@ const BUILD = {
   }),
   crGuar: c => ({
     d: 'crGuar', r: '信贷员',
-    rules: ['对外担保形成或有负债，须逐笔登记被担保人与担保余额。', '担保余额为 0 显示「已解除」，否则为「抵押/质押中」。', '对外担保余额计入客户或有负债，影响授信额度测算。'],
+    rules: ['对外担保形成或有负债，须逐笔登记被担保人与担保余额。', '担保情况按担保余额判断：余额为 0 显示「已解除」，否则显示「抵押/质押中」；保证类担保同样按余额判断责任是否解除。', '对外担保余额计入客户或有负债，影响授信额度测算。'],
     f: [
       ['credit.guar.person', '被担保人', 'text', '按报告记载的被担保人姓名填写。'],
       ['credit.guar.pidNo', '被担保人证件号', 'text', '18 位身份证号，逐位录入。'],
       ['credit.guar.contractAmt', '担保合同金额', 'num', '按担保合同金额填写。'],
-      ['credit.guar.guarAmt', '担保金额', 'num', '按报告记载担保金额填写。'],
-      ['credit.guar.guarBalance', '担保余额', 'num', '余额为 0 表示担保已解除。'],
+      ['credit.guar.guarAmt', '担保金额', 'num', '按报告记载担保金额填写，不得大于担保合同金额。'],
+      ['credit.guar.guarBalance', '担保余额', 'num', '余额为 0 表示担保已解除，且不得大于担保金额。'],
       ['credit.guar.guarStatus', '担保情况', 'select', '余额大于 0 选「抵押/质押中」。', OPT.guarStatus],
       ['credit.guar.guarUse', '担保用途', 'text', '按报告记载用途填写。'],
       ['credit.guar.start', '担保时间', 'date', '按担保合同签订日填写。']
@@ -522,7 +525,7 @@ const BUILD = {
   }),
   crSvc: c => ({
     d: 'crSvc', r: '信贷员',
-    rules: ['系统初始默认各征信数据行均为「没有失信」。', '5 年内有违约记录的，须改选为「失信」并注明失信类别。', '失信名单决定客户准入：存在失信的不得发放信用贷款。'],
+    rules: ['系统初始默认各征信数据行均为「没有失信」。', '5 年内有违约记录的，须改选为「失信」并注明失信类别。', '本表「失信」指本行依据征信违约记录认定的失信客户，不等同于人民法院公布的失信被执行人名单；是否列入仍以违约事实为依据。', '失信名单决定客户准入：存在失信的不得发放信用贷款，抵押、质押等有足额担保的业务由审批人按风险缓释情况判断。'],
     f: [
       ['cust.name', '客户名称', 'text', '与客户档案一致。'],
       ['cust.idNo', '证件号码', 'text', '与客户档案一致。'],
@@ -568,7 +571,8 @@ const BUILD = {
       ['biz.guarValue', '评估金额', 'num', '担保物评估价值，应覆盖贷款金额。'],
       [nm, '客户名称', 'text', '出质人 / 抵押人名称，须与权属证明一致。'],
       ['biz.guarStart', '担保开始时间', 'date', '不早于合同起始时间。'],
-      ['biz.guarEnd', '担保结束时间', 'date', '贷款到期时间不得晚于担保结束时间。']
+      ['biz.guarEnd', '担保结束时间', 'date', '贷款到期时间不得晚于担保结束时间。'],
+      [c => { const a = num(b.amount), v = num(b.guarValue); return a && v ? (a / v * 100).toFixed(2) + '%' : ''; }, '抵（质）押率', 'text', '＝申请贷款金额÷担保物评估价值×100%，保留两位小数；抵押率不得超出本行规定的上限。', null, 'guarRate', '规则计算']
     ];
     if (b.propertyAddr) f.push(
       ['biz.propertyType', '物品名称', 'select', '按抵押物类型选择。', OPT.propertyType],
@@ -589,7 +593,7 @@ const BUILD = {
     );
     return {
       d: 'loanGuarP', r: '信贷员',
-      rules: ['担保方式与担保属性须与授信批复一致，不得擅自变更。', '担保结束时间决定贷款到期时间上限，超出的须重新评估。', '质押存单须核验票面金额、冻结状态与真实性；抵押物须依法登记。'],
+      rules: ['担保方式与担保属性须与授信批复一致，不得擅自变更。', '担保结束时间决定贷款到期时间上限，超出的须重新评估。', '质押存单须核验票面金额、冻结状态与真实性；抵押物须依法登记。', '抵（质）押率＝贷款金额÷担保物评估价值，须在本行规定的抵押率上限内（住宅、办公楼等上限不同，需人工确认）。'],
       f, prod: (rt, f2) => { rt.guarNo = 'DB' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); }
     };
   },
@@ -597,17 +601,21 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'loanApplyP', r: '信贷员',
-      rules: ['申请金额不得超过授信可用额度，也不得超过担保物评估价值的合理成数。', '还款方式一经确定，正常还款与贷款展期二者只能择一办理。', '还款资金来源须与借款人收入结构匹配，不得填写「其他」。'],
+      rules: ['申请金额不得超过授信可用额度，也不得超过担保物评估价值的合理成数。', '贷款利率以 LPR 加减点确定：执行利率＝LPR＋加减点（BP÷100）；「利率浮动方式」上浮对应加点、下浮对应减点。', '贷款期限、计息方式与还款方式须相互匹配；一次还款对应利随本清，分期还款对应按月（季）结息。', '还款资金来源须与借款人收入结构匹配，不得填写「其他」。'],
       f: [
         ['biz.product', '贷款品种', 'select', '与贷前调查的品种一致。', OPT.loanProduct],
         ['biz.amount', '申请金额', 'num', '按案例「贷款要素」中的申请金额填写。'],
+        ['biz.applyTerm', '申请贷款期限', 'text', '按案例约定填写，如「3年」「10年」。'],
         [(c) => BIZDAY, '申请日期', 'date', '受理当日即业务日期。', null, 'applyDate', '规则计算'],
         ['biz.interestMode', '计息方式', 'select', '按案例贷款要素选择。', OPT.interestMode],
-        ['biz.rate', '基准利率', 'num', '单位：%，按合同利率填写。'],
-        ['biz.floatMode', '利率浮动方式', 'select', '按批复选择浮动方式。', OPT.floatMode],
+        ['biz.lprTerm', 'LPR期限档次', 'select', '按贷款期限选择：1 年以内参考 1 年期 LPR，1 年以上参考 5 年期以上 LPR。', OPT.lprTerm],
+        ['biz.lprRate', 'LPR报价', 'num', '业务日公布的贷款市场报价利率，单位：%。'],
+        ['biz.ratePts', '加减点', 'num', '单位：BP（基点），正数为加点、负数为减点。'],
+        ['biz.rate', '执行利率', 'num', '＝LPR＋加减点÷100，单位：%，与「利率浮动方式」方向一致。'],
+        ['biz.floatMode', '利率浮动方式', 'select', '加点选「上浮」，减点选「下浮」。', OPT.floatMode],
         ['biz.repayMode', '还款方式', 'select', '与案例约定一致。', OPT.repayMode],
         ['biz.sourceFund', '还款资金来源', 'select', '按借款人主要收入来源选择。', OPT.sourceFund],
-        ['biz.purpose', '申请贷款用途', 'text', '按案例用途填写，须真实、合规。'],
+        ['biz.purpose', '申请贷款用途', 'text', '按案例用途填写，须真实、合规，不得用于投资理财、股票、保险等非消费领域。'],
         ['biz.guarType', '担保方式', 'select', '与担保信息表一致。', OPT.guarType]
       ],
       prod: (rt, f2) => { rt.applyNo = 'SQ' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanAmt = num(b.amount) || 0; rt.loanStatus = '申请已受理'; }
@@ -619,6 +627,7 @@ const BUILD = {
     f: [
       ['cust.name', '客户名称', 'text', '与客户档案一致。'],
       ['biz.amount', '申请金额', 'num', '与贷款申请书一致。'],
+      ['biz.approveAmt', '审批金额', 'num', '不得超过申请金额，按批复金额填写。'],
       ['biz.guarType', '担保方式', 'select', '与担保信息表一致。', OPT.guarType],
       ['biz.guarValue', '担保评估金额', 'num', '与担保信息表的评估金额一致。'],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
@@ -633,7 +642,7 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'contract', r: '信贷员',
-      rules: ['签约金额不得超过申请金额；签约时间不得早于申请日期。', '起始时间不得早于签约日期；到期时间不得超出担保结束时间。', '合同号由系统生成，签约后不得手工涂改。'],
+      rules: ['签约金额不得超过申请金额；签约时间不得早于申请日期。', '起始时间不得早于签约日期；到期时间不得超出担保结束时间。', '合同利率、计息方式、还款方式、借款用途与放款（还款）账户须与审批批复及贷款申请书一致。', '合同号由系统生成，签约后不得手工涂改。'],
       f: [
         ['biz.contractAmt', '签约金额', 'num', '不得超过申请金额，按案例签约金额填写。', (got, want, cc) => {
           const g = num(got), ap = num(cc.biz && cc.biz.amount);
@@ -644,8 +653,14 @@ const BUILD = {
         ['biz.contractBegin', '起始时间', 'date', '不早于签约时间，为起息日。'],
         ['biz.contractEnd', '到期时间', 'date', '不得晚于担保结束时间。'],
         ['biz.purpose', '借款用途', 'text', '与申请书用途一致，不得擅自变更。'],
+        ['biz.interestMode', '计息方式', 'select', '与贷款申请书一致。', OPT.interestMode],
+        ['biz.repayMode', '还款方式', 'select', '与贷款申请书一致。', OPT.repayMode],
         ['biz.sourceFund', '还款资金来源', 'select', '与申请书一致。', OPT.sourceFund],
-        ['biz.rate', '贷款利率', 'num', '单位：%，与申请书一致。']
+        ['biz.lprTerm', 'LPR期限档次', 'select', '与贷款申请书一致。', OPT.lprTerm],
+        ['biz.lprRate', 'LPR报价', 'num', '签约日公布的贷款市场报价利率，单位：%。'],
+        ['biz.ratePts', '加减点', 'num', '单位：BP（基点），正数为加点、负数为减点。'],
+        ['biz.rate', '执行利率', 'num', '＝LPR＋加减点÷100，单位：%，与申请书一致。'],
+        [c2 => (c2.acct && c2.acct.account) || (c2.acctC && c2.acctC.account) || '', '放款与还款账户', 'text', '借款人本人（本单位）结算账户账号，放款与扣款均通过该账户办理。', null, 'loanAcct', '业务要素']
       ],
       prod: (rt, f2) => { rt.contractNo = 'HT' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanBalance = num(b.contractAmt) || 0; rt.loanStatus = '合同已签订，待放款'; }
     };
@@ -667,10 +682,12 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'repay', r: '信贷员',
-      rules: ['还款日期须晚于贷款起始（放款）日期，不得倒签。', '选择正常还款后不得再办理贷款展期，二者择一。', '分期还款须逐期登记，还款金额不得超过应还本息合计。'],
+      rules: ['还款日期须晚于贷款起始（放款）日期，不得倒签。', '贷款已办理结清的不得再申请展期；展期须在贷款到期前提出，二者在本系统中属互斥的处置路径。', '还款凭证须分列本金与利息，归还本金＋归还利息应等于还款金额；分期还款须逐期登记，还款金额不得超过应还本息合计。'],
       f: [
         [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
         ['biz.repayAmt', '还款金额', 'num', '按案例还款金额填写。'],
+        ['biz.repaidPrincipal', '归还本金', 'num', '本次还款中归还的本金部分。'],
+        ['biz.repaidInterest', '归还利息', 'num', '本次还款中归还的利息部分，本息合计应等于还款金额。'],
         ['biz.repayDate', '还款日期', 'date', '须晚于贷款起始日期。', (got, want, cc) => {
           const s = ymd(cc.biz && cc.biz.contractBegin);
           if (s && ymd(got) <= s) return `还款日期须晚于贷款起始日期 ${s}。`;
@@ -687,6 +704,8 @@ const BUILD = {
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
       ['biz.repayAmt', '还款金额', 'num', '与还款凭证一致。'],
+      ['biz.repaidPrincipal', '归还本金', 'num', '与还款凭证一致。'],
+      ['biz.repaidInterest', '归还利息', 'num', '与还款凭证一致。'],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
       ['proc.auditResult', '审核结论', 'select', '金额无误的选「通过」。', OPT.auditResult],
       ['proc.auditNote', '审核建议', 'text', '按案例「调查与审批要素」填写。']
@@ -699,7 +718,7 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'extend', r: '信贷员',
-      rules: ['展期须在原贷款到期前最后一个月内提出，早于该期间的申请不予受理。', '展期结束时间须晚于展期开始时间，展期金额不得超过原贷款金额。', '展期须经抵押人（出质人）书面同意，展期后计息与还款方式原则上与原合同一致。'],
+      rules: ['展期申请须在贷款到期日前提出，本行一般要求在到期前最后一个月内完成申请与审批（具体时限需人工确认）；到期后提出的应按逾期贷款管理，不得办理展期。', '展期期限累计计算，累计期限不得超过原贷款期限（固定资产贷款不得超过原贷款期限的一半，需人工确认）；展期金额不得超过原贷款未偿还本金。', '展期后利率按展期日 LPR 加减点重新定价：累计期限达到新的利率期限档次的，自展期之日起按展期日同档次利率计息。', '展期须经抵押人（出质人）书面同意并同步延长担保期限，展期后计息与还款方式原则上与原合同一致。'],
       f: [
         [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
         ['biz.extStart', '展期开始时间', 'date', '须介于原贷款到期日上一个月最后一天与到期日之间。', (got, want, cc) => {
@@ -712,30 +731,32 @@ const BUILD = {
           if (s && ymd(got) <= s) return `展期结束时间须晚于展期开始时间 ${s}。`;
           return;
         }],
-        ['biz.extAmt', '申请展期金额', 'num', '不得超过原贷款金额。', (got, want, cc) => {
+        ['biz.extAmt', '申请展期金额', 'num', '不得超过原贷款未偿还本金。', (got, want, cc) => {
           const amt = num(cc.biz && cc.biz.amount), g = num(got);
           if (isFinite(amt) && isFinite(g) && g > amt) return `申请展期金额 ${fmt(g)} 超过原贷款金额 ${fmt(amt)}。`;
           return;
         }],
         ['biz.extInterest', '计息方式', 'select', '按原合同或展期协议选择。', OPT.interestMode],
-        ['biz.extRate', '基准利率', 'num', '单位：%。'],
+        ['biz.extRate', '展期执行利率', 'num', '按展期日 LPR 加减点重新确定，单位：%。'],
         ['biz.floatMode', '利率浮动方式', 'select', '与展期协议一致。', OPT.floatMode],
         ['biz.extRepay', '还款方式', 'select', '与展期协议一致。', OPT.repayMode],
         ['biz.purpose', '借款用途', 'text', '与原合同用途一致。'],
         ['biz.sourceFund', '还款资金来源', 'select', '与申请书一致。', OPT.sourceFund],
-        ['biz.mortgagorView', '抵押人意见', 'text', '须为书面同意意见。']
+        ['biz.extGuarEnd', '展期后担保结束时间', 'date', '须同步延长至展期结束时间之后，不得早于展期到期日。'],
+        ['biz.mortgagorView', '抵押人意见', 'text', '须为书面同意继续担保的意见。']
       ],
       prod: (rt, f2) => { rt.extendNo = 'ZQ' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanStatus = '已申请展期'; }
     };
   },
   extendAudit: c => ({
     d: 'extendAudit', r: '审核员',
-    rules: ['审核员核对展期申请是否在到期前最后一个月内提出。', '展期金额、期限、利率与担保安排须与展期协议一致。', '审核通过后按新到期日管理，不得重复展期。'],
+    rules: ['审核员核对展期申请是否在贷款到期前提出。', '展期金额、期限、利率与担保安排须与展期协议一致。', '审核通过后按新到期日管理；展期期限累计计算，不得以反复展期掩盖风险。'],
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
       ['biz.extStart', '展期开始时间', 'date', '与展期申请书一致。'],
       ['biz.extEnd', '展期结束时间', 'date', '与展期申请书一致。'],
       ['biz.extAmt', '申请展期金额', 'num', '与展期申请书一致。'],
+      ['biz.extGuarEnd', '展期后担保结束时间', 'date', '与展期申请书一致，且不早于展期结束时间。'],
       ['biz.mortgagorView', '抵押人意见', 'text', '与展期申请书一致。'],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
       ['proc.auditResult', '审核结论', 'select', '要素合规的选「通过」。', OPT.auditResult],
@@ -747,11 +768,13 @@ const BUILD = {
   /* —— 八、贷后管理 —— */
   postSurveyP: c => ({
     d: 'postSurveyP', r: '信贷员',
-    rules: ['贷后调查须实地走访，重点核查还款情况、贷款用途与担保状况。', '五级分类为正常、关注的，不得办理不良贷款与呆账认定；次级、可疑、损失方可办理。', '分类结论须有事实依据，不得为规避不良而下调分类。'],
+    rules: ['贷后调查须实地走访，重点核查还款情况、贷款用途与担保状况。', '五级分类为正常、关注的，属非不良贷款，不得办理不良贷款催收与呆账认定；分类为次级、可疑、损失的方可进入不良贷款管理。', '分类结论须有事实依据，逾期天数、还款记录、经营与担保变化均应与分类结果相互印证，不得为规避不良而下调分类。', '展期（重组）贷款在观察期内至少应归为关注类。'],
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
-      ['proc.surveyDate', '调查日期', 'date', '为贷后检查当日。'],
+      ['proc.surveyDate', '贷前调查日期', 'date', '与贷前调查表一致，供对照。'],
+      ['proc.postDate', '贷后检查日期', 'date', '为本次贷后检查实际办理日，须晚于放款日。'],
       ['proc.checkMode', '检查方式', 'select', '按实际检查方式选择。', OPT.checkMode],
+      ['proc.odDays', '逾期天数', 'num', '＝贷后检查日－当期应还款日；未逾期填 0。'],
       ['proc.repayMonitor', '客户还款情况监控', 'text', '按案例「调查与审批要素」填写。'],
       ['proc.attitude', '对我行检查态度', 'text', '如实记录配合程度。'],
       ['proc.purposeMatch', '贷款用途是否与合同相符', 'text', '填写「相符」或说明差异。'],
@@ -766,10 +789,12 @@ const BUILD = {
   }),
   postSurveyC: c => ({
     d: 'postSurveyC', r: '信贷员',
-    rules: ['公司贷后调查须分析经营状况、偿债能力、担保状况及重大事项变化。', '调查结论须明确五级分类，并与财务数据、回款记录相互印证。', '发现风险预警信号的，须在 5 个工作日内上报信贷管理部。'],
+    rules: ['公司贷后调查须分析经营状况、偿债能力、担保状况及重大事项变化。', '调查结论须明确五级分类，并与财务数据、回款记录相互印证。', '发现风险预警信号的，须在 5 个工作日内上报信贷管理部。', '展期（重组）贷款在观察期内至少应归为关注类。'],
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
-      ['proc.surveyDate', '调查日期', 'date', '为贷后检查当日。'],
+      ['proc.surveyDate', '贷前调查日期', 'date', '与贷前调查表一致，供对照。'],
+      ['proc.postDate', '贷后检查日期', 'date', '为本次贷后检查实际办理日，须晚于放款日。'],
+      ['proc.odDays', '逾期天数', 'num', '＝贷后检查日－当期应还款日；未逾期填 0。'],
       ['proc.corpHistory', '客户基本情况简介、企业发展历史', 'text', '按案例「调查与审批要素」填写。'],
       ['proc.subjectRole', '主体资格', 'select', '企业法人。', OPT.subjectRole],
       ['proc.repayHistory', '信贷业务发生和还本付息情况', 'text', '按实际还款记录填写。'],
@@ -787,9 +812,10 @@ const BUILD = {
   }),
   postAudit: c => ({
     d: 'postAudit', r: '审核员',
-    rules: ['审核员核对贷后调查事实与五级分类结论是否匹配。', '分类结果一经审核即进入不良贷款管理流程，不得随意调整。', '审核通过后系统按所选分类生成分类结果。'],
+    rules: ['审核员核对贷后调查事实与五级分类结论是否匹配。', '分类结果须与事实一致：正常、关注类转入贷后监测，次级及以下转入不良贷款管理；分类调整须重新评估并经审核，不得随意调整。', '审核通过后系统按所选分类生成分类结果。'],
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['proc.postDate', '贷后检查日期', 'date', '与贷后调查表一致。'],
       ['proc.classify', '客户五级分类', 'select', '与贷后调查表一致。', OPT.classify],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
       ['proc.auditResult', '审核结论', 'select', '事实清楚的选「通过」。', OPT.auditResult],
@@ -803,11 +829,12 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'npl', r: '信贷员',
-      rules: ['催收时间须晚于贷款（或展期）到期日，未到期不得按不良催收。', '催收金额不得超过不良贷款金额与欠息金额之和。', '催收通知书编号由系统生成，须与催收台账一致。'],
+      rules: ['催收以贷款逾期为前提：贷款到期未还，或分期还款任一期未按期足额偿还的，即可催收；本表按到期后催收校验，催收时间须晚于贷款（展期）到期日。', '不良贷款金额为未偿还本金余额（须扣除已归还本金），不得直接照抄合同金额。', '欠息金额＝未偿还本金×执行利率×逾期天数÷360（单利，未含罚息）。', '催收金额不得超过不良贷款金额与欠息金额之和。', '催收通知书编号由系统生成，须与催收台账一致。'],
       f: [
         [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
-        ['biz.nplAmt', '不良贷款金额', 'num', '为逾期未还本金，按案例填写。'],
+        ['biz.nplAmt', '不良贷款金额', 'num', '为未偿还本金余额，按案例填写。'],
         ['biz.interestDue', '欠息金额', 'num', '为逾期未结利息。'],
+        ['biz.odDays', '逾期天数', 'num', '＝催收时间－贷款（展期）到期日。'],
         ['biz.collectDate', '催收时间', 'date', '须晚于贷款（展期）到期日。', (got, want, cc) => {
           const due = ymd((cc.biz && cc.biz.extEnd) || (cc.biz && cc.biz.contractEnd));
           if (due && ymd(got) <= due) return `催收时间须晚于贷款到期日 ${due}，未到期不得催收。`;
@@ -839,10 +866,11 @@ const BUILD = {
     const b = c.biz || {};
     return {
       d: 'badDebt', r: '信贷员',
-      rules: ['呆账认定以催收后仍未能收回为前提，认定时间须晚于催收日期。', '认定原因须结合资料与法律法规说明，不得笼统填写「无法收回」。', '呆账认定经审核通过后方可核销，核销后仍保留追索权。'],
+      rules: ['呆账认定以催收后仍未能收回为前提，认定时间须晚于催收日期。', '认定原因须结合资料与法律法规说明，不得笼统填写「无法收回」。', '认定金额＝未偿还本金＋欠息，与催收通知书、分类结果一致。', '呆账认定经审核通过并报有权审批人批准后方可核销，核销后仍保留追索权（账销案存）。'],
       f: [
         [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
         ['biz.collectAmt', '催收金额', 'num', '与催收通知书一致。'],
+        ['biz.badAmt', '呆账认定金额', 'num', '＝不良贷款金额＋欠息金额。'],
         ['biz.badDate', '认定时间', 'date', '须晚于催收日期。', (got, want, cc) => {
           const c0 = ymd(cc.biz && cc.biz.collectDate);
           if (c0 && ymd(got) <= c0) return `认定时间须晚于催收日期 ${c0}，未经催收不得认定呆账。`;
@@ -855,10 +883,11 @@ const BUILD = {
   },
   badDebtAudit: c => ({
     d: 'badDebtAudit', r: '审核员',
-    rules: ['审核员审核呆账认定事实与依据是否属实、合规。', '认定材料须包含催收记录、追偿证明与法律文书。', '审核通过后核销本金及欠息，账销案存。'],
+    rules: ['审核员审核呆账认定事实与依据是否属实、合规。', '认定材料须包含催收记录、追偿证明与法律文书。', '审核通过后按核销权限报有权审批人批准，核销本金及欠息，账销案存。'],
     f: [
       [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
       ['biz.badDate', '认定时间', 'date', '与呆账认定申请表一致。'],
+      ['biz.badAmt', '呆账认定金额', 'num', '与呆账认定申请表一致。'],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
       ['proc.auditResult', '审核结论', 'select', '依据充分的选「通过」。', OPT.auditResult],
       ['proc.auditNote', '审核建议', 'text', '按案例「调查与审批要素」填写。']
@@ -897,7 +926,8 @@ const BUILD = {
         '财务因素得分由财务报表计算，四项各 25 分：盈利能力＝销售利润率÷15%×25；偿债能力＝(85%－资产负债率)÷45%×25；营运能力＝营业收入÷资产总额×25；规模＝营业收入÷5000万×25，各项封顶 25 分。',
         '非财务因素 12 项按优 10、良 8、中 6、差 3 计分，满分 120 分，折算百分制得分。',
         '综合得分＝财务因素得分×70%＋非财务因素得分×30%；等级区间 AAA≥90、AA 85—89、A 80—84、BBB 72—79、BB 65—71、B＜65。',
-        '财务因素等级按财务因素得分单独判定，可与最终信用等级不同——非财务因素优异可上调、欠佳可下调。'
+        '财务因素等级按财务因素得分单独判定，综合等级按综合得分判定，二者可能不同——非财务因素得分通过 30% 的权重影响最终等级，不得在模型之外人为上调或下调。',
+        '本表采用本行统一的教学用评级模型与权重，各行模型与权重不尽相同（需人工确认）。'
       ],
       f: [
         ['corp.name', '客户名称', 'text', '与客户档案一致。'],
@@ -943,10 +973,11 @@ const BUILD = {
     return {
       d: 'creditMeasure', r: '信贷员',
       rules: [
-        '测算参数须取自经审核的财务报表与授信调查报告，不得估填；周转天数按期末余额×360÷销售收入折算。',
+        '测算参数须取自经审核的财务报表与授信调查报告，不得估填；周转天数按平均余额×360÷销售收入折算。',
         '营运资金周转次数＝360÷(存货周转天数＋应收账款周转天数－应付账款周转天数)。',
         '营运资金量＝上年度销售收入×(1－销售利润率)×(1＋预计销售收入年增长率)÷营运资金周转次数。',
-        '新增营运资金需求＝营运资金量－借款人自有资金－现有流动资金贷款－其他渠道提供的营运资金；授信总量建议按新增需求向上取整至万元。'
+        '新增营运资金需求＝营运资金量－借款人自有资金－现有流动资金贷款－其他渠道提供的营运资金；授信总量建议按新增需求向上取整至万元。',
+        '本测算采用流动资金贷款需求测算模型，仅适用于流动资金贷款；固定资产贷款、项目贷款应按项目投资与现金流另行测算（需人工确认）。'
       ],
       f: [
         ['corp.name', '客户名称', 'text', '与客户档案一致。'],
@@ -1018,7 +1049,7 @@ const BUILD = {
   /* —— 十一、公司贷款 —— */
   corpUse: c => ({
     d: 'corpUse', r: '信贷员',
-    rules: ['贷款用途须与主营范围、购销合同匹配，禁止用于股本权益性投资、房地产土地储备等。', '须核实交易对手与购销合同的真实性，防范关联方套取资金。', '调查人意见应明确同意受理或拒绝受理。'],
+    rules: ['贷款用途须与主营范围、购销合同匹配；流动资金贷款不得用于固定资产、股权等投资，不得违规流入房地产、股票、期货等禁止性领域。', '须核实交易对手与购销合同的真实性，防范关联方套取资金。', '调查人意见应明确同意受理或拒绝受理。'],
     f: [
       ['corp.name', '客户名称', 'text', '与客户档案一致。'],
       ['proc.surveyDate', '调查日期', 'date', '为用途调查当日。'],
@@ -1036,7 +1067,8 @@ const BUILD = {
       ['biz.guarAttr', '担保属性', 'select', '最高额担保须约定最高债权额。', OPT.guarAttr],
       ['biz.guarValue', '评估金额', 'num', '评估价值应覆盖贷款金额。'],
       ['biz.guarStart', '开始时间', 'date', '不早于合同起始时间。'],
-      ['biz.guarEnd', '结束时间', 'date', '不得早于贷款到期时间。']
+      ['biz.guarEnd', '结束时间', 'date', '不得早于贷款到期时间。'],
+      [c => { const a = num(b.amount), v = num(b.guarValue); return a && v ? (a / v * 100).toFixed(2) + '%' : ''; }, '抵（质）押率', 'text', '＝申请贷款金额÷担保物评估价值×100%，保留两位小数；抵押率不得超出本行规定的上限。', null, 'guarRate', '规则计算']
     ];
     if (b.propertyAddr) f.push(
       ['biz.registry', '评估机构', 'text', '按评估报告出具机构填写。'],
@@ -1057,13 +1089,13 @@ const BUILD = {
     );
     return {
       d: 'corpGuar', r: '信贷员',
-      rules: ['抵押物须依法登记，未登记不得对抗第三人；质押存单须核验冻结状态。', '使用权期限、建筑面积与权属须与权证一致，权属应为借款人或其法人。', '担保评估金额应覆盖贷款金额，评估机构须具备资质。'],
+      rules: ['抵押物须依法登记，未登记不得对抗第三人；质押存单须核验冻结状态。', '使用权期限、建筑面积与权属须与权证一致，权属应为借款人或其法人。', '担保评估金额应覆盖贷款金额，评估机构须具备资质。', '抵（质）押率＝贷款金额÷担保物评估价值，须在本行规定的抵押率上限内（住宅、办公楼等上限不同，需人工确认）。'],
       f, prod: (rt, f2) => { rt.guarNo = 'DB' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); }
     };
   },
   corpApply: c => ({
     d: 'corpApply', r: '信贷员',
-    rules: ['申请金额不得超过综合授信额度。', '计息方式、还款方式与还款资金来源须与企业现金流相匹配。', '申请日期为业务受理当日，不得倒签。'],
+    rules: ['申请金额不得超过综合授信额度。', '贷款利率以 LPR 加减点确定：执行利率＝LPR＋加减点（BP÷100）；「利率浮动方式」上浮对应加点、下浮对应减点。', '贷款期限、计息方式与还款方式须相互匹配；一次还款对应利随本清，分期还款对应按月（季）结息。', '申请日期为业务受理当日，不得倒签。'],
     f: [
       ['corp.name', '客户名称', 'text', '与客户档案一致。'],
       ['biz.corpLoanType', '贷款品种', 'select', '与用途调查一致。', OPT.corpLoanType],
@@ -1073,9 +1105,13 @@ const BUILD = {
         if (isFinite(cap) && isFinite(g) && g > cap) return `申请金额 ${fmt(g)} 超过综合授信额度 ${fmt(cap)}。`;
         return;
       }],
+      ['biz.applyTerm', '申请贷款期限', 'text', '按案例约定填写，如「3年」。'],
       ['biz.interestMode', '计息方式', 'select', '按案例贷款要素选择。', OPT.interestMode],
-      ['biz.rate', '基准利率', 'num', '单位：%。'],
-      ['biz.floatMode', '利率浮动方式', 'select', '按批复选择。', OPT.floatMode],
+      ['biz.lprTerm', 'LPR期限档次', 'select', '按贷款期限选择：1 年以内参考 1 年期 LPR，1 年以上参考 5 年期以上 LPR。', OPT.lprTerm],
+      ['biz.lprRate', 'LPR报价', 'num', '业务日公布的贷款市场报价利率，单位：%。'],
+      ['biz.ratePts', '加减点', 'num', '单位：BP（基点），正数为加点、负数为减点。'],
+      ['biz.rate', '执行利率', 'num', '＝LPR＋加减点÷100，单位：%，与「利率浮动方式」方向一致。'],
+      ['biz.floatMode', '利率浮动方式', 'select', '加点选「上浮」，减点选「下浮」。', OPT.floatMode],
       ['biz.repayMode', '还款方式', 'select', '与企业现金流匹配。', OPT.repayMode],
       ['biz.sourceFund', '还款资金来源', 'select', '按企业主要回款来源选择。', OPT.sourceFund],
       ['biz.purpose', '申请贷款用途', 'text', '与用途调查一致。']
@@ -1088,6 +1124,7 @@ const BUILD = {
     f: [
       ['corp.name', '客户名称', 'text', '与客户档案一致。'],
       ['biz.amount', '申请金额', 'num', '与贷款申请书一致。'],
+      ['biz.approveAmt', '审批金额', 'num', '不得超过申请金额与综合授信额度，按批复金额填写。'],
       ['biz.creditAmt', '综合授信额度', 'num', '与授信申请表一致。'],
       ['biz.guarValue', '担保评估金额', 'num', '与担保信息表一致。'],
       ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
@@ -1095,6 +1132,295 @@ const BUILD = {
       ['proc.auditNote', '审核建议', 'text', '按案例「调查与审批要素」填写。']
     ],
     prod: (rt, f) => { rt.approveNo = 'SP' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanStatus = '贷款已批准'; }
+  }),
+
+  /* —— 十二、征信查询授权与企业征信 —— */
+  crAuth: c => ({
+    d: 'crAuth', r: '信贷员',
+    rules: [
+      '查询个人信用报告前须取得客户本人书面授权，授权书须由客户本人签署，不得由他人代签。',
+      '授权查询原因须与实际业务一致（贷款审批、贷后管理、信用卡审批等），不得超范围查询。',
+      '授权范围与授权有效期须明确记载，授权书随贷款档案保存；未经授权查询的征信信息不得用于审批。'
+    ],
+    f: [
+      ['cust.name', '客户名称', 'text', '与客户档案一致，须由客户本人签署。'],
+      ['cust.idNo', '证件号码', 'text', '与客户档案一致，逐位核对。'],
+      ['proc.authReason', '授权查询原因', 'select', '按本次业务性质选择。', OPT.authReason],
+      ['proc.authScope', '授权查询范围', 'text', '按授权书记载填写，须明确所查询的信用报告内容。'],
+      ['proc.authValid', '授权有效期', 'text', '按授权书记载填写，须明确授权期限。'],
+      [(c2) => BIZDAY, '授权日期', 'date', '客户签署授权书的日期，不得晚于首次查询日。', null, 'authDate', '规则计算']
+    ],
+    prod: (rt, f) => { rt.authState = '征信查询已授权'; }
+  }),
+  corpCrAuth: c => ({
+    d: 'corpCrAuth', r: '信贷员',
+    rules: [
+      '查询企业信用报告及法定代表人个人信用报告前须取得企业书面授权，授权书由法定代表人签署。',
+      '授权查询原因须与实际业务一致，不得超范围查询；授权范围与有效期须明确记载。',
+      '授权书随授信档案保存；未经授权查询的征信信息不得用于授信测算与审批。'
+    ],
+    f: [
+      ['corp.name', '客户名称', 'text', '与客户档案一致。'],
+      ['corp.idNo', '统一社会信用代码', 'text', '与客户档案一致，逐位核对。'],
+      ['corp.legal', '法定代表人', 'text', '与营业执照一致，由法定代表人签署授权。'],
+      ['proc.corpAuthReason', '授权查询原因', 'select', '按本次业务性质选择。', OPT.authReason],
+      ['proc.corpAuthScope', '授权查询范围', 'text', '按授权书记载填写，须明确所查询的信用报告内容。'],
+      ['proc.corpAuthValid', '授权有效期', 'text', '按授权书记载填写，须明确授权期限。'],
+      [(c2) => BIZDAY, '授权日期', 'date', '企业签署授权书的日期，不得晚于首次查询日。', null, 'authDate', '规则计算']
+    ],
+    prod: (rt, f) => { rt.corpAuthState = '企业征信查询已授权'; }
+  }),
+  corpCredit: c => ({
+    d: 'corpCredit', r: '信贷员',
+    rules: [
+      '企业信用报告须通过人民银行征信系统查询，查询前须取得企业书面授权。',
+      '报告要素须与查询结果一致：存量信贷、对外担保、公共信息（欠税、行政处罚、司法诉讼）逐项登记，不得估算。',
+      '企业征信须与法定代表人个人征信一并查询，法人个人征信异常是重要的风险信号。',
+      '查询结果经审核员复核后，方可作为授信额度测算与审批的依据。'
+    ],
+    f: [
+      ['corp.name', '客户名称', 'text', '与客户档案一致。'],
+      ['corp.idNo', '统一社会信用代码', 'text', '与客户档案一致。'],
+      ['credit.corp.reportNo', '报告编号', 'text', '按查询结果记载的报告编号逐位录入。'],
+      [(c2) => BIZDAY, '查询日期', 'date', '本次查询日期，不得早于授权日期。', null, 'queryDate', '规则计算'],
+      ['credit.corp.loanCount', '存量贷款笔数', 'num', '按报告「信贷交易信息」统计，单位：笔。'],
+      ['credit.corp.loanBal', '存量贷款余额', 'num', '按报告各笔贷款余额合计填写，单位：元。'],
+      ['credit.corp.guarBal', '对外担保余额', 'num', '按报告对外担保余额合计填写，无则填 0，单位：元。'],
+      ['credit.corp.taxAmt', '欠税金额', 'num', '按报告公共信息中的欠税金额填写，无则填 0，单位：元。'],
+      ['credit.corp.penAmt', '行政处罚金额', 'num', '按报告公共信息中的行政处罚金额填写，无则填 0，单位：元。'],
+      ['credit.corp.suitAmt', '未决诉讼标的金额', 'num', '按报告司法信息填写，无则填 0，单位：元。'],
+      ['credit.corp.legalCredit', '法定代表人个人征信状况', 'select', '按法定代表人个人信用报告查询结果选择。', OPT.legalCredit],
+      ['credit.corp.crNote', '企业征信查询结论', 'text', '综合说明企业征信状况及其对授信的影响。']
+    ],
+    prod: (rt, f) => { rt.corpCreditNo = 'QYZX' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); }
+  }),
+  corpCreditAudit: c => ({
+    d: 'corpCreditAudit', r: '审核员',
+    rules: [
+      '审核员审核企业征信查询结果的真实性、合法性与完整性。',
+      '查询授权、报告编号与登记要素须相互印证，缺项或与报告不符的退回重查。',
+      '审核通过后企业征信数据方可用于准入判断、授信测算与审批。'
+    ],
+    f: [
+      ['corp.name', '客户名称', 'text', '与客户档案一致。'],
+      ['credit.corp.reportNo', '报告编号', 'text', '与查询登记表一致。'],
+      ['proc.auditRole', '审核人角色', 'select', '本案由审核员复核。', ROLES],
+      ['proc.auditResult', '审核结论', 'select', '数据与报告一致的选「通过」。', OPT.auditResult],
+      ['proc.auditNote', '审核建议', 'text', '按案例「调查与审批要素」填写。']
+    ],
+    prod: (rt, f) => { rt.corpCreditState = '企业征信已审核'; }
+  }),
+
+  /* —— 十三、放款出账与受托支付 —— */
+  disburse: c => {
+    const b = c.biz || {};
+    return {
+      d: 'disburse', r: '放款中心',
+      rules: [
+        '放款中心须在合同审核通过、担保落实（抵质押登记办妥、质押存单冻结）后办理出账，未落实放款条件的不得放款。',
+        '放款金额不得超过借款合同签约金额；放款日期为起息日，不得早于合同起始时间。',
+        '放款须划入借款合同约定的放款与还款账户；贷款资金支付方式须按合同约定选择（贷款人受托支付 / 借款人自主支付）。',
+        '出账后贷款余额按放款金额登记，放款凭证号由系统生成。'
+      ],
+      f: [
+        [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+        ['rt.contractNo', '合同号', 'text', '与借款合同一致，由前置节点生成。'],
+        ['biz.contractAmt', '放款金额', 'num', '不得超过借款合同签约金额，按合同金额全额出账。', null, 'disburseAmt'],
+        ['biz.contractBegin', '放款日期', 'date', '为起息日，须与合同起始时间一致，不得早于签约时间。', null, 'disburseDate'],
+        [c2 => (c2.acct && c2.acct.account) || (c2.acctC && c2.acctC.account) || '', '放款账户', 'text', '借款合同约定的放款与还款账户。', null, 'loanAcct', '业务要素'],
+        ['biz.payMode', '贷款资金支付方式', 'select', '按借款合同约定选择。', OPT.payMode],
+        ['biz.contractEnd', '贷款到期日', 'date', '与借款合同到期时间一致。']
+      ],
+      prod: (rt, f2) => { rt.disburseNo = 'FK' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanBalance = num(b.contractAmt) || 0; rt.loanStatus = '已放款出账'; }
+    };
+  },
+  entrustPay: c => {
+    const b = c.biz || {};
+    return {
+      d: 'entrustPay', r: '放款中心',
+      rules: [
+        '采用贷款人受托支付的，贷款资金须按支付委托直接划付至借款人交易对象账户，不得划入借款人账户后由其自行支付。',
+        '受托支付金额不得超过本次放款金额；收款人名称、账号与开户行须与购销（施工）合同、发票等交易资料一致。',
+        '流动资金贷款单笔支付超过本行规定金额的应采用贷款人受托支付（金额门槛需人工确认）；采用自主支付的须按合同约定核查用途。',
+        '支付日期不得早于放款日期；支付用途须与借款用途及交易合同一致。'
+      ],
+      f: [
+        [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+        ['biz.payMode', '支付方式', 'select', '与借款合同约定的支付方式一致。', OPT.payMode],
+        ['biz.payeeName', '收款人名称', 'text', '按交易合同载明的交易对手全称填写。'],
+        ['biz.payeeAcct', '收款人账号', 'text', '按交易对手提供的收款账号逐位录入。'],
+        ['biz.payeeBank', '收款人开户行', 'text', '按交易对手收款账户开户行填写。'],
+        ['biz.contractAmt', '支付金额', 'num', '不得超过本次放款金额，按放款金额全额受托支付。', null, 'payAmt'],
+        ['biz.purpose', '支付用途', 'text', '与借款用途及交易合同一致。', null, 'payUse'],
+        ['biz.contractBegin', '支付日期', 'date', '不得早于放款日期。', null, 'payDate']
+      ],
+      prod: (rt, f2) => { rt.payNo = 'ZF' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanStatus = '贷款资金已受托支付'; }
+    };
+  },
+
+  /* —— 十四、贷后管理：首次检查、到期前检查、五级分类重检 —— */
+  postFirst: c => ({
+    d: 'postFirst', r: '贷后管理',
+    rules: [
+      '首次贷后检查一般在放款后一定期限内完成（具体时限需人工确认），重点核查贷款资金支付与用途的真实性。',
+      '检查方式按实际情况选择；电话咨询须与借款人本人核实，实地走访须留存影像与走访记录。',
+      '核查受托支付资金是否按约定划付至交易对手账户，有无回流、挪用或流入禁止性领域。',
+      '首次检查发现风险预警信号的，须及时上报信贷管理部并采取相应管理措施。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['proc.firstCheckDate', '首次检查日期', 'date', '须晚于放款日期。', (got, want, cc) => {
+        const s = ymd(cc.biz && cc.biz.contractBegin);
+        if (s && ymd(got) <= s) return `首次贷后检查日期须晚于放款日期 ${s}。`;
+        return;
+      }],
+      ['proc.checkMode', '检查方式', 'select', '按实际检查方式选择。', OPT.checkMode],
+      ['proc.purposeMatch', '贷款用途是否与合同相符', 'text', '填写「相符」或说明差异。'],
+      ['proc.firstPayCheck', '贷款资金支付情况', 'text', '核查受托支付资金是否按约定划付至交易对手账户，有无回流或挪用。'],
+      ['proc.firstBizStatus', '借款人经营（就业）状况', 'text', '按检查情况填写，与贷前调查结论对照。'],
+      ['proc.firstGuarStatus', '担保物状况', 'text', '核查抵质押物现状、登记有效性或质押存单冻结状态。'],
+      ['proc.firstCheckNote', '首次检查结论', 'text', '综合说明检查情况与后续管理措施。']
+    ],
+    prod: (rt, f) => { rt.firstCheckState = '首次贷后检查已完成'; }
+  }),
+  dueCheck: c => ({
+    d: 'dueCheck', r: '贷后管理',
+    rules: [
+      '贷款到期前须开展到期前检查，核实借款人还款能力与还款意愿，评估是否具备展期或续贷条件。',
+      '到期前检查须确认担保人（抵押人、出质人）是否同意在展期后继续提供担保并同步延长担保期限。',
+      '展期申请须在贷款到期日前提出；到期后提出的按逾期贷款管理，不得办理展期。',
+      '检查结论须明确是否具备展期条件，作为展期审批的依据。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['biz.contractEnd', '贷款到期日', 'date', '与借款合同到期时间一致。'],
+      ['proc.dueCheckDate', '到期前检查日期', 'date', '须晚于放款日期且不晚于贷款到期日。', (got, want, cc) => {
+        const end = ymd(cc.biz && cc.biz.contractEnd);
+        if (end && ymd(got) > end) return `到期前检查日期不得晚于贷款到期日 ${end}，到期后提出的按逾期贷款管理。`;
+        return;
+      }],
+      ['biz.contractAmt', '未偿还本金余额', 'num', '按贷款台账填写；本案未发生还款，等于借款合同签约金额。', null, 'dueBalance'],
+      ['proc.dueAssess', '还款能力评估', 'text', '结合经营（就业）状况、现金流与收入来源评估到期还款能力。'],
+      ['proc.guarIntend', '担保人意向', 'text', '担保人（抵押人、出质人）是否同意展期后继续担保并延长担保期限。'],
+      ['proc.dueCond', '是否具备展期条件', 'select', '按检查结果选择。', OPT.dueCond],
+      ['proc.dueNote', '到期前检查结论', 'text', '综合说明检查情况与后续管理意见。']
+    ],
+    prod: (rt, f) => { rt.dueCheckState = '到期前检查已完成'; }
+  }),
+  classifyRecheck: c => ({
+    d: 'classifyRecheck', r: '贷后管理',
+    rules: [
+      '五级分类须定期重检：正常类一般按季重检，次级及以下不良贷款按月重检（具体频率需人工确认）。',
+      '分类可上可下：重检须以还款记录、逾期天数、经营与担保变化等事实为依据，不得为规避不良而下调分类。',
+      '上次分类结果取自贷后调查审核结论；本次分类与调整方向须与事实相互印证。',
+      '分类调整须重新评估并经审核，不得随意调整；展期（重组）贷款在观察期内至少应归为关注类。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['rt.classifyResult', '上次分类结果', 'text', '取自贷后调查审核结论，由前置节点生成。'],
+      ['proc.recheckDate', '重检日期', 'date', '须晚于上次贷后检查日期。', (got, want, cc) => {
+        const s = ymd(cc.proc && cc.proc.postDate);
+        if (s && ymd(got) <= s) return `重检日期须晚于上次贷后检查日期 ${s}。`;
+        return;
+      }],
+      ['proc.recheckCycle', '重检频率', 'select', '按贷款分类确定重检频率。', OPT.recheckCycle],
+      ['proc.classify', '本次五级分类', 'select', '按重检事实确定，可维持或调整上次分类。', OPT.classify],
+      ['proc.recheckDir', '分类调整方向', 'select', '与上次分类结果比较后选择。', OPT.classifyAdjust],
+      ['proc.recheckNote', '重检依据与结论', 'text', '说明重检依据（还款、逾期、经营、担保变化）与结论。']
+    ],
+    prod: (rt, f) => { rt.recheckState = '五级分类已重检'; }
+  }),
+
+  /* —— 十五、不良处置：诉讼与抵押物处置、回款入账、结清释放、呆账核销 —— */
+  lawsuit: c => ({
+    d: 'lawsuit', r: '资产保全',
+    rules: [
+      '催收未果的应及时启动诉讼或申请仲裁，并同步推进抵押物处置（协议折价、拍卖、变卖）。',
+      '诉讼与处置须登记受理法院、案号与案件进展；处置所得须优先清偿贷款本息。',
+      '处置所得不足以清偿的，剩余债权继续追索；处置过程须留存法律文书与评估、拍卖资料。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['biz.suitCourt', '受理法院', 'text', '按立案或执行法院全称填写。'],
+      ['biz.suitCaseNo', '案号', 'text', '按法律文书案号逐字录入，含年份与法院代字。'],
+      ['biz.suitDate', '立案（申请执行）时间', 'date', '须晚于催收时间。', (got, want, cc) => {
+        const s = ymd(cc.biz && cc.biz.collectDate);
+        if (s && ymd(got) <= s) return `立案（申请执行）时间须晚于催收时间 ${s}。`;
+        return;
+      }],
+      ['biz.suitStage', '诉讼（执行）阶段', 'select', '按案件进展选择。', OPT.suitStage],
+      ['biz.disposeMode', '抵押物处置方式', 'select', '按实际处置方式选择。', OPT.disposeMode],
+      ['biz.disposeAmt', '处置所得金额', 'num', '按处置实际所得填写，尚未处置或无人受让的填 0，单位：元。'],
+      ['biz.disposeDate', '处置完成（预计）时间', 'date', '已办结的填实际完成时间，未办结的填预计完成时间。'],
+      ['proc.suitNote', '诉讼与处置情况说明', 'text', '说明案件进展、处置结果与剩余债权追索安排。']
+    ],
+    prod: (rt, f) => { rt.suitState = '诉讼与抵押物处置已登记'; }
+  }),
+  collectBack: c => ({
+    d: 'collectBack', r: '贷后管理',
+    rules: [
+      '催收回款须以催收通知书与还款（执行款）凭证为依据，按实收金额入账，不得按催收金额预估入账。',
+      '回款须分列收回本金与收回利息，本息合计应等于回款金额。',
+      '回款日期须晚于催收时间；入账账户为借款合同约定的还款账户或执行款专户。',
+      '回款入账后须同步冲减贷款本金余额，并重新评估五级分类。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['biz.collectAmt', '回款金额', 'num', '按实收金额填写，不得超过催收金额。', null, 'collectBackAmt'],
+      ['biz.collectBackPrincipal', '收回本金', 'num', '本次回款中收回的本金部分。'],
+      ['biz.collectBackInterest', '收回利息', 'num', '本次回款中收回的利息部分，本息合计应等于回款金额。'],
+      ['biz.collectBackDate', '回款日期', 'date', '须晚于催收时间。', (got, want, cc) => {
+        const s = ymd(cc.biz && cc.biz.collectDate);
+        if (s && ymd(got) <= s) return `回款日期须晚于催收时间 ${s}。`;
+        return;
+      }],
+      [c2 => (c2.acct && c2.acct.account) || (c2.acctC && c2.acctC.account) || '', '入账账户', 'text', '借款合同约定的还款账户或执行款专户账号。', null, 'collectBackAcct', '业务要素'],
+      ['proc.collectBackNote', '回款说明', 'text', '说明回款来源（债务人还款、担保人代偿、执行款划付等）与入账情况。']
+    ],
+    prod: (rt, f) => { rt.collectBackNo = 'CK' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.loanStatus = '催收款已回款入账'; }
+  }),
+  settleLoan: c => ({
+    d: 'settleLoan', r: '贷后管理',
+    rules: [
+      '贷款结清须本金、利息及合同约定的费用全部结清；结清后按结清金额冲减贷款余额并更新贷款状态。',
+      '结清金额须分列本金与利息，并与还款（回款）凭证一致。',
+      '贷款结清后须及时办理抵质押释放：抵押物办妥抵押权注销登记，质押存单解除冻结并退还出质人。',
+      '结清与释放手续办妥后贷款档案归档，贷款状态转为「已结清」。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['biz.settleDate', '结清日期', 'date', '须不早于最后一期还款（回款）日期。'],
+      ['biz.settleAmt', '结清金额', 'num', '本次结清的本息合计，单位：元。'],
+      ['biz.settlePrincipal', '结清本金', 'num', '本次结清中偿还的本金部分。'],
+      ['biz.settleInterest', '结清利息', 'num', '本次结清中偿还的利息部分，本息合计应等于结清金额。'],
+      ['biz.releaseDate', '抵质押释放日期', 'date', '抵押权注销登记办结或质押存单解冻的日期。'],
+      ['biz.releaseMode', '释放方式', 'select', '按担保方式选择。', OPT.releaseMode],
+      ['proc.releaseNote', '结清与释放说明', 'text', '说明结清与抵质押释放的办理情况与凭证。']
+    ],
+    prod: (rt, f) => { rt.settleNo = 'JQ' + BIZDAY.replace(/-/g, '') + pad(rt.__pid, 2); rt.settled = '贷款已结清'; rt.loanStatus = '贷款已结清，担保已释放'; }
+  }),
+  writeoff: c => ({
+    d: 'writeoff', r: '资产保全',
+    rules: [
+      '呆账认定审核通过后，按本行核销权限报有权审批人批准，未经批准不得核销。',
+      '核销金额为认定金额（未偿还本金＋欠息）；核销后仍保留追索权，账销案存，不得因核销而放弃追索。',
+      '核销须登记批准文号、核销日期与账销案存编号，相关档案按制度归档。',
+      '账销案存期间仍应继续追索，发现可供执行财产的应及时恢复执行。'
+    ],
+    f: [
+      [NM, '客户名称', 'text', '与借款合同借款人一致。', null, 'name', '客户档案'],
+      ['biz.badAmt', '核销金额', 'num', '与呆账认定金额一致。', null, 'writeoffAmt'],
+      ['biz.writeoffDate', '核销日期', 'date', '须晚于呆账认定时间。', (got, want, cc) => {
+        const s = ymd(cc.biz && cc.biz.badDate);
+        if (s && ymd(got) <= s) return `核销日期须晚于呆账认定时间 ${s}。`;
+        return;
+      }],
+      ['biz.writeoffDoc', '批准文号', 'text', '按有权审批人批复文号逐字录入。'],
+      ['biz.archiveNo', '账销案存编号', 'text', '按档案管理系统编号录入。'],
+      ['proc.auditRole', '审批人角色', 'select', '按核销权限对应的审批岗位选择。', ROLES],
+      ['proc.writeoffNote', '核销与账销案存说明', 'text', '说明核销依据、审批情况与继续追索安排。']
+    ],
+    prod: (rt, f) => { rt.writeoffState = '呆账已核销，账销案存'; rt.loanStatus = '呆账已核销，账销案存'; }
   })
 };
 
@@ -1108,8 +1434,8 @@ function cardBuild(c, which, title) {
       [base + '.cardType', '发卡类型', 'select', '按报告记载选择信用卡或准贷记卡。', OPT.cardType],
       [base + '.issuer', '发卡银行', 'select', '按发卡行名称选择。', OPT.cardIssuer],
       [base + '.cardNo', '卡号/账号', 'text', '按报告记载卡号逐位录入。'],
-      [base + '.status', '账户状态', 'select', '按报告「账户状态」选择。', OPT.cardStatus],
-      [base + '.applyDate', '申请时间', 'date', '按报告申请日期填写。'],
+      [base + '.status', '账户状态', 'select', '按报告「账户状态」选择（正常、冻结、止付、销户、呆账等）。', OPT.cardStatus],
+      [base + '.applyDate', '申请时间', 'date', '按本行受理记录填写；征信报告记载的是账户开立（发卡）日期。'],
       [base + '.issueDate', '发卡时间', 'date', '按报告发卡日期填写。'],
       [base + '.validTo', '有效期', 'date', '按报告有效期截止日填写。'],
       [base + '.currency', '币种', 'select', '按报告币种选择。', OPT.currency],

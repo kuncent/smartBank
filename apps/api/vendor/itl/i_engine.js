@@ -136,14 +136,16 @@ const SEL = {
   cashFlag: 'cashFlag', priceTerms: 'priceTerms', payTerms: 'payTerms', remitKind: 'remitKind',
   remitNature: 'remitNature', payeeIdentity: 'payeeIdentity', country: 'country', fxDealMode: 'fxDeal',
   instr1: 'instructions', instr2: 'instructions', instr3: 'instructions', remitWayIn: 'remitWayIn',
-  handleMode: 'handleMode', corpFlag: 'corpFlag', cableFeeType: 'cableFee', feeMode: 'feeMode',
+  handleMode: ['handleMode', 'dishonorHandle'], corpFlag: 'corpFlag', cableFeeType: 'cableFee', feeMode: 'feeMode',
   collType: 'collType', collWay: 'collType', items: 'billItems', billTypeName: 'billType', mailWay: 'mailWay',
   tenor: ['tenor'], tenorDays: ['tenor'], creditMode: 'creditMode', auditResult: 'auditPass',
   lcType: 'lcType', lcPayMode: 'lcPayMode', issueMode: 'issueMode', benePlace: 'benePlace',
   partialShip: 'allow', tranship: 'allow', partialAllow: 'allow', transhipAllow: 'allow',
   lcNature: 'lcNature', sightUsance: 'sightUsance', guaranteeMode: 'guaranteMode', finDays: 'finDays',
   packDays: 'finDays', negDays: 'tenor', isCreditLoan: 'loanNature', pressCheck: 'pressCheck',
-  replyType: 'replyType', deliverMode: 'collType', collType: 'collType'
+  replyType: 'replyType', deliverMode: 'collType', collType: 'collType',
+  inList: 'yesNo', docConsist: 'yesNo', scopeFit: 'yesNo', bopCode: 'bopCode',
+  counterCountry: 'country', declareCurrency: 'currency'
 };
 function optsFor(k) {
   const names = SEL[k]; if (!names) return null;
@@ -160,7 +162,7 @@ const DATE_KEYS = ['idStart', 'idEnd', 'legalIdStart', 'legalIdEnd', 'fxStart', 
   'creditDate'];
 const NUM_KEYS = ['amount', 'capital', 'qty', 'unitPrice', 'totalValue', 'draftAmount', 'collAmount', 'billAmt',
   'draftAmt', 'agencyAmt', 'payAmt', 'debitAmt', 'creditAmt', 'dishonorAmt', 'finAmt', 'packAmt', 'negAmt',
-  'claimAmt', 'insuredAmt', 'gw', 'meas', 'feeAmount', 'returnPrincipal', 'destAmount', 'openAmt'];
+  'claimAmt', 'insuredAmt', 'gw', 'meas', 'feeAmount', 'returnPrincipal', 'destAmount', 'openAmt', 'declareAmt'];
 const CNT_KEYS = ['docCount', 'draftCount'];
 const PWD_KEYS = ['tellerPwd', 'authPwd'];
 const TIPS = {
@@ -172,7 +174,7 @@ const TIPS = {
   legal: '法人姓名与法人证件号码须与身份证件一致。',
   customerNo: '客户号由系统在客户信息建立节点生成，须到右栏「本笔记账数据」抄录。',
   regNo: '登记证为人民币基本存款账户开户登记证编号，一户一号。',
-  fxCertNo: '外汇证号为外汇账户开立凭证编号，须与外管备案一致。',
+  fxCertNo: '外汇证号为外汇账户开立凭证编号，按案例给定的开户资料录入；现行经常项目外汇账户开立已由银行直接办理，栏位保留作开户依据留痕。',
   account: '账号取自账户要素，逐位录入；外币账户与人民币账户号段不同。',
   currency: '币种按账户实际币别选择，本笔按案例取值。',
   cashFlag: '钞户收付现钞，汇户可办理国际结算收付；本笔按案例选择。',
@@ -192,7 +194,7 @@ const TIPS = {
   shipTime: '装运期按合同填写，日期为 8 位。',
   payTerms: '支付条款按合同选择，与结算方式一致。',
   remitKind: '汇款种类按客户申请选择，本笔按案例为电汇。',
-  remitNature: '汇款性质区分已进口货品与未进口货品，按实际贸易背景选择。',
+  remitNature: '汇款性质按实际贸易背景选择（已进口货品／未进口货品），并据此确定国际收支申报的交易编码与附言。',
   payee: '收款人名称须与合同卖方、账户资料一致。',
   payeeAcct: '收款人账号按对方银行账户资料填写，不得填本行账户。',
   payeeAddr: '收款人地址按合同或账户资料填写。',
@@ -211,7 +213,6 @@ const TIPS = {
   feeMode: '收费方式按本行费率表选择现收或免收。',
   remitWayIn: '汇款方式按报文标识选择电汇、信汇、票汇。',
   remitBank: '汇款行为汇出款项的银行，本笔按案例取值。',
-  handleMode: '处理方式按报文指示：要素齐备选立即解付，收件人不明选挂账。',
   corpFlag: '对公/对私按收款人账户性质选择。',
   payeeNameAddr: '收款人名址须与账户资料、客户签名三者一致。',
   receiptNo: '收据号由系统按业务流水生成，须与凭证号段一致。',
@@ -231,7 +232,7 @@ const TIPS = {
   refundReason: '退汇理由须具体、可核查，不得仅写「客户要求」。',
   refundAmt: '退汇金额不得超过原汇入金额。',
   refundMode: '退汇方式按原汇路选择，原路不通暂挂应解汇款。',
-  collWay: '托收方式按申请书选择，D/P 付款交单、D/A 承兑交单。',
+  collWay: '托收方式按申请书选择，跟单托收为 D/P 付款交单、D/A 承兑交单；光票托收不附商业单据，款项收妥后入账。',
   draftAmount: '汇票金额须与申请书、发票一致。',
   mailWay: '邮寄方式按申请书选择快邮或普邮。',
   tenorDays: '期限按票据记载填写，即期或具体天数。',
@@ -258,8 +259,8 @@ const TIPS = {
   dishonorDate: '拒付日期按代收行电文日期填写。',
   dishonorReason: '拒付理由须照录代收行电文原文，不得改写或归并。',
   dishonorAmt: '拒付金额不得超过托收/代收金额。',
-  handleMode: '处理方式按拒付后的实际处理选择，退回单据须退寄全套单据。',
-  replyType: '回电类型按实际选择付款项下拒付或承兑项下拒付。',
+  handleMode: '处理方式按本环节性质选择：汇入汇款要素齐备选「立即解付」，收件人不明或要素不全选「挂账」；托收拒付按委托人指示选「退回单据」「留单待委托人指示」或「作成拒绝证书」，退回单据须退寄全套单据。',
+  replyType: '回电类型按实际业务性质选择「付款」或「承兑」：拒付回电须与交单方式一致（D/P 为付款项下、D/A 为承兑项下），付款／承兑通知按开证行答复填写。',
   invoiceNo: '发票号不得重复，须与面函、提单记载一致。',
   shipper: '发货人须与合同卖方一致，含地址。',
   consignee: '收货人按信用证或托收指示填写，D/P 项下一般为 TO ORDER。',
@@ -297,14 +298,14 @@ const TIPS = {
   expiryDate: '信用证有效期为受益人交单的最晚日期。',
   presentExpiry: '交单截止日一般早于有效期，按申请书填写。',
   payDueDate: '付款到期日即期填「见单后即付」，远期按汇票期限顺推。',
-  latestShip: '最晚装运日不得晚于合同装运期。',
+  latestShip: '最晚装运日不得早于合同约定的装运期，并须为装运后交单留出交单期（一般为装运后 21 天内，且不晚于信用证有效期）。',
   partialShip: '分批发运按合同与申请书选择 ALLOWED/NOT ALLOWED。',
   tranship: '转运按合同与申请书选择。',
   loadingPort: '装运港须与提单一致。',
   destPort: '到货港须与提单卸货港一致。',
   goodsDescLc: '货物描述须与发票、提单一致。',
   marginAcct: '保证金账号为开证保证金专户。',
-  marginRatio: '保证金比例按授信条件确定，全额开证为 100%。',
+  marginRatio: '保证金比例按授信条件与客户资信确定，可为全额（100%）或部分保证金，与开证金额是否等于合同全额无关。',
   lcNo: '信用证号以申请书编号为准，全流程一致，不得中途变更。',
   issueDate: '开证日期不得晚于信用证有效期。',
   issuingBank: '开证行为开出信用证的银行，通知行不得填为开证行。',
@@ -316,7 +317,7 @@ const TIPS = {
   guaranteeMode: '保证方式按担保条件选择担保、抵押或质押。',
   sightUsance: '即期或远期按信用证汇票期限确定。',
   finCurrency: '融资币种与信用证币种一致。',
-  finAmt: '融资金额不超过票面金额 80%。',
+  finAmt: '融资金额不得超过单据金额（信用证金额），具体比例按授信条件与保证金情况确定，本笔按案例取值。',
   finDays: '融资期限不超过 180 天。',
   finAcct: '融资入账账号为贷款发放账户。',
   borrowerAcct: '借款人结算账号与融资入账账号分列。',
@@ -349,7 +350,19 @@ const TIPS = {
   authTeller: '授权柜员号由网点指定，不得与经办柜员相同。',
   authPwd: '授权密码由授权柜员本人录入。',
   seqNo: '业务流水号由上一节点办结生成，须原样抄录。',
-  adviceNo: '面函号由系统按日期与流水生成。'
+  adviceNo: '面函号由系统按日期与流水生成。',
+  bgDocs: '交易背景单证为证明交易真实性的合同、发票、报关单等，须逐项列明，不得只写「已核对」。',
+  inList: '货物贸易外汇收支企业名录由银行直接办理登记，名录内企业方可直接办理货物贸易外汇收支。',
+  docConsist: '单证一致指合同、发票、报关单等单据的金额、货物与主体相互一致；不一致的不得办理收付汇。',
+  scopeFit: '外汇账户的收支范围受账户类型约束，超范围收汇不得直接入账。',
+  fxAuthNote: '真实性审核意见须写明交易背景单证、名录与单证一致的核对结论，不得笼统写「同意」。',
+  declareName: '申报主体为实际发生收付款的主体：境外汇款申报单为付款人，涉外收入申报单为收款人。',
+  counterCountry: '对手方国别按交易对手（收款人或汇款人）所在国家填写，须与国别代码一致。',
+  bopCode: '交易编码按《国际收支交易编码表》选择，货物贸易一般贸易为 121010；编码决定国际收支统计归属，错报须更正。',
+  declareAmt: '申报金额为实际收付金额，须与汇款金额一致。',
+  declareCurrency: '申报币种按实际收付币种选择。',
+  declareNote: '交易附言须说明款项用途与交易性质（如支付进口货款），不得留空或仅写「货款」。',
+  importCheckNote: '审单意见须写明单证一致、单单一致的核对结论与不符点处理意见。'
 };
 function typeOf(k) {
   if (SEL[k]) return 'select';
@@ -431,7 +444,8 @@ const BUILD = {
   },
   acctReg: {
     d: 'acctReg', r: '银行柜员',
-    rules: ['本表为业务受理前置登记，记载委托方在本行开立的人民币与外币账户。', '账号、登记证、外汇证号均取自客户开户资料，不得自行编造。', '人民币账户凭登记证开立，外币账户凭外汇证号开立，两者不得混用。'],
+    rules: ['本表为业务受理前置登记，记载委托方在本行开立的人民币与外币账户。', '账号、登记证、外汇证号均取自客户开户资料，不得自行编造。', '人民币账户凭登记证开立，外币账户凭外汇证号开立，两者不得混用；「币种」栏对应外币账户的币别。'],
+    paths: { currency: 'acctC.currency' },
     prod: rt => { rt.account = (lastCase.acct || {}).account || ''; rt.regStatus = '账户已登记'; }
   },
   openRmb: {
@@ -482,28 +496,51 @@ const BUILD = {
     rules: ['登记后方可发报，我行账户行代码与收款银行代码须分别选择，不得混填。', '汇款币种与金额须与审核通过的申请书一致。', '涉外付款须办理国际收支申报，是否申报选「是」。'],
     prod: rt => { rt.remitStatus = '已发报'; }
   },
+  fxAuthOut: {
+    d: 'fxAuthOut', r: '国际业务员',
+    rules: ['付汇前须审核交易背景真实性：合同、发票、报关单等交易背景单证须齐全且相互一致。', '货物贸易外汇收支企业名录由银行直接办理登记，名录内企业方可直接办理货物贸易付汇。', '真实性审核不通过的不得付汇，审核意见须写明具体不符项。'],
+    prod: rt => { rt.fxAuthStatus = '外汇真实性审核通过'; }
+  },
+  bopOut: {
+    d: 'bopOut', r: '银行柜员',
+    rules: ['涉外付款须逐笔办理国际收支申报，申报须与付款同步完成，不得事后随意补报。', '交易编码按交易性质选择，申报金额与汇款金额一致，对手方国别按收款人所在国填写。', '申报主体为实际付款人，交易附言须说明款项用途。'],
+    paths: { declareName: 'corp.name', counterCountry: 'biz.payeeCountry', bopCode: 'biz.bopCode', declareAmt: 'biz.remitAmount', declareCurrency: 'biz.currency', declareNote: 'biz.declareNote' },
+    prod: rt => { rt.declareStatus = '境外汇款申报已完成'; }
+  },
 
   /* —— 汇入汇款 / 退汇 —— */
   remInNotice: {
     d: 'remInNotice', r: '国际业务员',
-    rules: ['汇入款到账后当日通知收款人；处理方式按报文指示确定。', '可解付的选「立即解付」，收件人不明或要素不全的选「挂账」。', '收款人名址、汇款人名称须与报文一致，不得自行补全。'],
+    rules: ['汇入款到账后当日通知收款人；处理方式按报文指示确定。', '可解付的选「立即解付」，收件人不明或要素不全的选「挂账」。', '收款人名址、收款人账号、汇款人名称须与报文一致，不得自行补全。'],
+    paths: { payeeAcct: 'acctC.account' },
     prod: rt => { rt.noticeStatus = '取款通知书已缮制'; }
   },
   remInReceipt: {
     d: 'remInReceipt', r: '银行柜员',
     rules: ['收据金额大小写须一致；原票据号码为汇入报文编号，用于核对退汇。', '收款人签署须为本人签字或加盖预留印鉴。', '涉外收入须办理申报，收据号由系统按流水生成。'],
-    paths: { dateIssue: 'bill.dateIssue', issueDate: 'bill.dateIssue', receiptNo: 'rt.receiptNo', currency: 'biz.currency' },
+    paths: { dateIssue: 'bill.dateIssue', issueDate: 'bill.dateIssue', receiptNo: 'rt.receiptNo', currency: 'biz.currency', authorizeSign: 'bill.authorizeSign' },
     prod: rt => { rt.receiptNo = 'RC' + BIZDAY.replace(/-/g, '') + '001'; rt.receiptStatus = '收据已签署'; }
   },
   creditAdvice: {
     d: 'creditAdvice', r: '银行柜员',
-    rules: ['贷记通知按实际入账金额出具；结售汇入账须同时记载原币金额与折算牌价。', '入账账号须为收款人账户，借记方为汇款人账户。', '起息日按实际解付日起算，不得早于收汇日。'],
+    rules: ['贷记通知按实际入账金额出具；结售汇入账须同时记载原币金额与折算牌价。', '入账账号须为收款人账户；本行账务上借记应解汇款（汇入汇款）内部户，汇款人账户由汇款行扣收。', '起息日按实际解付日起算，不得早于收汇日。'],
     prod: rt => { rt.creditStatus = '已入账'; }
+  },
+  fxAuthIn: {
+    d: 'fxAuthIn', r: '国际业务员',
+    rules: ['解付前须审核收汇真实性：收款人身份与账户资料须一致，交易背景单证须相符。', '收汇须在收款人账户的收支范围内，超范围的不得直接入账。', '真实性审核不通过的不得解付，审核意见须写明具体不符项。'],
+    prod: rt => { rt.fxAuthStatus = '外汇真实性审核通过'; }
+  },
+  bopIn: {
+    d: 'bopIn', r: '银行柜员',
+    rules: ['涉外收入须逐笔办理国际收支申报，申报须在解付入账前完成。', '申报主体为实际收款人，交易编码按交易性质选择，申报金额与汇入金额一致。', '对手方国别按汇款人所在国填写，交易附言须说明款项性质。'],
+    paths: { declareName: 'corp.name', counterCountry: 'biz.remitterCountry', bopCode: 'biz.bopCode', declareAmt: 'biz.remitInAmount', declareCurrency: 'biz.currency', declareNote: 'biz.declareNote' },
+    prod: rt => { rt.declareStatus = '涉外收入申报已完成'; }
   },
   refundApply: {
     d: 'refundApply', r: '国际业务员',
-    rules: ['退汇须由原汇款人（或经其授权）提出，注明原业务编号与退汇理由。', '退汇金额不得超过原汇入金额；理由须具体可核查。', '退汇按原路退回，原路不通的暂挂应解汇款。'],
-    paths: { refundReason: 'proc.refundReason', originalNo: 'bill.originalNo', applyDate: 'biz.applyDate' },
+    rules: ['汇入汇款退汇由原收款人（拒收或无法入账时）提出并签章，注明原业务编号与退汇理由；汇出汇款撤回才由原汇款人提出。', '退汇金额不得超过原汇入金额；理由须具体可核查。', '退汇按原路退回至原汇款人账户，不得退至第三方；原路不通的暂挂应解汇款。'],
+    paths: { refundReason: 'proc.refundReason', originalNo: 'bill.originalNo', applyDate: 'biz.applyDate', currency: 'biz.currency' },
     prod: rt => { rt.refundStatus = '退汇申请已受理'; }
   },
   refundVch: {
@@ -610,7 +647,7 @@ const BUILD = {
   },
   payApply: {
     d: 'payApply', r: '银行柜员',
-    rules: ['付款申请须在提示付款期限内提出。', '付款金额不得超过代收金额，付款账号为付款人账户。', '付款前须核对单据与面函是否一致。'],
+    rules: ['付款申请须在代收行提示付款后及时提出；逾期未付的，代收行应电告托收行并等候指示。', '付款金额不得超过代收金额，付款账号为付款人账户。', '付款前须核对单据与面函是否一致。'],
     paths: { payCustName: 'biz.payCustName', payAcct: 'biz.payAcct', payAmt: 'biz.payAmt' },
     prod: rt => { rt.payStatus = '付款申请已受理'; }
   },
@@ -628,13 +665,13 @@ const BUILD = {
   },
   agencyDishonor: {
     d: 'agencyDishonor', r: '银行柜员',
-    rules: ['拒付须在提示付款期限内提出，逾期视为默认付款。', '拒付理由须具体、可核查，不得仅写「不同意付款」。', '拒付金额不得超过代收金额。'],
+    rules: ['拒付须在提示付款后及时提出并说明理由；沉默不等于付款，代收行不得自行认定付款人已付款。', '拒付理由须具体、可核查，不得仅写「不同意付款」。', '拒付金额不得超过代收金额。'],
     paths: { payCustName: 'biz.payCustName', dishonorAmt: 'biz.dishonorAmt', dishonorDate: 'biz.dishonorDate', dishonorReason: 'proc.dishonorReason' },
     prod: rt => { rt.dishonorStatus = '拒付申请已受理'; }
   },
   dishonorAccept: {
     d: 'dishonorAccept', r: '国际业务员',
-    rules: ['拒付处理须发电通知托收行并退寄全套单据。', '电文类型按实际选择付款项下拒付或承兑项下拒付。', '退单份数须与原寄单份数一致，缺单须追索。'],
+    rules: ['拒付后须立即发电通知托收行并等候其指示，按指示退寄全套单据。', '电文类型按实际选择付款项下拒付或承兑项下拒付。', '退单份数须与原寄单份数一致，缺单须追索。'],
     paths: { dishonorAmt: 'biz.dishonorAmt', dishonorDate: 'biz.dishonorDate', handleMode: 'proc.handleMode', replyType: 'proc.replyType', docCount: 'biz.docCount', dishonorReason: 'proc.dishonorReason' },
     prod: rt => { rt.dishonorStatus = '已发电退单'; }
   },
@@ -642,7 +679,7 @@ const BUILD = {
   /* —— 进口信用证 —— */
   lcApply: {
     d: 'lcApply', r: '银行柜员',
-    rules: ['开证申请须列明受益人、金额、有效期、装运期与单据要求，条款须与合同一致。', '保证金比例按授信条件确定，全额开证为 100%。', '开证方式按申请书选择 SWIFT 全电或简电，受益人所在地按实际选择。'],
+    rules: ['开证申请须列明受益人、金额、有效期、装运期与单据要求，条款须与合同一致。', '保证金比例按授信条件与客户资信确定，可为全额或部分保证金；开证金额等于合同全额不等于保证金比例 100%。', '开证方式按申请书选择 SWIFT 全电或简电，受益人所在地按实际选择。'],
     paths: { feeAcct: 'biz.feeAcct' },
     prod: rt => { rt.lcApplyStatus = '开证申请已受理'; }
   },
@@ -659,15 +696,20 @@ const BUILD = {
   },
   importFin: {
     d: 'importFin', r: '银行柜员',
-    rules: ['进口押汇以信用证项下单据作质押，融资期限不超过 180 天。', '融资比例不超过票面金额 80%，本笔按案例取值。', '融资入账账号与借款人结算账号须分别填列。'],
+    rules: ['进口押汇以信用证项下单据作质押，融资期限一般不超过 180 天。', '融资金额不得超过单据金额（信用证金额），具体比例按授信条件与保证金情况确定，本笔按案例取值。', '融资入账账号与借款人结算账号须分别填列。'],
     paths: { guaranteeMode: 'biz.guaranteeMode', finCurrency: 'biz.finCurrency', finAmt: 'biz.finAmt', finDays: 'biz.finDays', finAcct: 'biz.finAcct', borrowerAcct: 'biz.borrowerAcct', feeAcct: 'biz.feeAcct' },
     prod: rt => { rt.finStatus = '进口押汇已发放'; }
   },
   arrivalReg: {
     d: 'arrivalReg', r: '银行柜员',
-    rules: ['来单须核对单据份数、金额与信用证条款。', '单证不符的须在五个工作日内提出，逾期视为接受。', '收单日按收到单据的日期填写。'],
+    rules: ['来单须核对单据份数、金额与信用证条款。', '审单时限为交单次日起不超过五个银行工作日；逾期未提出不符点，即视为接受单据。', '收单日按收到单据的日期填写。'],
     paths: { docReceiveDate: 'biz.docReceiveDate', billAmt: 'biz.billAmt', billCurrency: 'biz.billCurrency', docCount: 'doc.docCount', docNames: 'doc.docNames', presentBank: 'biz.presentBank' },
     prod: rt => { rt.arrivalStatus = '来单已登记'; }
+  },
+  importCheck: {
+    d: 'importCheck', r: '国际业务员',
+    rules: ['审单坚持单证一致、单单一致，不符点须一次列明，不得分批提出。', '开证行须在交单次日起不超过五个银行工作日内审单并提出不符点，逾期即视为接受单据。', '审单通过后方可办理进口押汇与付款/承兑；审单意见须写明核对结论。'],
+    prod: rt => { rt.checkStatus = '进口审单已完成'; }
   },
   payAccept: {
     d: 'payAccept', r: '银行柜员',
@@ -789,12 +831,14 @@ function initRT(p, rt) {
   rt = rt || {};
   rt.__pid = p.id;
   if (rt.__seq == null) rt.__seq = 0;
+  // 项目建档即由系统预置客户号与收据号：客户信息、开户、收据等节点直接引用，
+  // 未单独设置「客户信息建立」节点的项目也必须有客户号，否则开户类节点无法作答。
+  if (rt.customerNo == null) rt.customerNo = 'C' + pad(p.id, 6);
+  if (rt.receiptNo == null) rt.receiptNo = 'RC' + BIZDAY.replace(/-/g, '') + pad(p.id, 3);
   return rt;
 }
 function newProg(p) {
   const rt = initRT(p, {});
-  rt.customerNo = 'C' + pad(p.id, 6);
-  rt.receiptNo = 'RC' + BIZDAY.replace(/-/g, '') + pad(p.id, 3);
   return { nodes: p.nodes.map(() => ({ done: false, score: 0, form: {}, recs: {}, rt: {}, hints: {}, tries: 0 })), rt };
 }
 function progOf(p) { return S.prog[pk(p)] || newProg(p); }

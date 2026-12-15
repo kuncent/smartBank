@@ -2,10 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f9fd" />
     <meta name="description" content="天择教育数字银行实训平台：面向数字孪生网点的银行综合业务实训" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>天择教育数字银行实训平台</title>
     <style>
       html { background: #f7f9fd; color-scheme: light; }
@@ -380,9 +380,9 @@
         animation: it-copy-in 0.46s cubic-bezier(0.22, 1, 0.36, 1) 0.83s forwards;
       }
       /* 品牌两行整体上调三级（Tailwind 标尺）：
-         天择科技 text-xl 20px → text-4xl 36px（xl→2xl→3xl→4xl），
-         英文 10px → text-base 16px（10→xs 12→sm 14→base 16）。
-         窄屏用 vw 回退，保证英文那行在 360 宽上也不顶到边框；
+         天择教育 text-xl 20px → text-4xl 36px（xl→2xl→3xl→4xl），
+         副标题 10px → text-base 16px（10→xs 12→sm 14→base 16）。
+         窄屏用 vw 回退，保证副标题那行在 360 宽上也不顶到边框；
          字号放大后字距略收，仍是同一套疏排气质 */
       #intro .it-cn {
         font-size: clamp(30px, 9vw, 36px);
@@ -449,7 +449,7 @@
       #intro .it-meta {
         position: absolute;
         z-index: 3;
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 600;
         letter-spacing: 0.22em;
         color: rgba(11, 15, 23, 0.32);
@@ -485,12 +485,34 @@
         right: 32px;
         bottom: 30px;
         z-index: 3;
-        font-size: 11px;
+        padding: 4px 6px;
+        border: 0;
+        background: none;
+        font: inherit;
+        font-size: 12px;
         letter-spacing: 0.14em;
         color: rgba(11, 15, 23, 0.3);
         opacity: 0;
         animation: it-in 0.37s ease 1.11s forwards;
         transition: color 0.25s ease;
+      }
+      #intro .it-skip:focus-visible {
+        outline: 2px solid #1677ff;
+        outline-offset: 3px;
+        border-radius: 6px;
+        color: rgba(11, 15, 23, 0.72);
+      }
+      /* 读屏专用：遮罩期间可读的无障碍说明，视觉上不占位。 */
+      #intro .it-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
       }
       #intro .it-skip span {
         margin-left: 4px;
@@ -730,7 +752,9 @@
   </head>
   <body>
     <div id="root"></div>
-    <div id="intro" aria-hidden="true">
+    <div id="intro" role="dialog" aria-modal="true" aria-labelledby="intro-title" aria-describedby="intro-desc">
+      <p id="intro-title" class="it-sr">天择教育数字银行实训平台</p>
+      <p id="intro-desc" class="it-sr">页面正在加载，按 Esc 或激活「跳过」按钮可立即进入。</p>
       <!-- 白幕本体：一整块白 rect，mask 里用一枚可缩放的黑六边形挖孔。
            孔在收口前 scale(0) —— 演出期间看不到页面；收口时先跳到标记自身的
            六边形尺寸，再保持形状放大。描边跟着孔走，读作「轮廓向外扩散」。 -->
@@ -771,9 +795,9 @@
           transform="scale(0)"
         />
       </svg>
-      <div class="it-bg"></div>
-      <div class="it-grid"></div>
-      <div class="it-center">
+      <div class="it-bg" aria-hidden="true"></div>
+      <div class="it-grid" aria-hidden="true"></div>
+      <div class="it-center" aria-hidden="true">
         <div class="it-stage">
           <div class="it-ticks"></div>
           <div class="it-sat"></div>
@@ -937,15 +961,15 @@
           </svg>
         </div>
         <div class="it-copy">
-          <div class="it-cn">天择科技</div>
-          <div class="it-en">TIANZE · FUTURE EDUCATION</div>
+          <div class="it-cn">天择教育</div>
+          <div class="it-en">数字银行实训平台 · TIANZE EDU</div>
         </div>
         <div class="it-track"><i></i></div>
       </div>
-      <div class="it-meta tl">TIANZE EDUCATION</div>
-      <div class="it-meta tr"><i></i> 实验室网络接入中</div>
-      <div class="it-meta bl">INFRASTRUCTURE FOR FUTURE TALENT</div>
-      <div class="it-skip">跳过<span>›</span></div>
+      <div class="it-meta tl" aria-hidden="true">TIANZE EDUCATION</div>
+      <div class="it-meta tr" aria-hidden="true"><i></i> 实验室网络接入中</div>
+      <div class="it-meta bl" aria-hidden="true">INFRASTRUCTURE FOR FUTURE TALENT</div>
+      <button type="button" class="it-skip" id="intro-skip">跳过<span aria-hidden="true">›</span></button>
     </div>
 <script>
       (function () {
@@ -962,8 +986,9 @@
         var TURN_MS = 1000
         var turnEnd = 0
         /* 等页面就绪的硬上限：登录页 / 数字孪生大厅会等资源加载完再开孔，
-           这里留足时间（9s），避免遮罩先于页面内容掀开。 */
-        var HARD_MS = 9000
+           这里留足时间（20s）：模型下载、着色器编译与贴图上传都要在开屏页后面做完，
+           掀幕之后不再有第二次加载。 */
+        var HARD_MS = 20000
         var t0 = performance.now()
         var done = false
         var timer = 0
@@ -1056,7 +1081,8 @@
           exit(reason)
         }
 
-        /* main.jsx 在首屏就绪时调进来；user = 用户手势，立刻走，不等 T_MIN */
+        /* main.jsx 在首屏就绪时调进来；user = 用户手势，立刻走，不等 T_MIN；
+           skip = 已登录的内页，不强制播放开屏。 */
         window.__introExit = function (reason) {
           var r = reason || 'hero'
           if (r === 'user') {
@@ -1064,6 +1090,9 @@
             return
           }
           ready(r)
+        }
+        window.__introSkip = function () {
+          exit('skip')
         }
 
         /* 硬兜底：到点没等到就绪，照原时间轴掀开。5100ms 之后主线程上要等的
@@ -1125,8 +1154,24 @@
             intro.classList.add('it-wait')
           })
 
+        var skip = document.getElementById('intro-skip')
+
         function onGesture(e) {
           if (done) return
+          /* 焦点陷阱：遮罩期间 Tab 只在「跳过」按钮上循环，焦点不落到被盖住的页面。 */
+          if (e.type === 'keydown' && e.key === 'Tab') {
+            e.preventDefault()
+            e.stopPropagation()
+            if (skip) skip.focus()
+            return
+          }
+          /* Esc 是明确的跳过意图：不等 ARMED。 */
+          if (e.type === 'keydown' && e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            exit('skip')
+            return
+          }
           if (e.type === 'keydown' && !/^(Arrow|Page|Home|End| )/.test(e.key)) return
           e.preventDefault()
           e.stopPropagation()
@@ -1139,6 +1184,17 @@
         intro.addEventListener('pointerdown', function () {
           if (!done && performance.now() - t0 >= ARMED) exit('skip')
         })
+        if (skip) {
+          skip.addEventListener('click', function () {
+            if (!done) exit('skip')
+          })
+          /* 对话框打开即把焦点放进遮罩，读屏能直接听到「跳过」。 */
+          try {
+            skip.focus({ preventScroll: true })
+          } catch (_) {
+            skip.focus()
+          }
+        }
       })()
     </script>
     <script type="module" src="/src/main.tsx"></script>

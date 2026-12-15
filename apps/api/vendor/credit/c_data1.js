@@ -30,7 +30,7 @@ const OPT = {
   houseProp: ['房产证', '不动产权证', '购房合同'],
   cardType: ['信用卡', '准贷记卡'],
   cardIssuer: ['中国银行', '建设银行', '工商银行', '农业银行', '交通银行', '招商银行'],
-  cardStatus: ['正常', '销户', '冻结', '止付'],
+  cardStatus: ['正常', '销户', '冻结', '止付', '呆账'],
   loanType: ['个人住房贷款', '个人助学贷款', '个人汽车贷款', '个人经营贷款'],
   settleStatus: ['已结清', '未结清'],
   guarStatus: ['抵押/质押中', '已解除'],
@@ -47,6 +47,7 @@ const OPT = {
   loanProduct: ['个人综合消费贷款', '个人经营贷款', '个人住房贷款'],
   interestMode: ['按月计息', '按季计息', '按年计息', '按年浮动计息', '利随本清'],
   floatMode: ['基本', '上浮', '下浮'],
+  lprTerm: ['1年期LPR', '5年期以上LPR'],
   repayMode: ['一次还款', '分三期还款', '按月等额本息', '按月等额本金'],
   sourceFund: ['工资', '月工资', '出售食品的款项', '建筑收回款项', '销售款', '茶叶营收款'],
   guarType: ['质押', '抵押', '保证', '信用'],
@@ -61,7 +62,17 @@ const OPT = {
   creditGrade: ['AAA', 'AA', 'A', 'BBB', 'BB', 'B'],
   nonFin: ['优', '良', '中', '差'],
   subjectRole: ['法人', '非法人'],
-  repayStatus: ['正常', '逾期', '结清']
+  repayStatus: ['正常', '逾期', '结清'],
+  /* 流程补全（放款、支付、贷后、保全） */
+  authReason: ['贷款审批', '贷后管理', '信用卡审批', '担保资格审查'],
+  legalCredit: ['无逾期记录', '有逾期记录'],
+  payMode: ['贷款人受托支付', '借款人自主支付'],
+  dueCond: ['具备展期条件', '不具备展期条件'],
+  recheckCycle: ['按月重检', '按季重检', '按半年重检'],
+  classifyAdjust: ['维持原分类', '上调', '下调'],
+  releaseMode: ['抵押权注销登记', '质押存单解冻', '保证责任解除'],
+  suitStage: ['已立案', '已判决', '强制执行中', '执行终结'],
+  disposeMode: ['协议折价', '拍卖', '变卖', '尚未处置']
 };
 
 /* 标签：既用于案例面板，也用于单据字段兜底 */
@@ -103,6 +114,10 @@ const LBL = {
   blackStatus: '失信状态', blackType: '失信类别',
   /* 贷款要素 */
   product: '贷款品种', purpose: '申请贷款用途', interestMode: '计息方式', floatMode: '利率浮动方式',
+  lprTerm: 'LPR期限档次', lprRate: 'LPR报价', ratePts: '加减点', rate: '执行利率',
+  applyTerm: '申请贷款期限', approveAmt: '审批金额', guarRate: '抵（质）押率', loanAcct: '放款与还款账户',
+  odDays: '逾期天数', postDate: '贷后检查日期', badAmt: '呆账认定金额', extGuarEnd: '展期后担保结束时间',
+  repaidPrincipal: '归还本金', repaidInterest: '归还利息',
   repayMode: '还款方式', sourceFund: '还款资金来源', guarType: '担保方式', guarValue: '评估金额',
   guarAttr: '担保属性', guarStart: '担保开始时间', guarEnd: '担保结束时间',
   depositBank: '定期存单开具行', depositNo: '定期存单编号', depositFace: '票面金额',
@@ -171,7 +186,31 @@ const LBL = {
   bizAnalysis: '经营状况分析', innerManage: '客户内部管理水平', solvency: '客户偿债能力',
   creditStatus: '信贷使用及客户信用状况', majorEvent: '重大事项状况及不利变化',
   conclusion: '结论、建议及管理意见', creditBasis: '测算依据',
-  extInterest: '展期计息方式', extRate: '展期基准利率', extRepay: '展期还款方式'
+  extInterest: '展期计息方式', extRate: '展期基准利率', extRepay: '展期还款方式',
+  /* 流程补全：征信授权与企业征信 */
+  authReason: '授权查询原因', authScope: '授权查询范围', authValid: '授权有效期', authDate: '授权日期',
+  corpAuthReason: '授权查询原因', corpAuthScope: '授权查询范围', corpAuthValid: '授权有效期',
+  reportNo: '报告编号', loanCount: '存量贷款笔数', loanBal: '存量贷款余额', guarBal: '对外担保余额',
+  penAmt: '行政处罚金额', legalCredit: '法定代表人个人征信状况', crNote: '企业征信查询结论',
+  queryDate: '查询日期',
+  /* 流程补全：放款与受托支付 */
+  payMode: '贷款资金支付方式', disburseAmt: '放款金额', disburseDate: '放款日期',
+  payeeName: '收款人名称', payeeAcct: '收款人账号', payeeBank: '收款人开户行', payAmt: '支付金额', payDate: '支付日期',
+  /* 流程补全：贷后管理 */
+  firstCheckDate: '首次检查日期', firstPayCheck: '贷款资金支付情况', firstBizStatus: '借款人经营（就业）状况',
+  firstGuarStatus: '担保物状况', firstCheckNote: '首次检查结论',
+  dueCheckDate: '到期前检查日期', dueBalance: '未偿还本金余额', dueAssess: '还款能力评估',
+  guarIntend: '担保人意向', dueCond: '是否具备展期条件', dueNote: '到期前检查结论',
+  recheckDate: '重检日期', recheckCycle: '重检频率', recheckDir: '分类调整方向', recheckNote: '重检依据与结论',
+  /* 流程补全：不良处置与结清 */
+  collectBackAmt: '回款金额', collectBackPrincipal: '收回本金', collectBackInterest: '收回利息',
+  collectBackDate: '回款日期', collectBackAcct: '入账账户', collectBackNote: '回款说明',
+  settleDate: '结清日期', settleAmt: '结清金额', settlePrincipal: '结清本金', settleInterest: '结清利息',
+  releaseDate: '抵质押释放日期', releaseMode: '释放方式', releaseNote: '结清与释放说明',
+  suitCourt: '受理法院', suitCaseNo: '案号', suitDate: '立案（申请执行）时间', suitStage: '诉讼（执行）阶段',
+  disposeMode: '抵押物处置方式', disposeAmt: '处置所得金额', disposeDate: '处置完成（预计）时间', suitNote: '诉讼与处置情况说明',
+  writeoffAmt: '核销金额', writeoffDate: '核销日期', writeoffDoc: '批准文号', archiveNo: '账销案存编号',
+  writeoffNote: '核销与账销案存说明'
 };
 
 /* ================= 单据模板 ================= */
@@ -210,7 +249,7 @@ const DOCS = {
   },
   custEditP: {
     org: ORG, en: 'CUSTOMER INFO', title: '个人客户信息补录表', seal: '客户信息专用章',
-    note: '客户收入信息与房产信息为非必填项，但影响授信评估；单位地址须与工作单位一致。',
+    note: '收入与房产信息在建立客户档案时允许暂缺，但办理贷款申请前必须补齐并经审核；单位地址须与工作单位一致。',
     sign: ['客户签名', '经办柜员'],
     rows: [
       ['手机号', '@phone', '工作单位', '@employer'],
@@ -251,7 +290,7 @@ const DOCS = {
   },
   openC: {
     org: ORG, en: 'CORPORATE ACCOUNT', title: '公司人民币活期账户开立申请书', seal: '账户业务专用章',
-    note: '开立基本存款账户须核发开户登记证；账户科目、计息方式须与营业执照经营范围相匹配。',
+    note: '基本存款账户由开户银行直接办理并通过人民银行账户管理系统备案，不再核发开户许可证；账户科目、计息方式须与营业执照经营范围相匹配。',
     sign: ['法定代表人', '经办柜员'],
     rows: [
       ['户名', '@name', '账号', '#rt:account'],
@@ -276,8 +315,10 @@ const DOCS = {
       ['公司网址', '@website', '电子邮箱', '@email'],
       ['会计年月份', '2026-06', '资产总额', '@assets'],
       ['负债总额', '@liab', '所有者权益', '@equity'],
+      ['存货', '@inventory', '应收账款', '@receivable'],
+      ['应付账款', '@payable', '审计意见', '无保留意见'],
       ['营业收入', '@revenue', '净利润', '@profit'],
-      ['资产负债率', '@ratio', '审计意见', '无保留意见']
+      ['资产负债率', '@ratio', '—', '—']
     ]
   },
   audC: {
@@ -414,12 +455,13 @@ const DOCS = {
   },
   loanGuarP: {
     org: ORG, en: 'GUARANTEE', title: '个人贷款业务担保信息表', seal: '担保专用章',
-    note: '担保结束时间决定贷款合同到期时间的上限；质押存单须核验票面金额与冻结状态。',
-    sign: ['出质人', '经办柜员'],
+    note: '担保结束时间决定贷款合同到期时间的上限；质押存单须核验票面金额与冻结状态；抵（质）押率不得超出本行规定上限。',
+    sign: ['担保人', '经办柜员'],
     rows: [
       ['担保方式', '@guarType', '担保属性', '@guarAttr'],
       ['评估金额', '@guarValue', '客户名称', '@name'],
       ['开始时间', '@guarStart', '结束时间', '@guarEnd'],
+      ['抵（质）押率', '@guarRate', '—', '—'],
       ['物品名称', '@propertyType', '建筑结构', '@structure'],
       ['抵押物所在地', '@propertyAddr', '建筑面积', '@propertyArea'],
       ['使用权期限', '@propertyUse', '所有权权属', '@propertyOwner'],
@@ -431,36 +473,42 @@ const DOCS = {
   },
   loanApplyP: {
     org: ORG, en: 'LOAN APPLICATION', title: '个人综合消费贷款申请书', seal: '贷款受理专用章',
-    note: '申请金额不得超过授信可用额度；还款方式一经确定，正常还款与贷款展期二者只能择一办理。',
+    note: '申请金额不得超过授信可用额度；贷款利率以 LPR 加减点确定，执行利率＝LPR＋加减点（BP÷100）。',
     sign: ['借款人', '经办柜员'],
     rows: [
       ['贷款品种', '@product', '申请金额', '@amount'],
-      ['申请日期', '@applyDate', '计息方式', '@interestMode'],
-      ['基准利率', '@rate', '利率浮动方式', '@floatMode'],
+      ['申请贷款期限', '@applyTerm', '申请日期', '@applyDate'],
+      ['计息方式', '@interestMode', 'LPR期限档次', '@lprTerm'],
+      ['LPR报价', '@lprRate', '加减点', '@ratePts'],
+      ['执行利率', '@rate', '利率浮动方式', '@floatMode'],
       ['还款方式', '@repayMode', '还款资金来源', '@sourceFund'],
       ['申请贷款用途', '@purpose', '担保方式', '@guarType']
     ]
   },
   loanAuditP: {
     org: ORG, en: 'LOAN REVIEW', title: '个人贷款审批表', seal: '审批专用章',
-    note: '审批须结合实地调查、征信数据评估担保物价值与借款人诚信水平；审批通过后方可签订合同。',
+    note: '审批须结合实地调查、征信数据评估担保物价值与借款人诚信水平；审批金额不得超过申请金额，审批通过后方可签订合同。',
     sign: ['审核员', '审批人'],
     rows: [
       ['客户名称', '@name', '申请金额', '@amount'],
-      ['担保方式', '@guarType', '担保评估金额', '@guarValue'],
-      ['审核人角色', '@auditRole', '审核结论', '@auditResult'],
-      ['审核建议', '@auditNote', '审批日期', BIZDAY]
+      ['审批金额', '@approveAmt', '担保方式', '@guarType'],
+      ['担保评估金额', '@guarValue', '审核人角色', '@auditRole'],
+      ['审核结论', '@auditResult', '审批日期', BIZDAY],
+      ['审核建议', '@auditNote', '—', '—']
     ]
   },
   contract: {
     org: ORG, en: 'LOAN CONTRACT', title: '借款合同（签约要素页）', seal: '合同专用章',
-    note: '签约金额不得超过申请金额；签约时间≥申请日期；起始时间≥签约日期；到期时间≤担保结束日期。合同号提交后自动生成。',
+    note: '签约金额不得超过申请金额；签约时间≥申请日期；起始时间≥签约日期；到期时间≤担保结束日期。执行利率、计息方式、还款方式、借款用途与放款（还款）账户须与申请书、批复一致。合同号提交后自动生成。',
     sign: ['借款人', '信贷员'],
     rows: [
       ['合同号', '#rt:contractNo', '签约金额', '@contractAmt'],
       ['签约时间', '@contractStart', '起始时间', '@contractBegin'],
       ['到期时间', '@contractEnd', '借款用途', '@purpose'],
-      ['还款资金来源', '@sourceFund', '贷款利率', '@rate']
+      ['计息方式', '@interestMode', '还款方式', '@repayMode'],
+      ['还款资金来源', '@sourceFund', '放款与还款账户', '@loanAcct'],
+      ['LPR期限档次', '@lprTerm', 'LPR报价', '@lprRate'],
+      ['加减点', '@ratePts', '执行利率', '@rate']
     ]
   },
   contractAudit: {
@@ -475,11 +523,12 @@ const DOCS = {
   },
   repay: {
     org: ORG, en: 'REPAYMENT', title: '贷款正常还款凭证', seal: '还款专用章',
-    note: '还款日期须大于贷款日期；选择正常还款后不能再办理贷款展期，二者择一。',
+    note: '还款日期须大于贷款日期；还款凭证须分列本金与利息，本息合计等于还款金额；贷款已结清的不得再申请展期，展期须在贷款到期前提出。',
     sign: ['还款人', '经办柜员'],
     rows: [
       ['合同号', '#rt:contractNo', '客户名称', '@name'],
       ['还款金额', '@repayAmt', '还款日期', '@repayDate'],
+      ['归还本金', '@repaidPrincipal', '归还利息', '@repaidInterest'],
       ['还款方式', '@repayMode', '还款状态', '#rt:settled']
     ]
   },
@@ -487,15 +536,16 @@ const DOCS = {
     org: ORG, en: 'REPAYMENT REVIEW', title: '正常还款审核单', seal: '审核专用章',
     note: '审核通过后可再次启动还款；分期还款须逐期登记。',
     sign: ['审核员', '日期'],
-    rows: [['客户名称', '@name', '还款金额', '@repayAmt'], ['审核人角色', '@auditRole', '审核结论', '@auditResult'], ['审核建议', '@auditNote', '审核日期', BIZDAY]]
+    rows: [['客户名称', '@name', '还款金额', '@repayAmt'], ['归还本金', '@repaidPrincipal', '归还利息', '@repaidInterest'], ['审核人角色', '@auditRole', '审核结论', '@auditResult'], ['审核建议', '@auditNote', '审核日期', BIZDAY]]
   },
   postSurveyP: {
     org: ORG, en: 'POST-LOAN SURVEY', title: '个人贷款贷后调查表', seal: '贷后管理专用章',
-    note: '五级分类为正常、关注的，不得办理不良贷款与呆账认定；次级、可疑、损失方可办理。',
+    note: '五级分类为正常、关注的属非不良贷款，不得办理不良贷款催收与呆账认定；次级、可疑、损失方可进入不良贷款管理。展期（重组）贷款观察期内至少归为关注类。',
     sign: ['调查人', '日期'],
     rows: [
-      ['客户名称', '@name', '调查日期', '@surveyDate'],
-      ['检查方式', '@checkMode', '客户还款情况监控', '@repayMonitor'],
+      ['客户名称', '@name', '贷前调查日期', '@surveyDate'],
+      ['贷后检查日期', '@postDate', '检查方式', '@checkMode'],
+      ['逾期天数', '@odDays', '客户还款情况监控', '@repayMonitor'],
       ['对我行检查态度', '@attitude', '贷款用途是否与合同相符', '@purposeMatch'],
       ['是否按照约定履行合同其他要求', '@performOther', '业务风险及不利变化', '@riskChange'],
       ['担保情况及不利变化', '@guarChange', '其他需要说明的情况', '@otherNote'],
@@ -504,10 +554,11 @@ const DOCS = {
   },
   postSurveyC: {
     org: ORG, en: 'POST-LOAN SURVEY', title: '公司贷款贷后调查表', seal: '贷后管理专用章',
-    note: '公司贷后调查须分析经营状况、偿债能力、担保状况及重大事项变化，并给出五级分类结论。',
+    note: '公司贷后调查须分析经营状况、偿债能力、担保状况及重大事项变化，并给出五级分类结论；展期（重组）贷款观察期内至少归为关注类。',
     sign: ['调查人', '日期'],
     rows: [
-      ['客户名称', '@name', '调查日期', '@surveyDate'],
+      ['客户名称', '@name', '贷前调查日期', '@surveyDate'],
+      ['贷后检查日期', '@postDate', '逾期天数', '@odDays'],
       ['客户基本情况简介、企业发展历史', '@corpHistory', '主体资格', '@subjectRole'],
       ['信贷业务发生和还本付息情况', '@repayHistory', '经营状况分析', '@bizAnalysis'],
       ['客户内部管理水平', '@innerManage', '客户的偿债能力', '@solvency'],
@@ -518,19 +569,20 @@ const DOCS = {
   },
   postAudit: {
     org: ORG, en: 'POST-LOAN REVIEW', title: '贷后调查审核单', seal: '审核专用章',
-    note: '审核通过后系统按贷后调查所选五级分类生成分类结果。',
+    note: '审核通过后系统按贷后调查所选五级分类生成分类结果；分类调整须重新评估并经审核。',
     sign: ['审核员', '日期'],
-    rows: [['客户名称', '@name', '客户五级分类', '@classify'], ['审核人角色', '@auditRole', '审核结论', '@auditResult'], ['审核建议', '@auditNote', '审核日期', BIZDAY]]
+    rows: [['客户名称', '@name', '贷后检查日期', '@postDate'], ['客户五级分类', '@classify', '审核人角色', '@auditRole'], ['审核结论', '@auditResult', '审核建议', '@auditNote']]
   },
   npl: {
     org: ORG, en: 'NPL COLLECTION', title: '不良贷款催收通知书', seal: '催收专用章',
-    note: '催收时间须大于贷款（或展期）到期日；催收金额不得超过不良贷款金额与欠息金额之和。催收通知书编号提交后自动生成。',
+    note: '催收以贷款逾期为前提，本表按到期后催收校验，催收时间须大于贷款（或展期）到期日；不良贷款金额为未偿还本金余额，欠息＝未偿还本金×执行利率×逾期天数÷360；催收金额不得超过不良贷款金额与欠息金额之和。催收通知书编号提交后自动生成。',
     sign: ['催收人', '债务人'],
     rows: [
       ['催收通知书编号', '#rt:collectNo', '客户名称', '@name'],
       ['不良贷款金额', '@nplAmt', '欠息金额', '@interestDue'],
-      ['催收时间', '@collectDate', '催收金额', '@collectAmt'],
-      ['五级分类', '@classify', '合同号', '#rt:contractNo']
+      ['逾期天数', '@odDays', '催收时间', '@collectDate'],
+      ['催收金额', '@collectAmt', '五级分类', '@classify'],
+      ['合同号', '#rt:contractNo', '—', '—']
     ]
   },
   nplAudit: {
@@ -541,43 +593,45 @@ const DOCS = {
   },
   badDebt: {
     org: ORG, en: 'BAD DEBT', title: '呆账认定申请表', seal: '资产保全专用章',
-    note: '认定时间须大于催收日期；认定原因须结合资料与法律法规说明，如"借款人死亡，追偿后仍未能收回贷款"。',
+    note: '认定时间须大于催收日期；认定金额＝未偿还本金＋欠息；认定原因须结合资料与法律法规说明，如"借款人死亡，追偿后仍未能收回贷款"。',
     sign: ['认定人', '审核人'],
     rows: [
       ['客户名称', '@name', '合同号', '#rt:contractNo'],
-      ['催收金额', '@collectAmt', '认定时间', '@badDate'],
-      ['呆账认定原因', '@badReason', '呆账编号', '#rt:badNo']
+      ['催收金额', '@collectAmt', '呆账认定金额', '@badAmt'],
+      ['认定时间', '@badDate', '呆账编号', '#rt:badNo'],
+      ['呆账认定原因', '@badReason', '—', '—']
     ]
   },
   badDebtAudit: {
     org: ORG, en: 'BAD DEBT REVIEW', title: '呆账认定审核单', seal: '审核专用章',
-    note: '审核员审核呆账认定事实与依据是否属实、合规。',
+    note: '审核员审核呆账认定事实与依据是否属实、合规；审核通过后按核销权限报有权审批人批准。',
     sign: ['审核员', '日期'],
-    rows: [['客户名称', '@name', '认定时间', '@badDate'], ['审核人角色', '@auditRole', '审核结论', '@auditResult'], ['审核建议', '@auditNote', '审核日期', BIZDAY]]
+    rows: [['客户名称', '@name', '认定时间', '@badDate'], ['呆账认定金额', '@badAmt', '审核人角色', '@auditRole'], ['审核结论', '@auditResult', '审核建议', '@auditNote']]
   },
   extend: {
     org: ORG, en: 'LOAN EXTENSION', title: '贷款展期申请书', seal: '展期专用章',
-    note: '展期开始时间须介于原贷款到期日的上一个月底与到期日之间；展期结束时间大于开始时间；展期金额不超过贷款金额；须经抵押人同意。',
+    note: '展期申请须在贷款到期日前提出，本行一般要求在到期前最后一个月内完成申请与审批；展期结束时间大于开始时间；展期金额不超过原贷款未偿还本金；须经抵押人书面同意并同步延长担保期限。',
     sign: ['借款人', '抵押人'],
     rows: [
       ['客户名称', '@name', '合同号', '#rt:contractNo'],
       ['展期开始时间', '@extStart', '展期结束时间', '@extEnd'],
       ['申请展期金额', '@extAmt', '计息方式', '@extInterest'],
-      ['基准利率', '@extRate', '利率浮动方式', '@floatMode'],
+      ['展期执行利率', '@extRate', '利率浮动方式', '@floatMode'],
       ['还款方式', '@extRepay', '借款用途', '@purpose'],
-      ['还款资金来源', '@sourceFund', '抵押人意见', '@mortgagorView']
+      ['还款资金来源', '@sourceFund', '展期后担保结束时间', '@extGuarEnd'],
+      ['抵押人意见', '@mortgagorView', '—', '—']
     ]
   },
   extendAudit: {
     org: ORG, en: 'EXTENSION REVIEW', title: '贷款展期审核单', seal: '审核专用章',
-    note: '审核员须核对展期申请是否在到期前最后一个月内提出、担保人是否书面同意、展期要素是否与原合同一致；审核通过后按新到期日管理。',
+    note: '审核员须核对展期申请是否在贷款到期前提出、担保人是否书面同意并同步延长担保期限、展期要素是否与原合同一致；审核通过后按新到期日管理。',
     sign: ['审核员', '日期'],
     rows: [
       ['客户名称', '@name', '合同号', '#rt:contractNo'],
       ['展期开始时间', '@extStart', '展期结束时间', '@extEnd'],
-      ['申请展期金额', '@extAmt', '抵押人意见', '@mortgagorView'],
-      ['审核人角色', '@auditRole', '审核结论', '@auditResult'],
-      ['审核建议', '@auditNote', '审核日期', BIZDAY]
+      ['申请展期金额', '@extAmt', '展期后担保结束时间', '@extGuarEnd'],
+      ['抵押人意见', '@mortgagorView', '审核人角色', '@auditRole'],
+      ['审核结论', '@auditResult', '审核建议', '@auditNote']
     ]
   },
   creditSurvey: {
@@ -690,7 +744,7 @@ const DOCS = {
   },
   corpUse: {
     org: ORG, en: 'LOAN USE SURVEY', title: '公司贷款用途调查表', seal: '贷前调查专用章',
-    note: '贷款用途须与主营范围、购销合同匹配；不得用于股本权益性投资、房地产土地储备等禁止性用途。',
+    note: '贷款用途须与主营范围、购销合同匹配；流动资金贷款不得用于固定资产、股权等投资，不得违规流入房地产、股票、期货等禁止性领域。',
     sign: ['调查人', '日期'],
     rows: [
       ['客户名称', '@name', '调查日期', '@surveyDate'],
@@ -700,12 +754,13 @@ const DOCS = {
   },
   corpGuar: {
     org: ORG, en: 'GUARANTEE', title: '公司贷款业务担保信息表', seal: '担保专用章',
-    note: '抵押物须依法登记；使用权期限、建筑面积与权属须与权证一致；担保评估金额应覆盖贷款金额。',
+    note: '抵押物须依法登记；使用权期限、建筑面积与权属须与权证一致；担保评估金额应覆盖贷款金额，抵（质）押率不得超出本行规定上限。',
     sign: ['抵押人', '经办柜员'],
     rows: [
       ['担保方式', '@guarType', '担保属性', '@guarAttr'],
       ['评估金额', '@guarValue', '评估机构', '@registry'],
       ['开始时间', '@guarStart', '结束时间', '@guarEnd'],
+      ['抵（质）押率', '@guarRate', '—', '—'],
       ['物品名称', '@propertyType', '建筑结构', '@structure'],
       ['抵押物所在地', '@propertyAddr', '建筑面积', '@propertyArea'],
       ['使用权期限', '@propertyUse', '所有权权属', '@propertyOwner'],
@@ -717,25 +772,185 @@ const DOCS = {
   },
   corpApply: {
     org: ORG, en: 'LOAN APPLICATION', title: '公司贷款申请书', seal: '贷款受理专用章',
-    note: '申请金额不得超过综合授信额度；计息方式、还款方式与还款资金来源须与企业现金流相匹配。',
+    note: '申请金额不得超过综合授信额度；贷款利率以 LPR 加减点确定，执行利率＝LPR＋加减点（BP÷100）；贷款期限、计息与还款方式须相互匹配。',
     sign: ['法定代表人', '经办柜员'],
     rows: [
       ['客户名称', '@name', '贷款品种', '@corpLoanType'],
       ['申请日期', '@applyDate', '申请金额', '@amount'],
-      ['计息方式', '@interestMode', '基准利率', '@rate'],
+      ['申请贷款期限', '@applyTerm', '计息方式', '@interestMode'],
+      ['LPR期限档次', '@lprTerm', 'LPR报价', '@lprRate'],
+      ['加减点', '@ratePts', '执行利率', '@rate'],
       ['利率浮动方式', '@floatMode', '还款方式', '@repayMode'],
       ['还款资金来源', '@sourceFund', '申请贷款用途', '@purpose']
     ]
   },
   corpLoanAudit: {
     org: ORG, en: 'LOAN REVIEW', title: '公司贷款审批表', seal: '审批专用章',
-    note: '审批须评估担保物价值、企业诚信水平与还款能力；审批通过后方可签订合同。',
+    note: '审批须评估担保物价值、企业诚信水平与还款能力；审批金额不得超过申请金额与综合授信额度，审批通过后方可签订合同。',
     sign: ['审核员', '审批人'],
     rows: [
       ['客户名称', '@name', '申请金额', '@amount'],
-      ['综合授信额度', '@creditAmt', '担保评估金额', '@guarValue'],
+      ['审批金额', '@approveAmt', '综合授信额度', '@creditAmt'],
+      ['担保评估金额', '@guarValue', '审核人角色', '@auditRole'],
+      ['审核结论', '@auditResult', '审批日期', BIZDAY],
+      ['审核建议', '@auditNote', '—', '—']
+    ]
+  },
+
+  /* ───────── 流程补全：征信授权与企业征信 ───────── */
+  crAuth: {
+    org: ORG, en: 'CREDIT INQUIRY AUTHORIZATION', title: '个人征信查询授权书', seal: '征信采集专用章',
+    note: '查询个人信用报告前须取得客户本人书面授权，授权书由客户本人签署；授权查询原因、范围与有效期须明确记载，未经授权不得查询征信。',
+    sign: ['授权人（客户）', '经办信贷员'],
+    rows: [
+      ['客户名称', '@name', '证件号码', '@idNo'],
+      ['授权查询原因', '@authReason', '授权日期', '@authDate'],
+      ['授权查询范围', '@authScope', '授权有效期', '@authValid']
+    ]
+  },
+  corpCrAuth: {
+    org: ORG, en: 'CORP CREDIT INQUIRY AUTHORIZATION', title: '企业征信查询授权书', seal: '征信采集专用章',
+    note: '查询企业信用报告及法定代表人个人信用报告前须取得企业书面授权，授权书由法定代表人签署；授权查询原因、范围与有效期须明确记载。',
+    sign: ['法定代表人', '经办信贷员'],
+    rows: [
+      ['客户名称', '@name', '统一社会信用代码', '@idNo'],
+      ['法定代表人', '@legal', '授权查询原因', '@corpAuthReason'],
+      ['授权查询范围', '@corpAuthScope', '授权有效期', '@corpAuthValid'],
+      ['授权日期', '@authDate', '—', '—']
+    ]
+  },
+  corpCredit: {
+    org: ORG, en: 'CORPORATE CREDIT REPORT', title: '企业信用报告查询登记表', seal: '征信采集专用章',
+    note: '企业信用报告须通过人民银行征信系统查询；存量信贷、对外担保、公共信息（欠税、行政处罚、司法诉讼）须逐项登记，并与法定代表人个人征信一并采集。',
+    sign: ['查询人', '审核人'],
+    rows: [
+      ['客户名称', '@name', '统一社会信用代码', '@idNo'],
+      ['报告编号', '@reportNo', '查询日期', '@queryDate'],
+      ['存量贷款笔数', '@loanCount', '存量贷款余额', '@loanBal'],
+      ['对外担保余额', '@guarBal', '欠税金额', '@taxAmt'],
+      ['行政处罚金额', '@penAmt', '未决诉讼标的金额', '@suitAmt'],
+      ['法定代表人个人征信状况', '@legalCredit', '—', '—'],
+      ['企业征信查询结论', '@crNote', '—', '—']
+    ]
+  },
+  corpCreditAudit: {
+    org: ORG, en: 'CORPORATE CREDIT REVIEW', title: '企业征信审核单', seal: '审核专用章',
+    note: '审核员审核企业征信查询结果的真实性、完整性与合规性；审核通过后方可作为授信额度测算与审批的依据。',
+    sign: ['审核员', '日期'],
+    rows: [
+      ['客户名称', '@name', '报告编号', '@reportNo'],
       ['审核人角色', '@auditRole', '审核结论', '@auditResult'],
-      ['审核建议', '@auditNote', '审批日期', BIZDAY]
+      ['审核建议', '@auditNote', '审核日期', BIZDAY]
+    ]
+  },
+
+  /* ───────── 流程补全：放款出账与受托支付 ───────── */
+  disburse: {
+    org: ORG, en: 'DISBURSEMENT', title: '贷款放款出账通知书', seal: '放款专用章',
+    note: '放款中心须在合同审核通过、担保落实后办理出账；放款金额不得超过合同签约金额，放款日期为起息日，资金须划入合同约定的放款与还款账户；放款凭证号提交后自动生成。',
+    sign: ['放款中心经办', '复核人'],
+    rows: [
+      ['合同号', '@contractNo', '客户名称', '@name'],
+      ['放款金额', '@disburseAmt', '放款日期', '@disburseDate'],
+      ['放款账户', '@loanAcct', '贷款资金支付方式', '@payMode'],
+      ['贷款到期日', '@contractEnd', '放款凭证号', '#rt:disburseNo']
+    ]
+  },
+  entrustPay: {
+    org: ORG, en: 'ENTRUSTED PAYMENT', title: '贷款资金受托支付指令书', seal: '放款专用章',
+    note: '采用贷款人受托支付的，贷款资金须直接划付至借款人交易对象账户；收款人名称、账号、开户行须与购销（施工）合同一致，支付金额不得超过本次放款金额，支付日期不得早于放款日期。',
+    sign: ['借款人', '放款中心经办'],
+    rows: [
+      ['客户名称', '@name', '支付方式', '@payMode'],
+      ['收款人名称', '@payeeName', '收款人账号', '@payeeAcct'],
+      ['收款人开户行', '@payeeBank', '支付金额', '@payAmt'],
+      ['支付用途', '@payUse', '支付日期', '@payDate']
+    ]
+  },
+
+  /* ───────── 流程补全：贷后管理 ───────── */
+  postFirst: {
+    org: ORG, en: 'FIRST POST-LOAN CHECK', title: '贷款首次贷后检查表', seal: '贷后管理专用章',
+    note: '首次贷后检查一般在放款后一定期限内完成，重点核查贷款资金支付与用途的真实性；发现风险预警信号的须及时上报信贷管理部。',
+    sign: ['检查人', '日期'],
+    rows: [
+      ['客户名称', '@name', '首次检查日期', '@firstCheckDate'],
+      ['检查方式', '@checkMode', '贷款用途是否与合同相符', '@purposeMatch'],
+      ['贷款资金支付情况', '@firstPayCheck', '借款人经营（就业）状况', '@firstBizStatus'],
+      ['担保物状况', '@firstGuarStatus', '—', '—'],
+      ['首次检查结论', '@firstCheckNote', '—', '—']
+    ]
+  },
+  dueCheck: {
+    org: ORG, en: 'PRE-MATURITY CHECK', title: '贷款到期前贷后检查表', seal: '贷后管理专用章',
+    note: '贷款到期前须核实借款人还款能力与还款意愿，评估担保人是否同意展期后继续担保并同步延长担保期限；展期申请须在贷款到期日前提出，到期后提出的按逾期贷款管理。',
+    sign: ['检查人', '日期'],
+    rows: [
+      ['客户名称', '@name', '贷款到期日', '@contractEnd'],
+      ['到期前检查日期', '@dueCheckDate', '未偿还本金余额', '@dueBalance'],
+      ['还款能力评估', '@dueAssess', '担保人意向', '@guarIntend'],
+      ['是否具备展期条件', '@dueCond', '到期前检查结论', '@dueNote']
+    ]
+  },
+  classifyRecheck: {
+    org: ORG, en: 'CLASSIFICATION RECHECK', title: '五级分类定期重检表', seal: '贷后管理专用章',
+    note: '五级分类须定期重检：正常类一般按季重检，次级及以下不良贷款按月重检；分类可上可下，重检须以还款记录、逾期天数、经营与担保变化等事实为依据，分类调整须经审核。',
+    sign: ['重检人', '审核人'],
+    rows: [
+      ['客户名称', '@name', '上次分类结果', '@classifyResult'],
+      ['重检日期', '@recheckDate', '重检频率', '@recheckCycle'],
+      ['本次五级分类', '@classify', '分类调整方向', '@recheckDir'],
+      ['重检依据与结论', '@recheckNote', '—', '—']
+    ]
+  },
+
+  /* ───────── 流程补全：不良处置、回款与结清 ───────── */
+  collectBack: {
+    org: ORG, en: 'COLLECTION RECEIPT', title: '催收回款入账凭证', seal: '催收专用章',
+    note: '催收回款按实收金额入账，须分列收回本金与收回利息；回款日期须晚于催收时间，回款入账后同步冲减贷款本金余额并重新评估五级分类。',
+    sign: ['经办人', '复核人'],
+    rows: [
+      ['客户名称', '@name', '催收通知书编号', '#rt:collectNo'],
+      ['回款金额', '@collectBackAmt', '回款日期', '@collectBackDate'],
+      ['收回本金', '@collectBackPrincipal', '收回利息', '@collectBackInterest'],
+      ['入账账户', '@collectBackAcct', '—', '—'],
+      ['回款说明', '@collectBackNote', '—', '—']
+    ]
+  },
+  settleLoan: {
+    org: ORG, en: 'LOAN SETTLEMENT', title: '贷款结清与抵质押释放确认书', seal: '贷后管理专用章',
+    note: '贷款结清须本金、利息及合同约定费用全部结清；结清后须及时办理抵质押释放（抵押权注销登记、质押存单解冻），办妥后贷款状态转为「已结清」并归档。',
+    sign: ['客户经理', '经办人'],
+    rows: [
+      ['客户名称', '@name', '结清日期', '@settleDate'],
+      ['结清金额', '@settleAmt', '结清凭证号', '#rt:settleNo'],
+      ['结清本金', '@settlePrincipal', '结清利息', '@settleInterest'],
+      ['抵质押释放日期', '@releaseDate', '释放方式', '@releaseMode'],
+      ['结清与释放说明', '@releaseNote', '—', '—']
+    ]
+  },
+  lawsuit: {
+    org: ORG, en: 'LITIGATION & COLLATERAL', title: '诉讼与抵押物处置登记表', seal: '资产保全专用章',
+    note: '催收未果的应及时启动诉讼并推进抵押物处置（协议折价、拍卖、变卖）；处置所得优先清偿贷款本息，不足部分继续追索，须留存法律文书与评估、拍卖资料。',
+    sign: ['保全经办', '资产保全负责人'],
+    rows: [
+      ['客户名称', '@name', '受理法院', '@suitCourt'],
+      ['案号', '@suitCaseNo', '立案（申请执行）时间', '@suitDate'],
+      ['诉讼（执行）阶段', '@suitStage', '抵押物处置方式', '@disposeMode'],
+      ['处置所得金额', '@disposeAmt', '处置完成（预计）时间', '@disposeDate'],
+      ['诉讼与处置情况说明', '@suitNote', '—', '—']
+    ]
+  },
+  writeoff: {
+    org: ORG, en: 'WRITE-OFF', title: '呆账核销审批与账销案存登记表', seal: '资产保全专用章',
+    note: '呆账认定审核通过后按核销权限报有权审批人批准，未经批准不得核销；核销后仍保留追索权，账销案存，不得因核销而放弃追索。',
+    sign: ['经办人', '有权审批人'],
+    rows: [
+      ['客户名称', '@name', '呆账编号', '#rt:badNo'],
+      ['核销金额', '@writeoffAmt', '核销日期', '@writeoffDate'],
+      ['批准文号', '@writeoffDoc', '账销案存编号', '@archiveNo'],
+      ['审批人角色', '@auditRole', '—', '—'],
+      ['核销与账销案存说明', '@writeoffNote', '—', '—']
     ]
   }
 };

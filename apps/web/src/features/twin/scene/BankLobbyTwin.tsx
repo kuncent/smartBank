@@ -1,4 +1,4 @@
-﻿import { Suspense, useEffect, useMemo, useState } from "react";
+﻿import { Suspense, useEffect, useMemo } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, Environment, OrbitControls, useGLTF, useProgress } from "@react-three/drei";
 import { Bloom, EffectComposer, SSAO, Vignette } from "@react-three/postprocessing";
@@ -11,15 +11,21 @@ import type { Props } from "./lobby/types";
 import { GroundAndPlinth, Architecture, ReceptionZone } from "./lobby/shell";
 import { TellerZone } from "./lobby/cast";
 import { LoungeZone, AdvisoryZone, BusinessLayer, StationBeacons } from "./lobby/zones";
-import { CounterEntryRig, DebugBridge, CameraRig, StatsReporter } from "./lobby/camera";
+import { CounterEntryRig, DebugBridge, CameraBounds, CameraRig, KeyboardRig, StatsReporter, COUNTER_POLAR, LOBBY_POLAR } from "./lobby/camera";
 
-/**
- * 预加载室内家具与人物：只在用户登录进店时调用。
- * 放在模块加载时会让登录页就下载二十多 MB，所以改成按需触发。
- */
-export function preloadTwinInterior() {
+// 室内家具与人物改为登录后按需预加载：登录页只下载室外与建筑外壳（约 3.5MB），
+// 登录成功后由页面调用 preloadTwinAssets()，进店时不会因为模型没下载而空等。
+export function preloadTwinAssets() {
   Object.values(twinAssets).forEach((asset) => useGLTF.preload(asset.file));
   preloadPeople();
+}
+
+/** 室内陈设挂载完成后通知页面：入店运镜可以起飞了（与室内陈设同处一个 Suspense，全部就绪才会挂载）。 */
+function InteriorReady({ onReady }: { onReady: () => void }) {
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
 }
 
 export function BankLobbyTwin({
@@ -28,21 +34,33 @@ export function BankLobbyTwin({
   onStats,
   initialCamera,
   gate,
+  reveal = true,
   counterEntry,
   stations,
   theater,
   onStationSelect,
+  paused,
+  interior = true,
+  onInteriorReady,
+  onCameraSettled,
+  onSceneWarmed,
 }: Props) {
   const profile = qualityProfiles[tier];
   const overview = cameraPresets.find((item) => item.id === "overview") ?? cameraPresets[0];
   const mountTarget = useMemo(() => new THREE.Vector3(...overview.target), [overview.target]);
+  // 入店运镜期间按比例降低内部分辨率：穿门时镜头贴着室内，填充率是核显的瓶颈；
+  // 画面在快速运动中，0.6 倍分辨率看不出差别，像素量降到四成左右。定格后恢复档位分辨率。
+  const flying = Boolean(gate?.departing);
+  const dpr = flying ? Math.max(0.5, profile.dpr * 0.6) : profile.dpr;
 
   return (
     <Canvas
       className="twin-canvas"
-      frameloop="demand"
+      frameloop={paused ? "never" : "demand"}
       shadows={profile.shadows ? "soft" : false}
-      dpr={profile.dpr}
+      dpr={dpr}
+      // 预热完成前画布保持透明：场景背景是浅蓝天空，模型与贴图没上完时会先闪一下蓝屏。
+      style={{ opacity: reveal ? 1 : 0, transition: "opacity 420ms ease" }}
       camera={{
         position: gate ? [0, 2.4, 31] : initialCamera ?? overview.position,
         fov: 46,
@@ -70,15 +88,50 @@ export function BankLobbyTwin({
       {/* 背景色与雾必须挂在场景上：attach 只会写到直接父节点，放在 <group> 里会写到组上、场景仍是黑底。 */}
       <color attach="background" args={["#d6e9f8"]} />
       <fog attach="fog" args={["#cfe3f3", 42, 108]} />
-      {/* 登录门脸阶段只渲染室外：室内家具与人物有二十多 MB，等进店再加载。 */}
+      {/* 灯光与 HDRI 环境挂在画布上：登录门脸阶段只渲染室外，室外同样需要环境光与主光。 */}
+      <Environment files={twinEnvironment.hdri} environmentIntensity={profile.environmentIntensity} />
+      <hemisphereLight args={["#f2f8ff", "#a5bccd", tier === "performance" ? 0.98 : 1.06]} />
+      <ambientLight intensity={0.56} color="#eef6ff" />
+      <directionalLight
+        position={[9, 11, 14]}
+        intensity={tier === "performance" ? 2.0 : 2.72}
+        color="#fffaf2"
+        castShadow={profile.shadows}
+        shadow-mapSize={[tier === "quality" ? 2048 : 1024, tier === "quality" ? 2048 : 1024]}
+        shadow-camera-left={-15}
+        shadow-camera-right={15}
+        shadow-camera-top={14}
+        shadow-camera-bottom={-14}
+        shadow-camera-near={1}
+        shadow-camera-far={40}
+        shadow-bias={-0.00025}
+      />
+      {tier !== "performance" ? <directionalLight position={[0, 7, 16]} intensity={0.42} color="#dcebff" /> : null}
+      {/* 只保留两盏点光源：大堂正面补光与柜台区补光。
+          点光源数量直接决定标准材质的片元开销，从 17 盏收敛到 2 盏后，
+          走廊与洽谈区的环境亮度由半球光与 HDRI 环境光补足。 */}
+      <pointLight position={[0, 3.4, 6]} intensity={tier === "performance" ? 3.8 : 4.6} distance={20} color="#d8ebff" />
+      <pointLight position={[7.5, 3.2, -4.5]} intensity={tier === "performance" ? 2.6 : 3.2} distance={14} color="#e8f2ff" />
+      {/* 外壳与室内陈设分成两个 Suspense：室内模型还在加载时，大厅的地面、墙体与品牌墙不会跟着消失。 */}
+      <Suspense fallback={null}>
+        <TwinShell tier={tier} theater={theater} />
+      </Suspense>
+      <Suspense fallback={null}>
+        {interior ? (
+          <>
+            <TwinInterior tier={tier} stations={stations} theater={theater} />
+            {onInteriorReady ? <InteriorReady onReady={onInteriorReady} /> : null}
+          </>
+        ) : null}
+      </Suspense>
+      <BankExterior tier={tier} shadows={profile.shadows} departing={gate?.departing ?? false} inside={!gate} />
       {gate ? null : (
-        <Suspense fallback={null}>
-          <TwinWorld tier={tier} stations={stations} theater={theater} />
-        </Suspense>
-      )}
-      <BankExterior tier={tier} shadows={profile.shadows} departing={gate?.departing ?? false} />
-      {gate ? null : (
-        <StationBeacons stations={stations} onSelect={onStationSelect} hidden={Boolean(counterEntry)} />
+        // 柜台机位是贴着柜台往里看的视角，工位牌会顶在画面边缘只剩半截，直接收起。
+        <StationBeacons
+          stations={stations}
+          onSelect={onStationSelect}
+          hidden={Boolean(counterEntry) || presetId === "counter"}
+        />
       )}
       {gate ? (
         <GateFlight departing={gate.departing} onArrived={gate.onArrived} />
@@ -92,22 +145,25 @@ export function BankLobbyTwin({
             onArrived={counterEntry.onArrived}
           />
           {counterEntry.hold ? (
-            <OrbitControls
-              makeDefault
-              enablePan={false}
-              enableDamping
-              dampingFactor={0.07}
-              minDistance={0.8}
-              maxDistance={9}
-              minPolarAngle={0.5}
-              maxPolarAngle={1.52}
-              target={counterEntry.station.screenLook}
-            />
+            <>
+              <OrbitControls
+                makeDefault
+                enablePan={false}
+                enableDamping
+                dampingFactor={0.07}
+                minDistance={0.8}
+                maxDistance={9}
+                minPolarAngle={COUNTER_POLAR.min}
+                maxPolarAngle={COUNTER_POLAR.max}
+                target={counterEntry.station.screenLook}
+              />
+              <CameraBounds base={COUNTER_POLAR} />
+            </>
           ) : null}
         </>
       ) : (
         <>
-          <CameraRig presetId={presetId} />
+          <CameraRig presetId={presetId} onSettled={onCameraSettled} />
           <OrbitControls
             makeDefault
             enablePan={false}
@@ -115,14 +171,16 @@ export function BankLobbyTwin({
             dampingFactor={0.07}
             minDistance={4.5}
             maxDistance={26}
-            minPolarAngle={0.32}
-            maxPolarAngle={1.44}
+            minPolarAngle={LOBBY_POLAR.min}
+            maxPolarAngle={LOBBY_POLAR.max}
             target={mountTarget}
           />
+          <CameraBounds base={LOBBY_POLAR} />
         </>
       )}
       <StatsReporter onStats={onStats} paused={Boolean(gate?.departing) || Boolean(counterEntry)} />
-      <SceneWarmup tier={tier} />
+      <KeyboardRig enabled={!gate && !counterEntry} />
+      <SceneWarmup tier={tier} onWarmed={onSceneWarmed} />
       <DebugBridge />
     </Canvas>
   );
@@ -132,7 +190,7 @@ export function BankLobbyTwin({
  * 在登录/静止阶段预热：把全场景的着色器程序和贴图提前编译、上传，
  * 避免穿门那几秒第一次看到室内材质时触发编译卡顿。
  */
-function SceneWarmup({ tier }: { tier: QualityTier }) {
+function SceneWarmup({ tier, onWarmed }: { tier: QualityTier; onWarmed?: () => void }) {
   const { gl, scene, camera, invalidate } = useThree();
   const active = useProgress((state) => state.active);
 
@@ -160,71 +218,23 @@ function SceneWarmup({ tier }: { tier: QualityTier }) {
       }
       gl.shadowMap.needsUpdate = true;
       invalidate();
+      // 预热做完才通知页面：入店运镜等这一刻起飞，途中就不会再撞上首次编译。
+      onWarmed?.();
     }, 520);
     return () => window.clearTimeout(timer);
-  }, [gl, scene, camera, tier, active, invalidate]);
+  }, [gl, scene, camera, tier, active, invalidate, onWarmed]);
 
   return null;
 }
 
-export function TwinWorld({
-  tier,
-  stations,
-  theater,
-}: {
-  tier: QualityTier;
-  stations?: Props["stations"];
-  theater?: TheaterState;
-}) {
+/** 大厅外壳：地面、墙体、天花、品牌墙与后期处理，登录页也要看到（全部是程序化几何体与少量贴图）。 */
+function TwinShell({ tier, theater }: { tier: QualityTier; theater?: TheaterState }) {
   const profile = qualityProfiles[tier];
-  const shadows = profile.shadows;
-  const rich = tier !== "performance";
 
   return (
     <group>
-      <Environment files={twinEnvironment.hdri} environmentIntensity={profile.environmentIntensity} />
-      <hemisphereLight args={["#f2f8ff", "#a5bccd", tier === "performance" ? 0.98 : 1.06]} />
-      <ambientLight intensity={tier === "performance" ? 0.56 : 0.56} color="#eef6ff" />
-      <directionalLight
-        position={[9, 11, 14]}
-        intensity={tier === "performance" ? 2.0 : 2.72}
-        color="#fffaf2"
-        castShadow={shadows}
-        shadow-mapSize={[tier === "quality" ? 2048 : 1024, tier === "quality" ? 2048 : 1024]}
-        shadow-camera-left={-15}
-        shadow-camera-right={15}
-        shadow-camera-top={14}
-        shadow-camera-bottom={-14}
-        shadow-camera-near={1}
-        shadow-camera-far={40}
-        shadow-bias={-0.00025}
-      />
-      {rich ? <directionalLight position={[0, 7, 16]} intensity={0.42} color="#dcebff" /> : null}
-      {/* 只保留两盏点光源：大堂正面补光与柜台区补光。
-          点光源数量直接决定标准材质的片元开销，从 17 盏收敛到 2 盏后，
-          走廊与洽谈区的环境亮度由半球光与 HDRI 环境光补足。 */}
-      <pointLight position={[0, 3.4, 6]} intensity={tier === "performance" ? 3.8 : 4.6} distance={20} color="#d8ebff" />
-      <pointLight position={[7.5, 3.2, -4.5]} intensity={tier === "performance" ? 2.6 : 3.2} distance={14} color="#e8f2ff" />
-
       <GroundAndPlinth />
       <Architecture tier={tier} theater={theater} />
-      <TellerZone shadows={shadows} stations={stations} hideDeskCustomer={Boolean(theater?.serving)} />
-      <LoungeZone shadows={shadows} />
-      <AdvisoryZone shadows={shadows} stations={stations} />
-      <ReceptionZone shadows={shadows} />
-      <BusinessLayer shadows={shadows} glow={rich} theater={theater} />
-      <TheaterLayer theater={theater} />
-
-      <ContactShadows
-        position={[0, 0.02, 0]}
-        opacity={0.52}
-        scale={28}
-        blur={2.6}
-        far={7}
-        resolution={profile.contactShadowResolution}
-        frames={1}
-        color="#4c5f72"
-      />
 
       {profile.postprocessing ? (
         profile.ssao ? (
@@ -253,21 +263,40 @@ export function TwinWorld({
   );
 }
 
-export function TwinLoading({ visible }: { visible: boolean }) {
-  const [dots, setDots] = useState("");
+/** 室内陈设与人物：家具、柜员、客户与岗位剧场，登录后按需加载。 */
+function TwinInterior({
+  tier,
+  stations,
+  theater,
+}: {
+  tier: QualityTier;
+  stations?: Props["stations"];
+  theater?: TheaterState;
+}) {
+  const profile = qualityProfiles[tier];
+  const shadows = profile.shadows;
+  const rich = tier !== "performance";
 
-  useEffect(() => {
-    if (!visible) return;
-    const timer = window.setInterval(() => setDots((value) => (value.length >= 3 ? "" : `${value}.`)), 420);
-    return () => window.clearInterval(timer);
-  }, [visible]);
-
-  if (!visible) return null;
   return (
-    <div className="twin-loading">
-      <div className="twin-loading-mark" />
-      <strong>正在加载数字孪生网点</strong>
-      <span>真实模型 · PBR 材质 · HDRI 环境光{dots}</span>
-    </div>
+    <group>
+      <TellerZone shadows={shadows} stations={stations} hideDeskCustomer={Boolean(theater?.serving)} />
+      <LoungeZone shadows={shadows} />
+      <AdvisoryZone shadows={shadows} stations={stations} />
+      <ReceptionZone shadows={shadows} />
+      <BusinessLayer shadows={shadows} glow={rich} theater={theater} />
+      <TheaterLayer theater={theater} />
+
+      {/* 接触阴影只烘一次：跟着室内陈设一起挂载，才能把家具与人物的影子一起烘进去。 */}
+      <ContactShadows
+        position={[0, 0.02, 0]}
+        opacity={0.52}
+        scale={28}
+        blur={2.6}
+        far={7}
+        resolution={profile.contactShadowResolution}
+        frames={1}
+        color="#4c5f72"
+      />
+    </group>
   );
 }

@@ -1,0 +1,201 @@
+/* 学生端成绩与复盘页：外壳与通用基元走 v9，卡片、条目与提示沿用错题强化页的 rf-*，
+   这里只补本页独有的 sr-* 细节。 */
+
+/* ---------- 筛选胶囊：全部 / 有进度 / 未完成，选中项走 v9-btn 主色 ---------- */
+.sr-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sr-filter-note {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+/* ---------- 模块块：瓦片 + 模块名 + 得分药丸 + 右侧完成度条 ---------- */
+.sr-modules {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sr-module {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--v9-line-2);
+  border-radius: 16px;
+  background: #f5f9fd;
+}
+
+/* 模块头整条是折叠按钮：去掉按钮默认外观，沿用原来的横排版式。 */
+.sr-module-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sr-module-head:hover .sr-module-title b {
+  color: var(--v9-teal-3);
+}
+
+.sr-module-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sr-module-title b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* 折叠时也要看得见项目数：筛完还剩几个 / 本模块一共几个。 */
+.sr-module-count {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sr-module-caret {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--v9-ink-4);
+  transition: transform 0.3s var(--v9-ease), color 0.3s;
+}
+
+.sr-module-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.sr-module-bar {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(340px, 42%);
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sr-module-bar .v9-bar {
+  flex: 1;
+}
+
+.sr-module-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 折叠用 hidden 属性收起来：aria-controls 指向的节点始终在，屏幕阅读器不会读到悬空引用。 */
+.sr-module-body[hidden] {
+  display: none;
+}
+
+.sr-module-none {
+  margin: 0;
+  color: var(--v9-ink-3);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.sr-module-note {
+  display: block;
+  color: var(--v9-ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ---------- 项目行：名称与明细在左，节点轨道与「继续 / 回顾」在右 ---------- */
+.sr-projects {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sr-project {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--v9-line-2);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.sr-project-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.sr-project-main b {
+  font-size: 14px;
+}
+
+.sr-project-main small {
+  display: block;
+  margin-top: 2px;
+  color: var(--v9-ink-3);
+  font-size: 12px;
+}
+
+.sr-project-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sr-project-side .v9-track {
+  width: 180px;
+}
+
+/* ---------- 教师反馈正文 ---------- */
+.sr-note-text {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+@media (max-width: 1024px) {
+  /* 窄屏进度条占满一行，但箭头仍要贴着它留在同一行。 */
+  .sr-module-bar {
+    flex: 1;
+    width: auto;
+    margin-left: 0;
+  }
+
+  .sr-project {
+    flex-wrap: wrap;
+  }
+
+  .sr-project-side {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sr-project-side .v9-track {
+    flex: 1;
+    width: auto;
+  }
+}

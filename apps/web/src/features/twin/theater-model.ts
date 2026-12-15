@@ -31,19 +31,6 @@ export function documentVerified(doc: TheaterDocument) {
   return doc.kind === "id" || doc.kind === "receipt" ? true : doc.stamped;
 }
 
-/** 案例资料里代表「这位客户」的字段：队首客户必须和单据上的客户是同一个人。 */
-const CUSTOMER_LABEL = /客户姓名|客户名称|姓名|户名|申请人|持卡人|法定代表人/;
-
-/** 从节点资料里取当前案例的客户姓名；取不到时返回 null，由调用方回退。 */
-export function customerNameOf(groups: Array<{ source?: string; items: Array<{ label: string; value: string }> }>) {
-  for (const group of groups) {
-    for (const item of group.items) {
-      if (CUSTOMER_LABEL.test(item.label) && item.value.trim()) return item.value.trim();
-    }
-  }
-  return null;
-}
-
 /** 排在后面的其他客户：案例里没有他们的资料，用一组固定姓名保证队列不重名。 */
 const OTHER_CUSTOMERS = [
   "孙华",
@@ -60,7 +47,13 @@ const OTHER_CUSTOMERS = [
   "罗雪梅",
 ];
 
-export function otherCustomerName(seed: number) {
+/** 排队客户姓名：同一天里不重名，taken 里已经用过的名字跳过。 */
+export function otherCustomerName(seed: number, taken: Iterable<string> = []) {
+  const used = new Set(taken);
+  for (let step = 0; step < OTHER_CUSTOMERS.length; step += 1) {
+    const name = OTHER_CUSTOMERS[Math.abs(seed + step) % OTHER_CUSTOMERS.length];
+    if (!used.has(name)) return name;
+  }
   return OTHER_CUSTOMERS[Math.abs(seed) % OTHER_CUSTOMERS.length];
 }
 

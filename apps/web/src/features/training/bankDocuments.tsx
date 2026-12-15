@@ -1,50 +1,7 @@
 import { Fragment } from "react";
+import { amountToChinese } from "@smartbank/domain";
 
-/** 金额转中文大写：壹万贰仟叁佰肆拾伍元陆角柒分。 */
-export function amountToChinese(input: string): string {
-  const digits = "零壹贰叁肆伍陆柒捌玖";
-  const units = ["", "拾", "佰", "仟"];
-  const bigUnits = ["", "万", "亿", "兆"];
-  const numeric = Number(String(input).replace(/[¥,\s元]/g, ""));
-  if (!Number.isFinite(numeric) || numeric <= 0) return "零元整";
-  if (numeric >= 1e12) return "金额超出大写范围";
-
-  const [integerPart, decimalPart = ""] = numeric.toFixed(2).split(".");
-  let result = "";
-  let zeroCount = 0;
-  const integer = integerPart.replace(/^0+/, "");
-  if (!integer) {
-    result = "";
-  } else {
-    for (let index = 0; index < integer.length; index += 1) {
-      const position = integer.length - 1 - index;
-      const digit = Number(integer[index]);
-      const section = Math.floor(position / 4);
-      const inSection = position % 4;
-      if (digit === 0) {
-        zeroCount += 1;
-      } else {
-        if (zeroCount > 0) result += digits[0];
-        zeroCount = 0;
-        result += `${digits[digit]}${units[inSection]}`;
-      }
-      if (inSection === 0 && zeroCount < 4) {
-        result += bigUnits[section];
-        zeroCount = 0;
-      }
-    }
-  }
-  result += result ? "元" : "";
-
-  const jiao = Number(decimalPart[0] ?? 0);
-  const fen = Number(decimalPart[1] ?? 0);
-  if (jiao === 0 && fen === 0) return `${result || "零元"}整`;
-  if (!result) result = "零元";
-  if (jiao > 0) result += `${digits[jiao]}角`;
-  else if (fen > 0 && !result.endsWith("零元")) result += digits[0];
-  if (fen > 0) result += `${digits[fen]}分`;
-  return result;
-}
+export { amountToChinese };
 
 /** 金额按凭证习惯展示：¥1,234.56。 */
 function formatAmount(input: string) {
@@ -109,6 +66,49 @@ export interface DocumentItem {
   value: string;
 }
 
+/** 凭证二维码：按凭证号生成固定点阵，仅作仿真展示，不可扫码。 */
+export function VoucherQr({ value, size = 64 }: { value: string; size?: number }) {
+  const count = 21;
+  const matrix: boolean[][] = Array.from({ length: count }, () => Array<boolean>(count).fill(false));
+  const finder = (row: number, col: number) => {
+    for (let r = 0; r < 7; r += 1) {
+      for (let c = 0; c < 7; c += 1) {
+        const edge = r === 0 || r === 6 || c === 0 || c === 6;
+        const core = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        matrix[row + r][col + c] = edge || core;
+      }
+    }
+  };
+  finder(0, 0);
+  finder(0, count - 7);
+  finder(count - 7, 0);
+  let seed = 2166136261;
+  for (const char of value) {
+    seed ^= char.codePointAt(0) ?? 0;
+    seed = Math.imul(seed, 16777619) >>> 0;
+  }
+  for (let r = 0; r < count; r += 1) {
+    for (let c = 0; c < count; c += 1) {
+      const reserved = (r < 8 && c < 8) || (r < 8 && c >= count - 8) || (r >= count - 8 && c < 8);
+      if (reserved) continue;
+      seed ^= seed << 13;
+      seed >>>= 0;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      seed >>>= 0;
+      matrix[r][c] = seed % 100 < 48;
+    }
+  }
+  return (
+    <svg className="bd-qr" width={size} height={size} viewBox={`0 0 ${count} ${count}`} aria-hidden="true">
+      <rect width={count} height={count} fill="#fff" />
+      {matrix.flatMap((row, r) =>
+        row.map((on, c) => (on ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#3a2a26" /> : null)),
+      )}
+    </svg>
+  );
+}
+
 export type DocumentKind = "voucher" | "id" | "form" | "receipt";
 
 /**
@@ -116,8 +116,14 @@ export type DocumentKind = "voucher" | "id" | "form" | "receipt";
  * 证件/客户档案 → 证件卡；记账/系统数据 → 回单；凭证/存取款/转账或带金额 → 记账凭证；业务要素/申请登记 → 业务表单。
  */
 export function documentKindOf(source: string, items: DocumentItem[] = [], hint = ""): DocumentKind {
-  if (/证件|身份证|户口|执照|证明|资质|印鉴|档案|客户资料|客户信息/.test(source)) return "id";
+  if (/证件|身份证|户口|执照|证明|资质|印鉴|档案|客户资料|客户信息/.test(source)) {
+    // 档案里装的是票据双方信息时不是证件：渲染成证件卡会把出票人或收款人当成持卡人。
+    if (items.some((item) => /收款人|付款人|汇款人|出票人|买方|卖方|对方/.test(item.label))) return "form";
+    return "id";
+  }
   if (/记账|系统|流水|回单|查询结果|余额/.test(source)) return "receipt";
+  // 对方当事人是票据/汇款的另一方信息，按业务表单呈现，不当证件也不当回单。
+  if (/对方当事人/.test(source)) return "form";
   if (/凭证|传票|支票|汇票|本票|申请书|合同|协议|单据|缴款|取款|存款|转账|汇款/.test(`${source} ${hint}`)) return "voucher";
   if (items.some((item) => isAmount(item.label, item.value))) return "voucher";
   if (/要素|申请|登记|清单|要素表/.test(source)) return "form";
@@ -184,7 +190,7 @@ function VoucherSheet({
                 {money ? (
                   <>
                     <th>金额（大写）</th>
-                    <td>{amountToChinese(item.value)}</td>
+                    <td>{amountToChinese(item.value) || "—"}</td>
                   </>
                 ) : null}
               </tr>
@@ -241,14 +247,15 @@ function IdSheet({
   const nameItem = items.find((item) => /姓名|名称|户名|单位/.test(item.label));
   const rest = items.filter((item) => item !== nameItem);
   const isLicense = /执照|许可|资质/.test(source);
+  const isIdCard = !isLicense && (/身份证/.test(source) || items.some((item) => /公民身份号码|身份证号/.test(item.label)));
   const issuer = items.find((item) => /发证机关|签发机关|登记机关/.test(item.label))?.value;
   const validFrom = items.find((item) => /有效期起|有效期限起|起始/.test(item.label))?.value;
   const validTo = items.find((item) => /有效期止|有效期限止|到期/.test(item.label))?.value;
   return (
-    <div className="bd-sheet bd-id">
+    <div className={`bd-sheet bd-id ${isLicense ? "is-license" : isIdCard ? "is-idcard" : ""}`}>
       <div className="bd-id-head">
         <strong>{source || docLabel}</strong>
-        <span>{isLicense ? "正本 · 副本" : "中华人民共和国"}</span>
+        <span>{isLicense ? "正本 · 副本" : isIdCard ? "中华人民共和国居民身份证" : "中华人民共和国"}</span>
       </div>
       <div className="bd-id-body">
         <div className="bd-id-photo" aria-hidden="true">
@@ -265,7 +272,7 @@ function IdSheet({
             {rest.map((item) => (
               <Fragment key={item.label}>
                 <dt>{item.label}</dt>
-                <dd>{item.value || "—"}</dd>
+                <dd className={/号码|代码|编号/.test(item.label) ? "is-code" : undefined}>{item.value || "—"}</dd>
               </Fragment>
             ))}
           </dl>

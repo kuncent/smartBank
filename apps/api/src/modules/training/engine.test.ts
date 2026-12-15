@@ -2,17 +2,97 @@ import { describe, expect, it } from "vitest";
 import type { TrainingModuleKey } from "@smartbank/domain";
 import {
   answerKeyOf,
+  customerOf,
   evaluateNode,
   initialRuntime,
   listProjects,
+  maskReasonText,
+  maskTipText,
+  materialsOf,
   nodeRolesOf,
   publicSpec,
   quizAnswerKeyOf,
   quizOf,
   handoffRequirementOf,
+  runCompletion,
 } from "./engine";
 
 const MODULES: TrainingModuleKey[] = ["counter", "pay", "credit", "itl"];
+
+describe("错因与填写要点脱敏", () => {
+  const leaks: Array<[string, string, string]> = [
+    ["【授权柜员号】填写「错值」，应填「000000008」。授权柜员号由营业部指定，本案为 000000008。", "000000008", "授权柜员号"],
+    ["【还款日】填写「错值」，应填「每月 10 日」。如「每月 10 日」。", "每月 10 日", "还款日"],
+    ["【币种】选择为「美元」，应为「人民币」。本笔为人民币。", "人民币", "币种"],
+    ["【是否转让】选择为「否」，应为「是」。按案例约定选择。", "是", "是否转让"],
+    ["【金额（大写）】与大写不符：小写金额应写作「1000.00」，你写的是「壹仟元整」。", "壹仟元整", "金额（大写）"],
+    ["【证件类型】选择为「护照」，应为「01 营业执照」。以营业执照为主证件。", "01 营业执照", "证件类型"],
+    ["【利率】填写「错值」，应填「5 年期以上 LPR」。5 年期以上 LPR。", "5年期以上LPR", "利率"],
+  ];
+
+  it("夹带答案的分句整句删除：既不出现应有值，也不留「？」占位符", () => {
+    for (const [reason, want, label] of leaks) {
+      const masked = maskReasonText(reason, want, label);
+      expect(masked, reason).not.toContain("？");
+      // 单字答案（是 / 否 / F）会与字段名里的常用字重合，只能对多字答案做包含断言。
+      if (want.length >= 2) expect(masked, reason).not.toContain(want);
+      expect(masked, reason).toContain(`【${label}】`);
+    }
+  });
+
+  it("不知道应有值时整条收成通用提示", () => {
+    expect(maskReasonText("【还款日】填写「错值」，应填「每月 10 日」。如「每月 10 日」。", undefined, "还款日")).toBe(
+      "【还款日】与案例资料不符。",
+    );
+    expect(maskTipText("如「每月 10 日」。", undefined)).toBe("");
+  });
+
+  it("不含答案的填写要点原样保留", () => {
+    expect(
+      maskReasonText("【交易类型】为必填项，支付结算凭证受理时不得留空。该项应填「转账」，见右栏案例资料。", "转账", "交易类型"),
+    ).toBe("【交易类型】为必填项，支付结算凭证受理时不得留空。");
+    expect(maskTipText("须与身份证件完全一致，不得使用同音字。", "陈曦")).toBe("须与身份证件完全一致，不得使用同音字。");
+  });
+
+  it("填写要点夹带答案时整句删除，删光则不给提示", () => {
+    expect(maskTipText("授权柜员号由营业部指定，本案为 000000008。", "000000008")).toBe("");
+    expect(maskTipText("按证件记载选择 M 男 / F 女。", "F")).toBe("");
+  });
+
+  it("全量扫描：学生端错因与填写要点都不含应有值", () => {
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          const spec = publicSpec(moduleKey, project.id, index, 1);
+          const wrong: Record<string, string> = {};
+          for (const field of spec?.fields ?? []) wrong[field.key] = "错值";
+          const result = evaluateNode({
+            moduleKey,
+            projectId: project.id,
+            nodeIndex: index,
+            caseNo: 1,
+            form: wrong,
+            attempts: {},
+            hints: {},
+            rt: initialRuntime(moduleKey, project.id, 1),
+          });
+          for (const field of result?.fields ?? []) {
+            if (field.ok || !field.want) continue;
+            const where = `${moduleKey}/${project.id}/${index}/${field.key}`;
+            const masked = maskReasonText(field.reason, field.want, field.label);
+            expect(masked.includes("？"), `${where}: ${masked}`).toBe(false);
+            // 字段名本身可能含有答案词（如「信用卡失信状态」的答案是「信用卡」），只检查字段名之外的正文。
+            const body = masked.replace(`【${field.label}】`, "");
+            if (field.want.length >= 2) expect(body.includes(field.want), `${where}: ${masked}`).toBe(false);
+            const tip = spec?.fields.find((item) => item.key === field.key)?.tip ?? "";
+            const maskedTip = maskTipText(tip, field.want);
+            if (maskedTip && field.want.length >= 2) expect(maskedTip.includes(field.want), `${where} 提示: ${maskedTip}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+});
 
 describe("实训内容引擎契约", () => {
   it("四个模块都有项目，且每个节点都能给出资料与字段", () => {
@@ -82,6 +162,134 @@ describe("实训内容引擎契约", () => {
     }
   });
 
+  it("金额大写与分位格栏位有期望值，且标准答案能通过", () => {
+    let checked = 0;
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          const spec = publicSpec(moduleKey, project.id, index, 1);
+          const amtKeys = (spec?.fields ?? [])
+            .filter((field) => field.type === "amtWords" || field.type === "amtCells")
+            .map((field) => field.key);
+          if (!amtKeys.length) continue;
+          const rt = initialRuntime(moduleKey, project.id, 1);
+          const form = answerKeyOf(moduleKey, project.id, index, 1, rt);
+          const result = evaluateNode({
+            moduleKey,
+            projectId: project.id,
+            nodeIndex: index,
+            form,
+            attempts: {},
+            hints: {},
+            rt,
+          });
+          for (const field of result?.fields ?? []) {
+            if (!amtKeys.includes(field.key)) continue;
+            // 前置节点未办结时金额取不到值，本栏位按「先完成前置节点」提示，不参与本条断言。
+            if (!field.want.trim() || field.want === "（空）") continue;
+            expect(field.ok, `${moduleKey}/${project.id}/${index}/${field.key} 标准答案未通过`).toBe(true);
+            checked += 1;
+          }
+        }
+      }
+    }
+    expect(checked, "四个模块都应存在金额大写/分位格栏位").toBeGreaterThan(0);
+  });
+
+  it("60 个项目 × 3 套案例都能按节点顺序走到办结", () => {
+    // 逐节点把标准答案判分后的运行期数据带入下一节点，验证跨节点依赖（账号、编号等）完整可传。
+    let completed = 0;
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        for (const caseNo of [1, 2, 3] as const) {
+          const rt = initialRuntime(moduleKey, project.id, caseNo);
+          for (let index = 0; index < project.nodes.length; index += 1) {
+            const form = answerKeyOf(moduleKey, project.id, index, caseNo, rt);
+            const result = evaluateNode({
+              moduleKey,
+              projectId: project.id,
+              nodeIndex: index,
+              form,
+              attempts: {},
+              hints: {},
+              rt,
+              caseNo,
+            });
+            expect(result?.done, `${moduleKey}/${project.id}/${index} 套次${caseNo} 标准答案未办结`).toBe(true);
+            runCompletion(moduleKey, project.id, index, rt, form, caseNo);
+            completed += 1;
+          }
+        }
+      }
+    }
+    expect(completed).toBeGreaterThan(1800);
+  });
+
+  it("每个节点的普通栏位都有标准答案，且都有随堂检验题", () => {
+    const simpleTypes = new Set(["text", "select", "num"]);
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        for (const caseNo of [1, 2, 3] as const) {
+          const rt = initialRuntime(moduleKey, project.id, caseNo);
+          for (let index = 0; index < project.nodes.length; index += 1) {
+            const spec = publicSpec(moduleKey, project.id, index, caseNo);
+            const form = answerKeyOf(moduleKey, project.id, index, caseNo, rt);
+            const label = `${moduleKey}/${project.id}/${index} 套次${caseNo}`;
+            for (const field of spec?.fields ?? []) {
+              if (!simpleTypes.has(field.type)) continue;
+              expect(String(form[field.key] ?? "").trim(), `${label}/${field.key} 缺少标准答案`).not.toBe("");
+            }
+            expect((quizOf(moduleKey, project.id, index, caseNo) ?? []).length, `${label} 缺少随堂检验题`).toBeGreaterThanOrEqual(2);
+            // 账号、编号等答案由前置节点生成，必须按流程推进运行期数据后再检查下一节点。
+            runCompletion(moduleKey, project.id, index, rt, form, caseNo);
+          }
+        }
+      }
+    }
+  });
+
+  it("未填写的栏位不消耗作答次数，误点提交后首次填对仍计满分", () => {
+    const moduleKey: TrainingModuleKey = "counter";
+    const projectId = 1;
+    const rt = initialRuntime(moduleKey, projectId, 1);
+    const empty = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: {}, attempts: {}, hints: {}, rt });
+    expect(empty?.done).toBe(false);
+    expect(empty?.fields.every((field) => field.attempts === 0)).toBe(true);
+
+    const attempts = Object.fromEntries((empty?.fields ?? []).map((field) => [field.key, field.attempts]));
+    const form = answerKeyOf(moduleKey, projectId, 0, 1, rt);
+    const first = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form, attempts, hints: {}, rt });
+    expect(first?.done).toBe(true);
+    expect(first?.fields.every((field) => field.score === 1)).toBe(true);
+  });
+
+  it("改对别的字段后重交，已对的字段不降档；只有答错过的字段才降档", () => {
+    const moduleKey: TrainingModuleKey = "counter";
+    const projectId = 1;
+    const rt = initialRuntime(moduleKey, projectId, 1);
+    const answer = answerKeyOf(moduleKey, projectId, 0, 1, rt);
+    const withWrong = (key: string) => ({ ...answer, [key]: `${answer[key]}✗` });
+    // 找一个确实会被判错的字段，避免碰巧命中宽松校验。
+    const wrongKey =
+      Object.keys(answer).find((key) => {
+        const probe = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: withWrong(key), attempts: {}, hints: {}, rt });
+        return probe?.fields.find((field) => field.key === key)?.ok === false;
+      }) ?? Object.keys(answer)[0];
+
+    const first = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: withWrong(wrongKey), attempts: {}, hints: {}, rt });
+    expect(first?.done).toBe(false);
+    const wrongs = Object.fromEntries((first?.fields ?? []).map((field) => [field.key, field.attempts]));
+    expect(wrongs[wrongKey]).toBe(1);
+    expect(Object.entries(wrongs).filter(([key]) => key !== wrongKey).every(([, value]) => value === 0)).toBe(true);
+
+    // 第二次全部填对：只有错过的字段按第 2 次计 0.8，其余字段仍是满分。
+    const second = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: answer, attempts: wrongs, hints: {}, rt });
+    expect(second?.done).toBe(true);
+    const byKey = new Map((second?.fields ?? []).map((field) => [field.key, field]));
+    expect(byKey.get(wrongKey)?.score).toBe(0.8);
+    expect([...byKey.values()].filter((field) => field.key !== wrongKey).every((field) => field.score === 1)).toBe(true);
+  });
+
   it("每个节点都有办理岗位，跨岗位节点会要求接力", () => {
     for (const moduleKey of MODULES) {
       for (const project of listProjects(moduleKey)) {
@@ -93,6 +301,33 @@ describe("实训内容引擎契约", () => {
           const requirement = handoffRequirementOf(roles, index);
           expect(requirement.toRole).toBe(roles[index]);
           expect(requirement.required).toBe(roles[index] !== roles[index - 1]);
+        }
+      }
+    }
+  });
+
+  it("客户资料末尾的签署人取本节点客户：不是案例客户就是单据上的挂失人", () => {
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        const caseData = (project.case ?? {}) as Record<string, Record<string, unknown> | undefined>;
+        const names = [caseData.cust?.cn ?? caseData.cust?.name, caseData.corp?.name, caseData.corp2?.name]
+          .map((value) => String(value ?? "").trim())
+          .filter(Boolean);
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          const nodeName = project.nodes[index][0];
+          const materials = materialsOf(moduleKey, project.id, index, initialRuntime(moduleKey, project.id, 1), {}, 1);
+          const signer = customerOf(moduleKey, project.id, index, 1, materials);
+          const label = `${moduleKey}/${project.id}/${index} ${nodeName}`;
+          if (!names.length) {
+            expect(signer, `${label} 案例没有客户，不应签客户名`).toBeNull();
+            continue;
+          }
+          // 柜员内部事务（签到、凭证与钱箱、轧账）没有客户，由经办柜员签署。
+          if (!signer) continue;
+          const reporter = materials
+            .flatMap((group) => group.items)
+            .find((item) => /挂失人/.test(item.label) && !/证件|号码|类型|电话|地址|时间|原因/.test(item.label))?.value;
+          expect(names.includes(signer) || signer === reporter, `${label} 签署人既不是案例客户也不是挂失人：${signer}`).toBe(true);
         }
       }
     }

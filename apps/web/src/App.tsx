@@ -1,41 +1,15 @@
 import { Suspense, lazy } from "react";
-import { Navigate, Outlet, Route, Routes } from "react-router-dom";
-import { AppErrorBoundary } from "./components/AppErrorBoundary";
-import { AppLayout } from "./components/AppLayout";
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { AppErrorBoundary, RouteErrorBoundary } from "./components/AppErrorBoundary";
 import { useAuth } from "./lib/auth";
+import { modeHome, readTwinMode } from "./features/twin/mode";
+import "./styles/v9.css";
 
-const DashboardPage = lazy(() =>
-  import("./features/dashboard/DashboardPage").then((module) => ({ default: module.DashboardPage })),
-);
-const ScenariosPage = lazy(() =>
-  import("./features/scenarios/ScenariosPage").then((module) => ({ default: module.ScenariosPage })),
-);
-const JourneysPage = lazy(() =>
-  import("./features/journeys/JourneysPage").then((module) => ({ default: module.JourneysPage })),
-);
-const StrategiesPage = lazy(() =>
-  import("./features/strategies/StrategiesPage").then((module) => ({ default: module.StrategiesPage })),
-);
-const RiskPage = lazy(() =>
-  import("./features/risk/RiskPage").then((module) => ({ default: module.RiskPage })),
-);
-const IntelligencePage = lazy(() =>
-  import("./features/intelligence/IntelligencePage").then((module) => ({ default: module.IntelligencePage })),
-);
-const ReportsPage = lazy(() =>
-  import("./features/reports/ReportsPage").then((module) => ({ default: module.ReportsPage })),
-);
-const LegacyPage = lazy(() =>
-  import("./features/legacy/LegacyPage").then((module) => ({ default: module.LegacyPage })),
-);
 const TrainingLabPage = lazy(() =>
   import("./features/training/TrainingLabPage").then((module) => ({ default: module.TrainingLabPage })),
 );
 const TeacherPage = lazy(() =>
   import("./features/teacher/TeacherPages").then((module) => ({ default: module.TeacherPage })),
-);
-const TeacherScenariosPage = lazy(() =>
-  import("./features/teacher/TeacherPages").then((module) => ({ default: module.TeacherScenariosPage })),
 );
 const TeacherStudentsPage = lazy(() =>
   import("./features/teacher/TeacherPages").then((module) => ({ default: module.TeacherStudentsPage })),
@@ -46,24 +20,24 @@ const TeacherReviewPage = lazy(() =>
 const TeacherTrainingPlanPage = lazy(() =>
   import("./features/teacher/TrainingPlanPage").then((module) => ({ default: module.TeacherTrainingPlanPage })),
 );
+const TeacherClassroomPage = lazy(() =>
+  import("./features/teacher/ClassroomPage").then((module) => ({ default: module.TeacherClassroomPage })),
+);
 
-const NexusPage = lazy(() =>
-  import("./features/nexus/NexusPage").then((module) => ({ default: module.NexusPage })),
-);
-const WarRoomPage = lazy(() =>
-  import("./features/nexus/warroom/WarRoomPage").then((module) => ({ default: module.WarRoomPage })),
-);
-const AgentStudioPage = lazy(() =>
-  import("./features/nexus/agents/AgentStudioPage").then((module) => ({ default: module.AgentStudioPage })),
-);
-const TheaterPage = lazy(() =>
-  import("./features/nexus/theater/TheaterPage").then((module) => ({ default: module.TheaterPage })),
-);
 const TwinShowcasePage = lazy(() =>
   import("./features/twin/TwinShowcasePage").then((module) => ({ default: module.TwinShowcasePage })),
 );
 const ModuleTrainingPage = lazy(() =>
   import("./features/twin/ModuleTrainingPage").then((module) => ({ default: module.ModuleTrainingPage })),
+);
+const TrainingHubPage = lazy(() =>
+  import("./features/training/TrainingHubPage").then((module) => ({ default: module.TrainingHubPage })),
+);
+const ReinforcePage = lazy(() =>
+  import("./features/training/ReinforcePage").then((module) => ({ default: module.ReinforcePage })),
+);
+const StudentReportPage = lazy(() =>
+  import("./features/training/StudentReportPage").then((module) => ({ default: module.StudentReportPage })),
 );
 
 function RequireAuth({ children }: { children: JSX.Element }) {
@@ -74,50 +48,71 @@ function RequireAuth({ children }: { children: JSX.Element }) {
 function RequireRole({ roles, children }: { roles: Array<"student" | "teacher" | "admin">; children: JSX.Element }) {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
-  if (!roles.includes(user.role)) return <Navigate to={user.role === "teacher" || user.role === "admin" ? "/teacher" : "/twin"} replace />;
+  if (!roles.includes(user.role)) return <Navigate to={user.role === "teacher" || user.role === "admin" ? "/teacher" : modeHome(readTwinMode())} replace />;
   return children;
 }
 
-/** 学生端交互统一收敛到数字孪生网点，不再进入后台式工作台导航。 */
-function RedirectStudents({ children }: { children: JSX.Element }) {
+/** 当前身份的工作台入口：错误边界与 404 页的「返回」都落在这里。 */
+function useHome() {
   const { user } = useAuth();
-  if (user?.role === "student") return <Navigate to="/twin" replace />;
-  return children;
+  if (!user) return { home: "/login", label: "前往登录页" };
+  if (user.role === "student") return { home: modeHome(readTwinMode()), label: "回到实训入口" };
+  return { home: "/teacher", label: "返回教师工作台" };
+}
+
+/** 404：说明去向并给出可点击的返回入口，不再静默跳到 3D 网点或教师首页。 */
+function NotFoundPage() {
+  const location = useLocation();
+  const { home, label } = useHome();
+  return (
+    <div className="v9-stage">
+      <div className="v9-panel">
+        <div className="v9-panel-body" aria-hidden="true" />
+        <div className="v9-content">
+          <div className="v9-card nf-card" role="alert">
+            <span className="nf-eyebrow">404 · PAGE NOT FOUND</span>
+            <h1>这个页面已经不在了</h1>
+            <p>你访问的地址不存在或已迁移。请从下面的入口回到工作台；如果是从平台内某个按钮进来的，请把这个地址反馈给管理员。</p>
+            <code>{location.pathname}</code>
+            <Link className="v9-btn is-primary" to={home}>
+              {label}
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
   const { user } = useAuth();
+  const { home } = useHome();
+  const trainingHome = user?.role === "student" ? "/training" : "/teacher";
   return (
-    <AppErrorBoundary>
+    <AppErrorBoundary home={home}>
       <Suspense fallback={<div className="page-loading"><div className="loading-spinner" />正在进入工作台...</div>}>
       <Routes>
-        <Route path="/" element={<Navigate to="/login" replace />} />
-        <Route path="/login" element={<TwinShowcasePage key="gate" />} />
-        <Route path="/twin" element={<RequireAuth><TwinShowcasePage key="twin" /></RequireAuth>} />
-        <Route path="/training/:moduleKey" element={<RequireAuth><ModuleTrainingPage /></RequireAuth>} />
-        <Route path="/training/:moduleKey/:projectId" element={<RequireAuth><TrainingLabPage /></RequireAuth>} />
-        <Route path="/nexus" element={<RequireAuth><NexusPage /></RequireAuth>} />
-        <Route path="/nexus/warroom" element={<RequireAuth><WarRoomPage /></RequireAuth>} />
-        <Route path="/nexus/agents" element={<RequireAuth><AgentStudioPage /></RequireAuth>} />
-        <Route path="/nexus/theater" element={<RequireAuth><TheaterPage /></RequireAuth>} />
-        <Route element={<RequireAuth><RedirectStudents><AppLayout /></RedirectStudents></RequireAuth>}>
-          <Route path="/app" element={<DashboardPage />} />
-          <Route path="/app/scenarios" element={<ScenariosPage />} />
-          <Route path="/app/journeys" element={<JourneysPage />} />
-          <Route path="/app/strategies" element={<StrategiesPage />} />
-          <Route path="/app/risk" element={<RiskPage />} />
-          <Route path="/app/intelligence" element={<IntelligencePage />} />
-          <Route path="/app/legacy" element={<LegacyPage />} />
-          <Route path="/app/reports" element={<ReportsPage />} />
-          <Route element={<RequireRole roles={["teacher", "admin"]}><Outlet /></RequireRole>}>
-            <Route path="/teacher" element={<TeacherPage />} />
-            <Route path="/teacher/training" element={<TeacherTrainingPlanPage />} />
-            <Route path="/teacher/scenarios" element={<TeacherScenariosPage />} />
-            <Route path="/teacher/students" element={<TeacherStudentsPage />} />
-            <Route path="/teacher/review" element={<TeacherReviewPage />} />
-          </Route>
+        <Route path="/" element={<Navigate to={{ pathname: "/login", search: window.location.search, hash: window.location.hash }} replace />} />
+        {/* 登录卡片就在网点页里（同一块画布）：开屏页把模型、着色器与贴图全部预热完才掀幕，
+            登录后直接播入店运镜，不再有第二次加载。 */}
+        <Route path="/login" element={<RouteErrorBoundary area="登录" home="/login" homeLabel="回到登录页"><TwinShowcasePage key="login" /></RouteErrorBoundary>} />
+        <Route path="/twin" element={<RequireAuth><RouteErrorBoundary area="数字孪生网点" home={home}><TwinShowcasePage key="twin" /></RouteErrorBoundary></RequireAuth>} />
+        <Route element={<RequireAuth><RouteErrorBoundary area="实训中心" home={trainingHome}><Outlet /></RouteErrorBoundary></RequireAuth>}>
+          <Route path="/training" element={<TrainingHubPage />} />
+          <Route path="/training/reinforce" element={<ReinforcePage />} />
+          <Route path="/training/report" element={<StudentReportPage />} />
+          <Route path="/training/:moduleKey" element={<ModuleTrainingPage />} />
+          <Route path="/training/:moduleKey/:projectId" element={<TrainingLabPage />} />
         </Route>
-        <Route path="*" element={<Navigate to={user ? (user.role === "student" ? "/twin" : "/teacher") : "/login"} replace />} />
+        {/* 教师工作台用 v9 外壳（与学生端同一套面板与药丸导航），不再套带侧边栏的 AppLayout。 */}
+        <Route element={<RequireRole roles={["teacher", "admin"]}><RouteErrorBoundary area="教师工作台" home="/teacher" homeLabel="返回教学总览"><Outlet /></RouteErrorBoundary></RequireRole>}>
+          <Route path="/teacher" element={<TeacherPage />} />
+          <Route path="/teacher/training" element={<TeacherTrainingPlanPage />} />
+          <Route path="/teacher/classroom" element={<TeacherClassroomPage />} />
+          <Route path="/teacher/students" element={<TeacherStudentsPage />} />
+          <Route path="/teacher/review" element={<TeacherReviewPage />} />
+        </Route>
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
       </Suspense>
     </AppErrorBoundary>

@@ -318,19 +318,6 @@ export interface TeacherOverview {
   teachingNotes: TeachingNote[];
 }
 
-export interface LegacyModule {
-  id: string;
-  name: string;
-  englishName: string;
-  description: string;
-  projectCount: number;
-  nodeCount: number;
-  documentCount: number;
-  href: string;
-  accent: string;
-  icon: string;
-}
-
 export interface SimulationState {
   scenario: Scenario;
   customers: Customer[];
@@ -347,7 +334,6 @@ export interface SimulationState {
   models: ModelCard[];
   report: AssessmentReport;
   teacher: TeacherOverview;
-  legacyModules: LegacyModule[];
   decisions?: DecisionCard[];
 }
 

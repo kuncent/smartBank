@@ -1,7 +1,8 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { PersonBoundary, RiggedPerson, SEAT_HIPS_Y, type RiggedLook } from "./people";
+import { PersonBoundary, RiggedPerson, SEAT_HIPS_Y, type Posture } from "./people";
+import type { RiggedLook } from "../roles";
 import { stationOf, type TwinModuleKey } from "../twin-assets";
 import type { TheaterDocument, TheaterTicket } from "../theater-model";
 
@@ -50,6 +51,18 @@ const QUEUE_SPOTS: Array<[number, number, number]> = [
   [2.6, 0, -0.8],
   [1.8, 0, -0.8],
 ];
+
+/** 排队时身体朝向的微小偏差（弧度）：站成一列但不是同一个模子刻出来的。 */
+const QUEUE_TURN = [0.05, -0.09, 0.11, -0.06];
+/** 排队客户的视线都落在第一个柜台的客户座位上。 */
+const QUEUE_GAZE: [number, number, number] = [DESK_X.counter, 1.2, -4.3];
+/** 落座后看向对面员工的视线：柜台看柜员，洽谈室看客户经理。 */
+const STAFF_GAZE: Record<TwinModuleKey, [number, number, number]> = {
+  counter: [DESK_X.counter + 0.42, 1.2, -5.85],
+  pay: [DESK_X.pay + 0.42, 1.2, -5.85],
+  itl: [DESK_X.itl + 0.42, 1.2, -5.85],
+  credit: [-6.75, 1.2, -6.1],
+};
 
 /** 走位绕行点：从栏杆左端（x = 4.75）外侧进入柜台区，信贷工位则横穿大堂。 */
 const WALK_MID: Record<TwinModuleKey, [number, number, number]> = {
@@ -179,12 +192,16 @@ function WalkingCustomer({
   mid,
   look,
   seatHeight,
+  posture,
+  gaze,
 }: {
   from: [number, number, number];
   to: [number, number, number];
   mid: [number, number, number];
   look: RiggedLook;
   seatHeight: number;
+  posture: Posture;
+  gaze: [number, number, number];
 }) {
   const group = useRef<THREE.Group>(null);
   const progress = useRef(0);
@@ -210,7 +227,15 @@ function WalkingCustomer({
   if (arrived) {
     return (
       <PersonBoundary fallback={null}>
-        <RiggedPerson pose="seated" position={to} rotation={[0, Math.PI, 0]} look={look} seatHeight={seatHeight} />
+        <RiggedPerson
+          pose="seated"
+          position={to}
+          rotation={[0, Math.PI, 0]}
+          look={look}
+          seatHeight={seatHeight}
+          posture={posture}
+          gaze={gaze}
+        />
       </PersonBoundary>
     );
   }
@@ -436,16 +461,21 @@ export function TheaterLayer({ theater }: { theater?: TheaterState }) {
   const serving = theater.serving;
   return (
     <group>
-      {theater.queue.slice(0, QUEUE_SPOTS.length).map((ticket, index) => (
-        <PersonBoundary key={ticket.ticket} fallback={null}>
-          <RiggedPerson
-            pose="standing"
-            position={QUEUE_SPOTS[index + (serving ? 1 : 0)] ?? QUEUE_SPOTS[QUEUE_SPOTS.length - 1]}
-            rotation={[0, Math.PI, 0]}
-            look={queueLooks[ticket.look % queueLooks.length]}
-          />
-        </PersonBoundary>
-      ))}
+      {theater.queue.slice(0, QUEUE_SPOTS.length).map((ticket, index) => {
+        const spot = index + (serving ? 1 : 0);
+        return (
+          <PersonBoundary key={ticket.ticket} fallback={null}>
+            <RiggedPerson
+              pose="standing"
+              position={QUEUE_SPOTS[spot] ?? QUEUE_SPOTS[QUEUE_SPOTS.length - 1]}
+              rotation={[0, Math.PI + (QUEUE_TURN[spot] ?? 0), 0]}
+              look={queueLooks[ticket.look % queueLooks.length]}
+              posture="stand"
+              gaze={QUEUE_GAZE}
+            />
+          </PersonBoundary>
+        );
+      })}
       {serving ? (
         <WalkingCustomer
           from={QUEUE_SPOTS[0]}
@@ -453,6 +483,8 @@ export function TheaterLayer({ theater }: { theater?: TheaterState }) {
           mid={WALK_MID[serving.moduleKey]}
           look={seatedLook(queueLooks[serving.look % queueLooks.length], serving.moduleKey)}
           seatHeight={serving.moduleKey === "credit" ? 0.47 : SEAT_HIPS_Y}
+          posture={serving.moduleKey === "credit" ? "lounge" : "desk"}
+          gaze={STAFF_GAZE[serving.moduleKey]}
         />
       ) : null}
       {serving && theater.documents.length ? (

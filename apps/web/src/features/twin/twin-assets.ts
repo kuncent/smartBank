@@ -1,4 +1,4 @@
-export type QualityTier = "performance" | "balanced" | "quality";
+﻿export type QualityTier = "performance" | "balanced" | "quality";
 
 export interface TwinAsset {
   id: string;
@@ -95,7 +95,7 @@ export const twinAssets: Record<string, TwinAsset> = {
 };
 
 export const twinEnvironment = {
-  hdri: `${base}/env/potsdamer_platz_1k.hdr`,
+  hdri: `${base}/env/potsdamer_platz_512.hdr`,
   hdriCredit: "Poly Haven · potsdamer_platz (CC0)",
   floor: {
     diffuse: `${base}/textures/terrazzo/terrazzo_diff_1k.jpg`,
@@ -219,7 +219,7 @@ export const twinStations: TwinStation[] = [
     ],
     rolePos: deskRolePos(6.1),
     roleLook: deskRoleLook(6.1),
-    beacon: [6.1, 3.05, -5.2],
+    beacon: [6.1, 2.78, -5.2],
   },
   {
     id: "station-pay",
@@ -239,7 +239,7 @@ export const twinStations: TwinStation[] = [
     ],
     rolePos: deskRolePos(8.0),
     roleLook: deskRoleLook(8.0),
-    beacon: [8.0, 3.05, -5.2],
+    beacon: [8.0, 2.78, -5.2],
   },
   {
     id: "station-itl",
@@ -259,7 +259,7 @@ export const twinStations: TwinStation[] = [
     ],
     rolePos: deskRolePos(9.9),
     roleLook: deskRoleLook(9.9),
-    beacon: [9.9, 3.05, -5.2],
+    beacon: [9.9, 2.78, -5.2],
   },
   {
     id: "station-credit",
@@ -279,7 +279,7 @@ export const twinStations: TwinStation[] = [
     ],
     rolePos: [-8.25, 1.52, -7.05],
     roleLook: [-7.15, 0.97, -5.26],
-    beacon: [-7.2, 3.05, -5.4],
+    beacon: [-7.2, 2.78, -5.4],
   },
 ];
 
@@ -292,8 +292,8 @@ export const cameraPresets: CameraPreset[] = [
     id: "overview",
     label: "网点全景",
     english: "OVERVIEW",
-    position: [8.6, 3.95, 8.4],
-    target: [-1.4, 0.9, -3.2],
+    position: [8.2, 3.9, 8.6],
+    target: [0.6, 0.95, -3.2],
   },
   {
     id: "entrance",
