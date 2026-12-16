@@ -36,7 +36,8 @@ import { V9Shell, type V9ActionPill, type V9NavItem } from "../../components/V9S
 import { modeHome, readTwinMode } from "../twin/mode";
 import { roleDutyList, roleProfile } from "../twin/roles";
 import { useDialogA11y } from "../twin/use-dialog-a11y";
-import { ackInjection, fetchClassroom } from "./lesson-api";
+import { ackInjection } from "./lesson-api";
+import { trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
 import { caseClosedText, caseFallbackText, isCaseOpen, showCaseToast } from "./case-open";
 import { fieldGuidesFor, termCardsFor } from "./knowledge";
 import { RolePickerDialog } from "./RolePickerDialog";
@@ -170,7 +171,6 @@ function FieldControl({
   disabled,
   required,
   controlId,
-  locked,
   describedBy,
   onChange,
 }: {
@@ -180,8 +180,6 @@ function FieldControl({
   required: boolean;
   /** 与字段标题 label 关联的控件 id；分位格没有单一控件，用 aria-label 逐格命名。 */
   controlId: string;
-  /** 授权栏由授权弹窗回填，学生不能直接改。 */
-  locked?: boolean;
   /** 驳回理由所在的元素 id：字段被驳回时把理由挂到控件上，读屏可直接听到错因。 */
   describedBy?: string;
   onChange: (value: string) => void;
@@ -285,14 +283,12 @@ function FieldControl({
       type={inputType}
       value={value ?? ""}
       disabled={disabled}
-      readOnly={locked}
-      className={clsx(locked && "is-locked", masked && "cp-masked")}
-      title={locked ? "由授权柜员在授权时录入，学生不可直接修改" : undefined}
+      className={clsx(masked && "cp-masked")}
       aria-required={required || undefined}
       aria-describedby={describedBy}
       autoComplete={masked ? "off" : undefined}
       spellCheck={masked ? false : undefined}
-      placeholder={locked ? "授权后自动回填" : field.type === "num" ? "按案例资料填写数字" : "按案例资料逐字录入"}
+      placeholder={field.type === "num" ? "按案例资料填写数字" : "按案例资料逐字录入"}
       onChange={(event) => onChange(event.target.value)}
     />
   );
@@ -410,8 +406,6 @@ const CaseStrip = memo(function CaseStrip({
               </span>
               <span className="cp-caserule">
                 <small>{tab.hint}</small>
-                <i>{tab.no === 3 ? "提示关闭" : "提示开放"}</i>
-                <i>{tab.no === 3 ? "重置关闭" : "重置开放"}</i>
               </span>
               <span className="cp-caseprog">
                 <span>
@@ -536,7 +530,8 @@ const TaskSteps = memo(function TaskSteps({
               >
                 <div className="cp-stepno">{node.done ? "✓" : String(node.index + 1).padStart(2, "0")}</div>
                 <div className="cp-stepmain">
-                  <b>{node.name}</b>
+                  {/* 名称单行省略时，悬停 title 仍能看到完整名称。 */}
+                  <b title={node.name}>{node.name}</b>
                   {node.role ? <small>{node.role}</small> : null}
                 </div>
                 {node.done ? (
@@ -577,10 +572,6 @@ const PostBar = memo(function PostBar({
   nodeIndex,
   userName,
   tellerNo,
-  archiveDate,
-  transactionCode,
-  currency,
-  businessTime,
 }: {
   portrait: string;
   roleMismatch: boolean;
@@ -589,10 +580,6 @@ const PostBar = memo(function PostBar({
   nodeIndex: number;
   userName: string;
   tellerNo: string;
-  archiveDate: string;
-  transactionCode: string;
-  currency: string;
-  businessTime: string;
 }) {
   return (
     <section className="cp-post v9-card">
@@ -633,22 +620,6 @@ const PostBar = memo(function PostBar({
           <b>
             {userName} · {tellerNo}
           </b>
-        </li>
-        <li>
-          <span>营业日期</span>
-          <b>{archiveDate}</b>
-        </li>
-        <li>
-          <span>交易码</span>
-          <b>{transactionCode}</b>
-        </li>
-        <li>
-          <span>币种</span>
-          <b>{currency}</b>
-        </li>
-        <li>
-          <span>营业时间</span>
-          <b>{businessTime}</b>
         </li>
       </ul>
     </section>
@@ -992,7 +963,6 @@ const FieldRow = memo(function FieldRow({
   hinted,
   flash,
   disabled,
-  locked,
   showHintButton,
   fieldRefs,
   onChange,
@@ -1004,7 +974,6 @@ const FieldRow = memo(function FieldRow({
   hinted: boolean;
   flash: boolean;
   disabled: boolean;
-  locked: boolean;
   showHintButton: boolean;
   fieldRefs: { current: Map<string, HTMLDivElement> };
   onChange: (key: string, value: string) => void;
@@ -1046,14 +1015,13 @@ const FieldRow = memo(function FieldRow({
         </label>
         {hinted ? <em className="cp-hinted">已用提示</em> : null}
       </div>
-      <div className={clsx("cp-fvalue", disabled && "is-disabled", locked && "is-locked")}>
+      <div className={clsx("cp-fvalue", disabled && "is-disabled")}>
         <FieldControl
           field={field}
           value={value}
           disabled={disabled}
           required={required}
           controlId={controlId}
-          locked={locked}
           describedBy={rejected ? `cp-reason-${field.key.replace(/[^\w-]/g, "_")}` : undefined}
           onChange={(next) => onChange(field.key, next)}
         />
@@ -1161,9 +1129,25 @@ const QuizSection = memo(function QuizSection({
               </div>
               {result ? (
                 <div className="cp-quizx">
-                  <b>解析</b>（本题 {result.score} / 1 分）：
-                  {result.explanation ||
-                    (examMode ? "考试案例不提供解析。" : "首次提交只显示正误与考点；重做本组或教师讲评时给出解析。")}
+                  {/* 答错时先把正确答案摆出来，再给出解析；答对直接给解析。 */}
+                  {!result.ok && result.correct >= 0 ? (
+                    <p className="cp-quizans">
+                      <b>正确答案</b>
+                      {String.fromCharCode(65 + result.correct)}. {question.options[result.correct]}
+                      {typeof result.picked === "number" && result.picked >= 0
+                        ? `（你选择了 ${String.fromCharCode(65 + result.picked)}）`
+                        : ""}
+                    </p>
+                  ) : null}
+                  <p>
+                    <b>{result.ok ? "解析" : "错误解析"}</b>（本题 {result.score} / 1 分）：
+                    {result.explanation ||
+                      (examMode
+                        ? "考试案例不提供解析。"
+                        : spec.feedback === "verdict"
+                          ? "当前为「仅正误」反馈档位，不展示正确答案与解析。"
+                          : "本题暂无解析。")}
+                  </p>
                 </div>
               ) : null}
             </li>
@@ -1208,7 +1192,9 @@ const QuizSection = memo(function QuizSection({
         <small>
           {spec.quizState.done
             ? "本组得分已计入节点得分；重做会保留作答次数、换一组变式题，第二次起按 0.8 计。"
-            : "随堂检验达标（正确率 ≥ 60%）是本节点办结的前提；首次提交只显示正误与考点。"}
+            : examMode || spec.feedback === "verdict"
+              ? "随堂检验达标（正确率 ≥ 60%）是本节点办结的前提。"
+              : "随堂检验达标（正确率 ≥ 60%）是本节点办结的前提；提交后即显示正确答案与解析。"}
         </small>
       </div>
     </section>
@@ -1289,7 +1275,7 @@ const CasePanel = memo(function CasePanel({
       >
         <div className="v9-hd">
           <b>案例情景</b>
-          <span className="v9-pill is-idle">案例资料</span>
+          <span className="v9-pill is-idle">案例全套资料</span>
         </div>
         {spec.materialCopyAllowed === false ? (
           <div className="cp-nocopy" role="status">
@@ -1379,7 +1365,7 @@ const CasePanel = memo(function CasePanel({
             ) : null}
 
             <div className="cp-casenote">
-              标注「变更」的要素含原值与变更后值（箭头左为原值、右为变更后值），按节点性质取用；标注「本笔记账数据」的要素由前序节点记账生成，可直接抄录。
+              以上为本案例全部节点的客户资料、凭证与业务要素，请按当前节点需要自行查找；标注「变更」的要素含原值与变更后值（箭头左为原值、右为变更后值），按节点性质取用；标注「本笔记账数据」的要素由前序节点记账生成，可直接抄录。
             </div>
           </div>
 
@@ -1389,6 +1375,55 @@ const CasePanel = memo(function CasePanel({
           </div>
         </div>
       </section>
+    </div>
+  );
+});
+
+/** 实训页加载骨架：先撑起标题、套次条与三栏的布局，接口回来时直接填入内容，不闪空白。 */
+const LabSkeleton = memo(function LabSkeleton() {
+  return (
+    <div className="cp-skel" role="status" aria-busy="true" aria-live="polite">
+      <span className="v9-sr">正在装载实训引擎与业务单据…</span>
+      <div className="cp-skel-head v9-card">
+        <span className="cp-skel-bar is-w40" />
+        <span className="cp-skel-bar is-w24 is-sm" />
+      </div>
+      <div className="cp-skel-strip">
+        {[0, 1, 2].map((item) => (
+          <div key={item} className="cp-skel-block is-case" />
+        ))}
+      </div>
+      <div className="cp-cols">
+        <div className="cp-col cp-col-left">
+          <div className="cp-skel-card v9-card">
+            <span className="cp-skel-bar is-w46" />
+            {[0, 1, 2, 3, 4].map((item) => (
+              <div key={item} className="cp-skel-block is-step" />
+            ))}
+          </div>
+        </div>
+        <div className="cp-col cp-col-mid">
+          <div className="cp-skel-card is-tall v9-card">
+            <span className="cp-skel-bar is-w36" />
+            {[0, 1, 2].map((item) => (
+              <div key={item} className="cp-skel-block is-line" />
+            ))}
+            <div className="cp-skel-form">
+              {Array.from({ length: 8 }, (_, item) => (
+                <span key={item} className="cp-skel-block is-field" />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="cp-col cp-col-right">
+          <div className="cp-skel-card is-tall v9-card">
+            <span className="cp-skel-bar is-w40" />
+            {[0, 1, 2, 3, 4, 5].map((item) => (
+              <div key={item} className="cp-skel-block is-line" />
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 });
@@ -1516,8 +1551,9 @@ export function TrainingLabPage() {
   const examMode = caseNo === 3;
 
   // 课堂冻结：服务端只在提交时 403，这里先关掉办理入口，学生不必白填一场（教师不受冻结限制）。
-  const classroomQuery = useQuery({ queryKey: ["training-classroom"], queryFn: fetchClassroom, refetchInterval: 15_000 });
-  const classroom = classroomQuery.data?.classroom ?? null;
+  // 与外壳、实训中心共用同一份首屏聚合数据，不再单独拉课堂接口。
+  const overviewQuery = useTrainingOverview(true, 15_000);
+  const classroom = overviewQuery.data?.classroom ?? null;
   const frozen = isStudent && classroom?.frozen === true;
   // 本节课状态：上课中给一条可关的轻提示，已下课提示可自主练习；冻结沿用上面的横幅。
   const sessionState = classroom ? classroomSessionOf(classroom).state : "idle";
@@ -1538,7 +1574,7 @@ export function TrainingLabPage() {
       if (consumedInjections.current.has(item.id)) return;
       consumedInjections.current.add(item.id);
       setClassNotice(`教师事件 · ${item.title}：${item.detail}`);
-      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: ["training-classroom"] }));
+      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: trainingOverviewKey }));
     });
   }, [classroom?.injections, queryClient]);
   useEffect(() => {
@@ -1671,6 +1707,7 @@ export function TrainingLabPage() {
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["training-spec", moduleKey, projectId] });
     void queryClient.invalidateQueries({ queryKey: ["training-catalog"] });
+    void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
   }, [queryClient, moduleKey, projectId]);
 
   const submit = useMutation({
@@ -1906,6 +1943,7 @@ export function TrainingLabPage() {
     onSuccess: () => {
       // 角色已变：spec 里的 currentRole 必须重取，否则旧缓存会把刚选好的岗位判成不符。
       void queryClient.invalidateQueries({ queryKey: ["training-spec"] });
+      void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
     },
   });
   /** 页内选岗：只接受本节点要求的岗位；换岗成功后弹层关闭，直接继续办理。 */
@@ -2003,19 +2041,6 @@ export function TrainingLabPage() {
     ? undefined
     : spec?.node.fields.find((field) => /金额|发生额|本金/.test(field.label));
   const percent = spec && spec.nodeCount ? Math.round((spec.progress.doneNodes / spec.nodeCount) * 100) : 0;
-  // 必填口径与提交前的缺项检查一致：抄录「本笔记账数据」的栏位由前置节点生成，
-  // 尚未生成时提交不拦，由服务端说明原因；其余栏位未填时先提示再提交。
-  const requiredFields = useMemo(() => (spec?.node.fields ?? []).filter(isRequiredField), [spec?.node.fields]);
-  const missingFields = useMemo(
-    () =>
-      (spec?.node.fields ?? []).filter((field) => {
-        if (!isRequiredField(field)) return false;
-        const value = (form[field.key] ?? "").trim();
-        return field.type === "amtCells" ? !/[0-9]/.test(value) : value === "";
-      }),
-    [spec?.node.fields, form],
-  );
-
   // ── 业务授权：要求随表单实时重算，状态取自服务端授权记录 ──
   const authFieldKeys = useMemo(() => {
     const fields = spec?.node.fields ?? [];
@@ -2024,6 +2049,25 @@ export function TrainingLabPage() {
       pwd: fields.find((field) => /(^|\.)authPwd$/i.test(field.key))?.key ?? "",
     };
   }, [spec?.node.fields]);
+  // 必填口径与提交前的缺项检查一致：抄录「本笔记账数据」的栏位由前置节点生成，
+  // 尚未生成时提交不拦，由服务端说明原因；授权栏由授权弹窗回填，不算学生要填的字段。
+  const requiredFields = useMemo(
+    () =>
+      (spec?.node.fields ?? []).filter(
+        (field) => isRequiredField(field) && field.key !== authFieldKeys.user && field.key !== authFieldKeys.pwd,
+      ),
+    [spec?.node.fields, authFieldKeys],
+  );
+  const missingFields = useMemo(
+    () =>
+      (spec?.node.fields ?? []).filter((field) => {
+        if (!isRequiredField(field)) return false;
+        if (field.key === authFieldKeys.user || field.key === authFieldKeys.pwd) return false;
+        const value = (form[field.key] ?? "").trim();
+        return field.type === "amtCells" ? !/[0-9]/.test(value) : value === "";
+      }),
+    [spec?.node.fields, form, authFieldKeys],
+  );
   const authRequirement = useMemo(
     () =>
       authRequirementOf({
@@ -2048,6 +2092,9 @@ export function TrainingLabPage() {
     return base;
   }, [spec?.auth?.state, spec?.form, form]);
   const authBlocked = authRequirement.required && authState.status !== "granted";
+  // 单据里的授权回显：明文展示授权柜员与授权时间，不展示授权密码。
+  // 柜员号优先取服务端授权记录，其次取已存表单里的授权柜员栏（沿用 / 历史办结数据）。
+  const authTellerText = (authState.tellerNo || (authFieldKeys.user ? form[authFieldKeys.user] : "") || "").trim();
   const authTimeText = authState.at
     ? new Date(authState.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
     : "";
@@ -2253,7 +2300,7 @@ export function TrainingLabPage() {
   if (isLoading || !spec) {
     return (
       <V9Shell sub="实训页面" nav={labNav} leftPill={leftPill} rightPill={rightPill} fixed contentClassName="cp-content">
-        <div className="cp-state">正在装载实训引擎与业务单据...</div>
+        <LabSkeleton />
       </V9Shell>
     );
   }
@@ -2371,10 +2418,6 @@ export function TrainingLabPage() {
               nodeIndex={nodeIndex}
               userName={user?.name ?? "实训学员"}
               tellerNo={tellerNo}
-              archiveDate={archiveDate}
-              transactionCode={transactionCode}
-              currency={currency}
-              businessTime={businessTime}
             />
 
             <NodeCard
@@ -2445,23 +2488,53 @@ export function TrainingLabPage() {
             ) : null}
 
             <div className="cp-formgrid">
-              {spec.node.fields.map((field) => (
-                <FieldRow
-                  key={field.key}
-                  field={field}
-                  value={form[field.key] ?? ""}
-                  record={recordMap.get(field.key)}
-                  hinted={hints.includes(field.key)}
-                  flash={flashField === field.key}
-                  disabled={fieldDisabled}
-                  locked={field.key === authFieldKeys.user || field.key === authFieldKeys.pwd}
-                  showHintButton={showHintButton}
-                  fieldRefs={fieldRefs}
-                  onChange={setField}
-                  onAskCoach={askCoach}
-                />
-              ))}
+              {spec.node.fields
+                .filter((field) => field.key !== authFieldKeys.user && field.key !== authFieldKeys.pwd)
+                .map((field) => (
+                  <FieldRow
+                    key={field.key}
+                    field={field}
+                    value={form[field.key] ?? ""}
+                    record={recordMap.get(field.key)}
+                    hinted={hints.includes(field.key)}
+                    flash={flashField === field.key}
+                    disabled={fieldDisabled}
+                    showHintButton={showHintButton}
+                    fieldRefs={fieldRefs}
+                    onChange={setField}
+                    onAskCoach={askCoach}
+                  />
+                ))}
+              {/* 授权回显：有授权流程的单据只明文展示授权柜员与授权时间，不展示授权密码。 */}
+              {authRequirement.required ? (
+                <div className="cp-authcells">
+                  <div className="cp-frow">
+                    <div className="cp-flabel">
+                      <span className="cp-flabel-txt">授权柜员</span>
+                    </div>
+                    <div className="cp-fvalue is-locked">
+                      <span className={clsx("cp-ftext", !authTellerText && "is-empty")}>{authTellerText || "—"}</span>
+                    </div>
+                  </div>
+                  <div className="cp-frow">
+                    <div className="cp-flabel">
+                      <span className="cp-flabel-txt">授权时间</span>
+                    </div>
+                    <div className="cp-fvalue is-locked">
+                      <span className={clsx("cp-ftext", !authTimeText && "is-empty")}>{authTimeText || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
+
+            {/* 单据说明：原型表单下方的「说明：…」，内容取自单据字典 note。 */}
+            {spec.node.note ? (
+              <p className="cp-voucher-note">
+                <b>说明：</b>
+                {spec.node.note}
+              </p>
+            ) : null}
 
             <VoucherFoot voucherNo={voucherNo} transactionCode={transactionCode} tellerNo={tellerNo} done={done} />
 
@@ -2476,7 +2549,7 @@ export function TrainingLabPage() {
               </div>
               <div>
                 <span>授权柜员</span>
-                <b>{authState.status === "granted" ? authState.tellerNo : done ? "已授权" : "—"}</b>
+                <b>{authTellerText || "—"}</b>
               </div>
               <div>
                 <span>日期</span>
@@ -2485,8 +2558,8 @@ export function TrainingLabPage() {
             </div>
           </section>
 
-          {/* 授权条：紧贴表单下方，要求由表单要素实时判定，状态由服务端授权记录决定。 */}
-          {authRequirement.required && !spec.readOnly ? (
+          {/* 授权步骤：放在单据外底部——授权是节点流程的最后一步，已办结则不再出现。 */}
+          {authRequirement.required && !spec.readOnly && !done ? (
             <div
               className={`cp-authbar ${
                 authState.status === "granted" ? "is-ok" : authState.status === "stale" ? "is-stale" : "is-wait"

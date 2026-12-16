@@ -23,7 +23,6 @@ import type {
   TrainingCaseNo,
   TrainingCatalog,
   TrainingHandoff,
-  TrainingHandoffMode,
   TrainingProgressView,
   TrainingProjectSpec,
   TrainingProjectSummary,
@@ -32,7 +31,8 @@ import { V9Shell, type V9NavItem } from "../../components/V9Shell";
 import { V9Wheel } from "../../components/V9Wheel";
 import { apiRequest, studentErrorText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { ackInjection, fetchClassroom } from "./lesson-api";
+import { ackInjection } from "./lesson-api";
+import { trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
 import { caseClosedText, caseFallbackText, firstOpenCase, isCaseOpen, showCaseToast } from "./case-open";
 import { RolePickerDialog } from "./RolePickerDialog";
 import { twinStations, type TwinModuleKey } from "../twin/twin-assets";
@@ -48,7 +48,6 @@ const ALL_DOMAIN = "全部";
 
 /** 领域色点与项目号瓦片的配色：按顺序轮换，只用来区分，不代表任何业务含义。 */
 const DOMAIN_COLORS = ["#3fbf8f", "#f0b429", "#2e8fd6", "#7c4dff", "#ef5f6b", "#4fa3e0", "#22b8cf", "#f28c28", "#8aaac5"];
-const ROW_TONES = ["is-green", "is-blue", "is-purple", "is-yellow", "is-red"] as const;
 
 const modulePages: Record<TwinModuleKey, { name: string; desc: string; domains: readonly string[] }> = {
   counter: {
@@ -187,7 +186,6 @@ interface LevelRowProps {
   index: number;
   doneNodes: number;
   score: number;
-  tone: string;
   domainColor: string;
   frozen: boolean;
   hot: boolean;
@@ -218,7 +216,6 @@ const LevelRow = memo(function LevelRow({
   index,
   doneNodes,
   score,
-  tone,
   domainColor,
   frozen,
   hot,
@@ -242,7 +239,7 @@ const LevelRow = memo(function LevelRow({
       onPointerLeave={() => onHoverDomain(null)}
     >
       <header className="ct-card-hd">
-        <span className={clsx("v9-tile is-solid", tone, "ct-pn")}>{chapterNumber(project.chapter) || "实训"}</span>
+        <span className="v9-tile is-blue ct-pn">{chapterNumber(project.chapter) || "实训"}</span>
         <div className="ct-nm">
           <b>{project.name}</b>
           {notes.length ? <small>{notes.join(" · ")}</small> : null}
@@ -353,29 +350,14 @@ export function TrainingHubPage() {
     // 目录体量大（实测 121 KB）：切路由不该重拉，靠 invalidateQueries 失效即可。
     staleTime: 5 * 60_000,
   });
-  const scoresQuery = useQuery({
-    queryKey: ["training-scores"],
-    queryFn: () => apiRequest<TrainingProgressView>("/api/training/scores"),
-    staleTime: 60_000,
-  });
-  // 班级排名：名次 / 班级总人数；与外壳右上胶囊共用同一个查询键，两处不会各拉一次。
+  // 首屏聚合：成绩、排名、接力单与课堂控制一次取回，与外壳右上胶囊共用同一份缓存。
+  const overviewQuery = useTrainingOverview(true, 15_000);
+  const scoresData = overviewQuery.data?.scores;
   const isStudent = user?.role === "student";
-  const rankQuery = useQuery({
-    queryKey: ["shell-rank"],
-    queryFn: () => apiRequest<{ rank: number | null; classSize: number }>("/api/training/rank"),
-    enabled: isStudent,
-    staleTime: 60_000,
-  });
-  const rankText = rankQuery.data ? `${rankQuery.data.rank ?? "—"}/${rankQuery.data.classSize}` : "—";
-  const handoffsQuery = useQuery({
-    queryKey: ["training-handoffs"],
-    queryFn: () =>
-      apiRequest<{ handoffs: TrainingHandoff[]; currentRole: string; handoffMode: TrainingHandoffMode }>("/api/training/handoffs"),
-    refetchInterval: 20_000,
-  });
-  const classroomQuery = useQuery({ queryKey: ["training-classroom"], queryFn: fetchClassroom, refetchInterval: 15_000 });
+  const rankData = overviewQuery.data?.rank;
+  const rankText = rankData ? `${rankData.rank ?? "—"}/${rankData.classSize}` : "—";
 
-  const classroom = classroomQuery.data?.classroom ?? null;
+  const classroom = overviewQuery.data?.classroom ?? null;
   // 课堂冻结：服务端只在提交时 403，这里先把办理入口关掉，学生不必白填一场。
   const frozen = classroom?.frozen === true;
   // 本节课状态：上课中给一条可关的轻提示，已下课提示可自主练习；冻结沿用上面的横幅。
@@ -387,8 +369,8 @@ export function TrainingHubPage() {
   // 两条本节课提示单独判定：它们不依赖冻结 / 广播 / 加载失败，容器必须为它们渲染。
   const showLiveHint = !frozen && isStudent && sessionState === "live" && !liveHintClosed;
   const showEndedHint = !frozen && isStudent && sessionState === "ended";
-  const pendingHandoffs = useMemo(() => handoffsQuery.data?.handoffs ?? [], [handoffsQuery.data]);
-  const handoffMode = handoffsQuery.data?.handoffMode;
+  const pendingHandoffs = useMemo(() => overviewQuery.data?.handoffs.handoffs ?? [], [overviewQuery.data]);
+  const handoffMode = overviewQuery.data?.handoffs.handoffMode;
 
   // 教师注入的事件与广播：教学模式以提示呈现，仿真模式在营业现场生效。
   const consumedInjections = useRef<Set<string>>(new Set());
@@ -399,7 +381,7 @@ export function TrainingHubPage() {
       if (consumedInjections.current.has(item.id)) return;
       consumedInjections.current.add(item.id);
       setNotice(`教师事件 · ${item.title}：${item.detail}`);
-      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: ["training-classroom"] }));
+      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: trainingOverviewKey }));
     });
   }, [classroom?.injections, queryClient]);
   useEffect(() => {
@@ -444,8 +426,8 @@ export function TrainingHubPage() {
   const moduleRows = useMemo(
     () =>
       twinStations.map((station) => {
-        const scoreModule = scoresQuery.data?.modules.find((item) => item.moduleKey === station.moduleKey);
-        const summary = caseSummaryOf(catalogQuery.data, scoresQuery.data, user?.role, station.moduleKey, viewCase);
+        const scoreModule = scoresData?.modules.find((item) => item.moduleKey === station.moduleKey);
+        const summary = caseSummaryOf(catalogQuery.data, scoresData, user?.role, station.moduleKey, viewCase);
         return {
           key: station.moduleKey,
           label: station.label,
@@ -457,7 +439,7 @@ export function TrainingHubPage() {
           mixed: scoreModule?.mixed === true,
         };
       }),
-    [catalogQuery.data, scoresQuery.data, user?.role, viewCase],
+    [catalogQuery.data, scoresData, user?.role, viewCase],
   );
   const currentModule = moduleRows.find((row) => row.key === moduleKey) ?? moduleRows[0];
   // 学生端：轮盘只生成教师对本班开放的模块；一个都没开放时退回全部，避免轮盘空着。
@@ -468,20 +450,20 @@ export function TrainingHubPage() {
     return open.length ? open : moduleRows;
   }, [moduleRows, user?.role]);
   const caseSummaries = useMemo(
-    () => ([1, 2, 3] as const).map((caseNo) => caseSummaryOf(catalogQuery.data, scoresQuery.data, user?.role, moduleKey, caseNo)),
-    [catalogQuery.data, scoresQuery.data, user?.role, moduleKey],
+    () => ([1, 2, 3] as const).map((caseNo) => caseSummaryOf(catalogQuery.data, scoresData, user?.role, moduleKey, caseNo)),
+    [catalogQuery.data, scoresData, user?.role, moduleKey],
   );
 
   /* ---------- 顶部指标：与成绩页同一口径 ---------- */
-  const overallScore = scoresQuery.data?.overall ?? 0;
-  const grade = scoresQuery.data?.grade ?? "—";
-  const composition = scoresQuery.data?.composition ?? { completion: 0, ability: 0 };
+  const overallScore = scoresData?.overall ?? 0;
+  const grade = scoresData?.grade ?? "—";
+  const composition = scoresData?.composition ?? { completion: 0, ability: 0 };
   // 完成节点与分母走成绩口径（同名同类型节点去重）；分母在成绩未加载时用目录里已去重的 totals。
   const countedModules = useMemo(
-    () => (scoresQuery.data?.modules ?? []).filter((item) => item.counted !== false),
-    [scoresQuery.data],
+    () => (scoresData?.modules ?? []).filter((item) => item.counted !== false),
+    [scoresData],
   );
-  const totalNodes = scoresQuery.data
+  const totalNodes = scoresData
     ? countedModules.reduce((sum, item) => sum + item.nodeCount, 0)
     : catalogQuery.data?.totals.nodes ?? 0;
   // 完成度与分母同口径：只算已启用模块里的可见项目。
@@ -492,40 +474,33 @@ export function TrainingHubPage() {
         .flatMap((item) => item.projects.filter((project) => project.visible !== false)),
     [catalogQuery.data],
   );
-  const doneNodes = scoresQuery.data
+  const doneNodes = scoresData
     ? countedModules.reduce((sum, item) => sum + item.doneNodes, 0)
     : scopedProjects.reduce((sum, project) => sum + project.doneNodes, 0);
   // 成绩未加载时目录里的办结数没有去重，和去重分母不是一个口径：指标卡的分子先显示「—」，
   // 不先亮出大数、成绩回来再跳成去重值。
-  const countedDoneNodes = scoresQuery.data ? doneNodes : null;
+  const countedDoneNodes = scoresData ? doneNodes : null;
   const totalProjects = catalogQuery.data?.totals.projects ?? 0;
   const doneProjects = useMemo(
     () => scopedProjects.filter((project) => project.nodeCount > 0 && project.doneNodes >= project.nodeCount).length,
     [scopedProjects],
   );
   // 没有任何办结记录时不显示「0 分 · 不合格」：区分未开始与已评定。
-  const started = doneNodes > 0 || (scoresQuery.data?.composition?.simulationRuns ?? 0) > 0;
+  const started = doneNodes > 0 || (scoresData?.composition?.simulationRuns ?? 0) > 0;
   // 与成绩页同一口径：没开始不显示等级，未达合格线显示「进行中」。
   const scoreState = !started ? "未开始" : overallScore >= 60 ? grade : "进行中";
   const rank = overallScore >= 85 ? "业务经理" : overallScore >= 60 ? "业务员" : "实习生";
 
   const refreshTraining = () => {
     void queryClient.invalidateQueries({ queryKey: ["training-catalog"] });
-    void queryClient.invalidateQueries({ queryKey: ["training-scores"] });
-    void queryClient.invalidateQueries({ queryKey: ["training-handoffs"] });
+    void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
   };
 
-  // 成绩 / 接力 / 课堂三个查询各自失败时不能静默显示「—」：列出哪一块没加载成功并给重新加载。
-  const failedParts = [
-    scoresQuery.isError ? "成绩" : "",
-    handoffsQuery.isError ? "岗位接力" : "",
-    classroomQuery.isError ? "课堂" : "",
-  ].filter(Boolean);
+  // 首屏聚合查询失败时不能静默显示「—」：写明哪一块没加载成功并给重新加载。
+  const failedParts = overviewQuery.isError ? ["成绩、岗位接力与课堂"] : [];
 
   const reloadFailed = () => {
-    void scoresQuery.refetch();
-    void handoffsQuery.refetch();
-    void classroomQuery.refetch();
+    void overviewQuery.refetch();
   };
 
   const decideHandoff = async (handoff: TrainingHandoff, action: "approve" | "reject") => {
@@ -780,14 +755,14 @@ export function TrainingHubPage() {
     : currentModule.caseScores.length === 3
       ? `得分 = 教学 ${currentModule.caseScores[0].score}×${currentModule.caseScores[0].weight}% + 练习 ${currentModule.caseScores[1].score}×${currentModule.caseScores[1].weight}% + 考试 ${currentModule.caseScores[2].score}×${currentModule.caseScores[2].weight}%`
       : "得分 = 已办结节点得分合计 ÷ 本模块去重节点数";
-  const scoreNote = scoresQuery.isPending
+  const scoreNote = overviewQuery.isPending
     ? "正在读取成绩…"
     : started
       ? `加权完成度 ${composition.completion}%${isStudent ? ` · 班级排名 ${rankText}` : ""}`
       : "未开始";
   // 加权完成度的口径只在真正显示它的时候挂提示，避免「正在读取 / 未开始」时给出无关说明。
   const scoreNoteTip =
-    scoresQuery.isPending || !started
+    overviewQuery.isPending || !started
       ? undefined
       : "加权完成度：各模块完成度按教师设定的模块权重加权，模块内按三次案例权重加权（混合套次按各项目实际套次）";
 
@@ -871,20 +846,23 @@ export function TrainingHubPage() {
           <div className="v9-tx">
             <div className="v9-lab">
               课程总评
-              {scoresQuery.isSuccess ? (
+              {overviewQuery.isSuccess ? (
                 <span className={clsx("v9-pill", !started ? "is-idle" : overallScore >= 60 ? "is-done" : "is-doing")}>{scoreState}</span>
               ) : null}
             </div>
-            <div className="v9-nt">
-              {user?.name ?? "实训学员"} · {user?.className ?? "未分班"} · 当前职位 {rank}
+            <div
+              className="v9-nt"
+              title={`${user?.name ?? "实训学员"} · ${user?.className ?? "未分班"} · 当前职位 ${rank}`}
+            >
+              {user?.className ?? "未分班"} · 当前职位 {rank}
             </div>
           </div>
           <div className="v9-val">
-            <b>{scoresQuery.isPending ? "…" : scoresQuery.isError ? "加载失败" : started ? overallScore : "—"}</b>
-            {scoresQuery.isSuccess && started ? <small>分</small> : null}
+            <b>{overviewQuery.isPending ? "…" : overviewQuery.isError ? "加载失败" : started ? overallScore : "—"}</b>
+            {overviewQuery.isSuccess && started ? <small>分</small> : null}
             <span title={scoreNoteTip}>
-              {scoresQuery.isError ? (
-                <button type="button" className="hb-inline" onClick={() => void scoresQuery.refetch()}>
+              {overviewQuery.isError ? (
+                <button type="button" className="hb-inline" onClick={() => void overviewQuery.refetch()}>
                   重新加载
                 </button>
               ) : (
@@ -902,7 +880,9 @@ export function TrainingHubPage() {
           </span>
           <div className="v9-tx">
             <div className="v9-lab">完成节点</div>
-            <div className="v9-nt">考试案例办结的节点不计入；按实际套次统计，同名同类型节点只计一次</div>
+            <div className="v9-nt" title="考试案例办结的节点不计入；按各项目实际套次统计，同名同类型节点只计一次">
+              同名同类型节点只计一次（按实际套次）
+            </div>
           </div>
           <div className="v9-val">
             <b>{countedDoneNodes ?? "—"}</b>
@@ -1035,7 +1015,6 @@ export function TrainingHubPage() {
               <i className="hb-dot is-green" aria-hidden="true" />
               <span>套次</span>
               <b>{caseLabel}</b>
-              <em>{caseSummaries[viewCase - 1]?.weight ?? 0}%</em>
             </li>
             <li className={clsx(hot.ring === "mods" && "is-hot")}>
               <i className="hb-dot" aria-hidden="true" />
@@ -1216,7 +1195,6 @@ export function TrainingHubPage() {
                       index={index}
                       doneNodes={doneOf(project, caseNo)}
                       score={scoreOf(project, caseNo)}
-                      tone={ROW_TONES[index % ROW_TONES.length]}
                       domainColor={domainColorOf(project.domain || "其他")}
                       frozen={frozen}
                       hot={hot.tab !== null && hot.tab !== ALL_DOMAIN && hot.tab === (project.domain || "其他")}

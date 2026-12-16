@@ -210,7 +210,7 @@ export function ReinforcePage() {
           <span className="rf-hd-note">
             按间隔重复安排复习：第 1 次隔天、第 2 次隔 3 天、第 3 次起隔 7 天；也可以换一个同技能点的变式节点练。
           </span>
-          <button type="button" className="v9-btn rf-export" onClick={exportPool} disabled={!items.length}>
+          <button type="button" className="v9-btn is-sm rf-export" onClick={exportPool} disabled={!items.length}>
             <Download />
             导出错题清单
           </button>

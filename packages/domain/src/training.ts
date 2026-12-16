@@ -90,6 +90,8 @@ export interface TrainingNodeSpec {
   type: string;
   role: string;
   document: string;
+  /** 单据票面说明（原型表单下方的「说明：…」），没有则为空串。 */
+  note: string;
   rules: string[];
   fields: TrainingFieldSpec[];
   /** 本节点承载的技能点（与掌握度、强化池同源）。 */

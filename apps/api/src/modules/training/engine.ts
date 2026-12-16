@@ -67,8 +67,8 @@ interface LegacyContext {
   ) => { key: string; label: string; got: string; want: string; ok: boolean; reason: string };
   initRT: (project: LegacyProject, rt: Record<string, unknown>) => Record<string, unknown>;
   PROJECTS: LegacyProject[];
-  /** 单据字典：节点类型代码 → 正式单据名称等。 */
-  docs?: Record<string, { title?: string }>;
+  /** 单据字典：节点类型代码 → 正式单据名称与票面说明等。 */
+  docs?: Record<string, { title?: string; note?: string }>;
   quiz?: Record<string, LegacyQuizQuestion[]>;
   exam?: Record<string, LegacyQuizQuestion[]>;
   /** 网点授权员账号（旧引擎数据层里的 AUTH 常量）。 */
@@ -141,7 +141,7 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
 
   const bank = (context as unknown as {
     __BANK__: LegacyContext & {
-      DOCS?: Record<string, { title?: string }>;
+      DOCS?: Record<string, { title?: string; note?: string }>;
       QUIZ?: Record<string, LegacyQuizQuestion[]>;
       EXAM?: Record<string, LegacyQuizQuestion[]>;
       AUTH?: { u: string; p: string } | null;
@@ -321,6 +321,8 @@ export function publicSpec(
     type: spec.type,
     role: spec.r ?? "",
     document,
+    // 单据票面说明来自单据字典的 note（如「销户前须确认账户余额为零…」），学生填单时对照。
+    note: context.docs?.[spec.d ?? ""]?.note ?? "",
     rules: spec.rules ?? [],
     fields: (spec.fields ?? []).map(toPublicField),
   };
@@ -408,6 +410,51 @@ export function materialsOf(
   return [...groups.values()].sort(
     (left, right) => Number(left.source === COUNTERPARTY_GROUP) - Number(right.source === COUNTERPARTY_GROUP),
   );
+}
+
+/**
+ * 案例情景里的全套资料：把同一案例（项目 + 套次）下所有节点的客户资料、凭证、要素等合并展示，
+ * 学生从完整信息里自行查找本节点需要的内容；只有标签与取值都相同的行才去重，避免把不同客户的信息并掉。
+ */
+export function caseMaterialsOf(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  rt: Record<string, unknown>,
+  forms: Array<Record<string, string>> = [],
+  caseNo = 1,
+): TrainingMaterialGroup[] {
+  const context = loadContext(moduleKey);
+  const baseProject = context.projects.find((item) => item.id === projectId);
+  if (!baseProject) return [];
+  const groups = new Map<string, TrainingMaterialGroup>();
+  for (let index = 0; index < baseProject.nodes.length; index += 1) {
+    let nodeMaterials: TrainingMaterialGroup[] = [];
+    try {
+      nodeMaterials = materialsOf(moduleKey, projectId, index, rt, forms[index] ?? {}, caseNo);
+    } catch {
+      nodeMaterials = [];
+    }
+    for (const group of nodeMaterials) {
+      const target = groups.get(group.source) ?? { source: group.source, items: [] };
+      for (const item of group.items) {
+        const same = target.items.find((entry) => entry.label === item.label && entry.value === item.value);
+        if (same) continue;
+        const blank = target.items.find((entry) => entry.label === item.label && !entry.value);
+        if (blank) {
+          blank.value = item.value;
+          continue;
+        }
+        // 同名不同值（多客户项目里常见）：保留两行并紧挨着排，学生结合本节点主体判断该用哪一条。
+        const lastSame = target.items.map((entry) => entry.label).lastIndexOf(item.label);
+        if (lastSame >= 0) target.items.splice(lastSame + 1, 0, { ...item });
+        else target.items.push({ ...item });
+      }
+      groups.set(group.source, target);
+    }
+  }
+  // 客户档案类分组在前，其余分组按节点顺序首次出现排列（对方当事人分组已在单节点内排到客户资料之后）。
+  const isCustomerFile = (source: string) => CUSTOMER_FILE_GROUP.test(source);
+  return [...groups.values()].sort((left, right) => Number(isCustomerFile(right.source)) - Number(isCustomerFile(left.source)));
 }
 
 /** 资料里明确写明「这位客户」的栏位。 */

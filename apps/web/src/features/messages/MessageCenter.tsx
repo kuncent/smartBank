@@ -71,11 +71,23 @@ export function MessageCenter() {
 
   const teacher = user?.role === "teacher" || user?.role === "admin";
 
+  // 消息与目录都不占首屏：先让页面把成绩与课堂渲染出来，稍后再拉；点开面板时立刻放行。
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (armed) return;
+    if (open) {
+      setArmed(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setArmed(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [armed, open]);
+
   // 目录用于两件事：教师选跳转目标；学生端判断消息里的目标是否仍然有效（失效就不给链接）。
   const catalogQuery = useQuery({
     queryKey: ["training-catalog"],
     queryFn: () => apiRequest<TrainingCatalog>("/api/training/catalog"),
-    enabled: Boolean(user),
+    enabled: Boolean(user) && (armed || open),
     staleTime: 5 * 60_000,
   });
   const targetModules = catalogQuery.data?.modules ?? [];
@@ -92,9 +104,10 @@ export function MessageCenter() {
 
   // 教师可能带多个班：班级下拉给出被授权的班级，学生固定在自己班级。
   const classesQuery = useQuery({
-    queryKey: ["messages-classes"],
+    // 与外壳的「班级人数」共用同一个查询键，同一个接口不再各拉一次。
+    queryKey: ["shell-classes"],
     queryFn: () => apiRequest<{ classes: TeacherClass[] }>("/api/teacher/training/classes"),
-    enabled: Boolean(user) && teacher,
+    enabled: Boolean(user) && (armed || open) && teacher,
     staleTime: 5 * 60_000,
   });
 
@@ -110,7 +123,7 @@ export function MessageCenter() {
     queryFn: () =>
       apiRequest<MessagesPayload>(`/api/messages${activeClassId ? `?classId=${activeClassId}` : ""}`),
     // 教师端班级列表就绪前 activeClassId 会是账号上的 0：此时不发请求，否则每次进页面都会先撞一次 403。
-    enabled: Boolean(user) && activeClassId !== undefined && activeClassId > 0,
+    enabled: Boolean(user) && (armed || open) && activeClassId !== undefined && activeClassId > 0,
     // 面板打开时刷新更勤：课堂上教师发完消息，学生端要尽快看到。
     refetchInterval: open ? 15_000 : 60_000,
   });

@@ -327,15 +327,14 @@ export function TeacherClassroomPage() {
         ]}
       />
       <TeacherHead
-        eyebrow="CLASSROOM · 课堂控制"
         title="课堂控制"
         description="按上课流程走：开始上课 → 冻结 / 恢复 → 下课；随时广播提示、注入事件，并查看本班掌握度与仿真营业日结算。"
         actions={
           <>
-            <button type="button" className="v9-btn" onClick={() => setGuideOpen(true)}>
+            <button type="button" className="v9-btn is-sm" onClick={() => setGuideOpen(true)}>
               <MousePointerClick /> 操作引导
             </button>
-            <button type="button" className="v9-btn" onClick={refreshAll}>
+            <button type="button" className="v9-btn is-sm" onClick={refreshAll}>
               <RefreshCw /> 刷新数据
             </button>
             {refreshedAt ? <small className="tc-refreshed">已刷新 {refreshedAt} · 数据每 10 秒自动更新</small> : null}

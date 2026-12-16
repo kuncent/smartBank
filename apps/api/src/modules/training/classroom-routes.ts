@@ -23,7 +23,7 @@ import { IdentityRepository } from "../../infrastructure/repositories/identity-r
 import { findProject, maskReasonText, nodeSkillIndex, type NodeSkillEntry } from "./engine";
 import { TrainingRepository, type NodeAggregate } from "./repository";
 import { appendAudit } from "./audit";
-import { QUIZ_PASS_LINE } from "./routes";
+import { buildScores, buildTrainingHandoffs, buildTrainingRank, QUIZ_PASS_LINE } from "./routes";
 import { guardTeacherClass } from "./teacher-scope";
 
 /* ---------- 技能点、证据与课堂控制 ---------- */
@@ -379,6 +379,21 @@ export async function classroomRoutes(
     if (classId === undefined) return { classroom: null };
     const classroom = repository.classroom(classId) ?? createClassroomState(classId);
     return { classroom: classroomForStudent(classroom, userKeyOf(request)) };
+  });
+
+  /** 首屏聚合：成绩、排名、接力单、课堂控制一次取回，外壳与实训中心/实训页/成绩复盘共用一份缓存。 */
+  app.get("/api/training/overview", async (request) => {
+    const classId = request.user?.classId;
+    const classroom =
+      classId === undefined
+        ? null
+        : classroomForStudent(repository.classroom(classId) ?? createClassroomState(classId), userKeyOf(request));
+    return {
+      scores: buildScores(repository, userKeyOf(request), request.user),
+      rank: buildTrainingRank(repository, request, identity),
+      handoffs: buildTrainingHandoffs(repository, request, identity),
+      classroom,
+    };
   });
 
   /** 学生消费掉注入事件后调用，避免重复触发；消费记录按人记，同班其他人仍会收到这条事件。 */

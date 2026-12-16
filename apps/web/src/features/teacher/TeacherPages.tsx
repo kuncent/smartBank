@@ -628,18 +628,17 @@ export function TeacherPage() {
     <div className="teacher-page">
       <TeacherCrumbs items={[{ label: "工作台", to: "/teacher" }, { label: "教学总览" }]} />
       <TeacherHead
-        eyebrow="TEACHER COMMAND CENTER"
         title="实训教学总览"
         description="实时掌握全班实训进度、节点得分与岗位接力情况，精准开展教学干预。"
         actions={
           <>
-            <button type="button" className="v9-btn" onClick={() => void refetch()}>
+            <button type="button" className="v9-btn is-sm" onClick={() => void refetch()}>
               <RefreshCw />
               刷新
             </button>
             <button
               type="button"
-              className="v9-btn"
+              className="v9-btn is-sm"
               onClick={() => exportStudents(students, data.classes.map((item) => item.name))}
               // 与成绩单 / 日志导出一致：0 行时不可点，避免导出只有表头的空表。
               disabled={students.length === 0}
@@ -648,7 +647,7 @@ export function TeacherPage() {
               <ArrowDownToLine />
               导出学情
             </button>
-            <button type="button" className="v9-btn is-primary" onClick={() => navigate("/teacher/training")}>
+            <button type="button" className="v9-btn is-sm is-primary" onClick={() => navigate("/teacher/training")}>
               <ClipboardList />
               调整实训设置
             </button>
@@ -1116,18 +1115,17 @@ export function TeacherStudentsPage() {
       </div>
       <TeacherCrumbs items={crumbs} />
       <TeacherHead
-        eyebrow="LEARNING ANALYTICS"
         title="班级学情"
         description="从实训进度、节点得分、提交与提示使用四个维度识别学习状态，实施精准教学。"
         actions={
           <>
-            <button type="button" className="v9-btn" onClick={() => void refetch()}>
+            <button type="button" className="v9-btn is-sm" onClick={() => void refetch()}>
               <RefreshCw />
               刷新
             </button>
             <button
               type="button"
-              className="v9-btn"
+              className="v9-btn is-sm"
               onClick={() => exportStudents(students, exportClassNames, exportFilterNote)}
               // 与成绩单 / 日志导出一致：筛选到 0 人时不可点，避免导出只有表头的空表。
               disabled={students.length === 0}
@@ -1609,16 +1607,15 @@ export function TeacherReviewPage() {
     <div className="teacher-page">
       <TeacherCrumbs items={[{ label: "工作台", to: "/teacher" }, { label: "评价复盘" }]} />
       <TeacherHead
-        eyebrow="TEACHING INTERVENTION"
         title="评价复盘"
         description="把实训数据转成教学洞察：谁需要干预、错在哪里、下一步怎么练。"
         actions={
           <>
-            <button type="button" className="v9-btn" onClick={() => void refetch()}>
+            <button type="button" className="v9-btn is-sm" onClick={() => void refetch()}>
               <RefreshCw />
               刷新
             </button>
-            <button type="button" className="v9-btn is-primary" onClick={exportReport}>
+            <button type="button" className="v9-btn is-sm is-primary" onClick={exportReport}>
               <FileCheck2 />
               生成班级复盘报告
             </button>
@@ -1785,9 +1782,9 @@ export function TeacherReviewPage() {
               />
             )}
           </section>
-          <section className="v9-card is-dark t9-advice">
+          <section className="v9-card t9-advice">
             <div className="v9-hd">
-              <div className="v9-tile is-solid is-purple">
+              <div className="v9-tile is-purple">
                 <BookOpenCheck />
               </div>
               <b>讲评建议</b>
@@ -1804,7 +1801,7 @@ export function TeacherReviewPage() {
                 description="本班还没有高频驳回字段；出现共性差错后，这里会给出讲评建议。"
               />
             )}
-            <button type="button" className="v9-btn" onClick={() => navigate("/teacher/training")}>
+            <button type="button" className="v9-btn is-sm" onClick={() => navigate("/teacher/training")}>
               调整案例与开放范围
               <ArrowRight />
             </button>

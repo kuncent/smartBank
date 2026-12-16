@@ -707,8 +707,10 @@ describe("training business flow and scoring", () => {
     // 布置范围按「模块 + 节点名称 + 单据类型」去重：办结 1 个节点即计入，能力分取已办结节点的平均分。
     expect(counterScore?.doneNodes).toBe(1);
     expect(counterScore?.ability).toBe(100);
-    expect(counterScore?.completion).toBe(Math.round((1 / (counterScore?.nodeCount ?? 1)) * 100));
-    expect(counterScore?.score).toBe(Math.round(((counterScore?.ability ?? 0) * (counterScore?.completion ?? 0)) / 100));
+    // 成绩字段保留 1 位小数：不再逐层取整，1/107 的完成度与得分均为 0.9。
+    const round1 = (value: number) => Math.round(value * 10) / 10;
+    expect(counterScore?.completion).toBe(round1((1 / (counterScore?.nodeCount ?? 1)) * 100));
+    expect(counterScore?.score).toBe(round1(((counterScore?.ability ?? 0) * (counterScore?.completion ?? 0)) / 100));
     expect(counterScore?.counted).toBe(true);
     const project = scores.projects.find((item) => item.moduleKey === "counter" && item.projectId === 1);
     // 项目得分 = 100 ÷ 项目节点 4 = 25，未办结节点按 0 计入分母。
@@ -782,7 +784,7 @@ describe("training business flow and scoring", () => {
       payload: { classId: 101, settings },
     });
 
-    // 第 1 套完成前 3 个节点：案例分 3，按 50% 权重贡献 2 分。
+    // 第 1 套完成前 3 个节点：案例分 2.8（300/107 保留 1 位小数），按 50% 权重贡献 1.4 分。
     const pickRoleFor = async (nodeIndex: number, caseNo: number) => {
       const spec = await app.inject({
         method: "GET",
@@ -805,14 +807,14 @@ describe("training business flow and scoring", () => {
     let scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     let counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.caseScores?.map((item) => [item.caseNo, item.score, item.weight])).toEqual([
-      [1, 3, 50],
+      [1, 2.8, 50],
       [2, 0, 50],
       [3, 0, 0],
     ]);
-    expect(counter?.score).toBe(2);
+    expect(counter?.score).toBe(1.4);
     expect(counter?.mixed).toBe(false);
 
-    // 第 2 套同样完成前 3 个节点：两套各贡献 3×50%，模块分回到 3。
+    // 第 2 套同样完成前 3 个节点：两套各贡献 2.8×50%，模块分回到 2.8。
     for (const nodeIndex of [0, 1, 2]) {
       await pickRoleFor(nodeIndex, 2);
       const step = await completeNode(headers, "counter", 1, nodeIndex, 2);
@@ -820,8 +822,8 @@ describe("training business flow and scoring", () => {
     }
     scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     counter = scores.modules.find((item) => item.moduleKey === "counter");
-    expect(counter?.caseScores?.map((item) => item.score)).toEqual([3, 3, 0]);
-    expect(counter?.score).toBe(3);
+    expect(counter?.caseScores?.map((item) => item.score)).toEqual([2.8, 2.8, 0]);
+    expect(counter?.score).toBe(2.8);
 
     // 项目单独指定套次 → 混合态，三次权重不参与，按实际套次（第 2 套）汇总。
     settings.modules.counter.projects["1"] = { visible: true, operable: true, caseNo: 2 };
@@ -835,7 +837,7 @@ describe("training business flow and scoring", () => {
     counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.mixed).toBe(true);
     expect(counter?.caseScores).toBeUndefined();
-    expect(counter?.score).toBe(3);
+    expect(counter?.score).toBe(2.8);
   });
 
   it("混合态按各项目实际套次汇总：项目锁定套次后，默认套次的进度不再计入模块分", async () => {
@@ -1765,7 +1767,7 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     expect(after.attempts[fieldKey]).toBe(1);
   });
 
-  it("returns only verdicts on the first quiz submission and rotates questions on redo", async () => {
+  it("returns correct answers and explanations on quiz submission and rotates questions on redo", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
@@ -1789,10 +1791,14 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     });
     const firstBody = first.json() as { questions: Array<{ correct: number; explanation: string; tag: string }> };
     for (const question of firstBody.questions) {
-      expect(question.correct).toBe(-1);
-      expect(question.explanation).toBe("");
+      expect(question.correct).toBeGreaterThanOrEqual(0);
+      expect(question.explanation.length).toBeGreaterThan(0);
     }
     expect(firstBody.questions.some((question) => question.tag.length > 0)).toBe(true);
+
+    // 提交后的复看接口同样直接给出正确答案与解析。
+    const afterFirst = await specOf(headers, "counter", 1, 0);
+    expect(afterFirst.quizResult?.every((question) => question.correct >= 0 && question.explanation.length > 0)).toBe(true);
 
     const redo = await app.inject({
       method: "POST",

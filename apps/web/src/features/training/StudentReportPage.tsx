@@ -18,15 +18,15 @@ import {
   RotateCcw,
   Trophy,
 } from "lucide-react";
-import type { TrainingCatalog, TrainingProgressView, TrainingTeachingNote } from "@smartbank/domain";
+import type { TrainingCatalog, TrainingTeachingNote } from "@smartbank/domain";
 import { resolveTrainingTarget, trainingTargetHref } from "@smartbank/domain";
 import { V9Shell, type V9NavItem } from "../../components/V9Shell";
 import { apiRequest, downloadCsv, exportFileName, formatTime } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { useTrainingOverview } from "./use-training-overview";
 import "./reinforce.css";
 import "./report.css";
 
-const fetchScores = () => apiRequest<TrainingProgressView>("/api/training/scores");
 const fetchNotes = () => apiRequest<{ notes: TrainingTeachingNote[] }>("/api/training/notes");
 const fetchCatalog = () => apiRequest<TrainingCatalog>("/api/training/catalog");
 
@@ -61,21 +61,16 @@ const PROJECT_FILTERS: Array<{ key: ProjectFilter; label: string }> = [
 export function StudentReportPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const scoresQuery = useQuery({ queryKey: ["training-scores"], queryFn: fetchScores, staleTime: 60_000 });
+  // 成绩与班级排名来自首屏聚合数据，与外壳右上胶囊共用同一份缓存。
+  const overviewQuery = useTrainingOverview();
   const notesQuery = useQuery({ queryKey: ["training-notes"], queryFn: fetchNotes });
   // 目录用来兜底校验教师给的目标：项目或节点不存在时退回纯文本，不给死链。
   const catalogQuery = useQuery({ queryKey: ["training-catalog"], queryFn: fetchCatalog, staleTime: 5 * 60_000 });
-  // 班级排名：与外壳右上胶囊共用同一个查询键，两处不会各拉一次。
-  const rankQuery = useQuery({
-    queryKey: ["shell-rank"],
-    queryFn: () => apiRequest<{ rank: number | null; classSize: number }>("/api/training/rank"),
-    staleTime: 60_000,
-  });
   // 项目筛选与模块折叠：折叠只记用户手动点过的模块，其余按「有进度就展开」走。
   const [filter, setFilter] = useState<ProjectFilter>("all");
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
 
-  const scores = scoresQuery.data ?? null;
+  const scores = overviewQuery.data?.scores ?? null;
   const composition = scores?.composition ?? null;
   const modules = scores?.modules ?? [];
   const notes = notesQuery.data?.notes ?? [];
@@ -91,11 +86,11 @@ export function StudentReportPage() {
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "请稍后重试");
 
   // 班级排名：名次 / 班级总人数；接口没回来前只给「—」，不拿假数字占位。
-  const rankData = rankQuery.data;
+  const rankData = overviewQuery.data?.rank;
   const rankText = rankData ? `${rankData.rank ?? "—"}/${rankData.classSize}` : "—";
-  const rankNote = rankQuery.isPending
+  const rankNote = overviewQuery.isPending
     ? "正在读取班级排名…"
-    : rankQuery.isError
+    : overviewQuery.isError
       ? "班级排名读取失败，请稍后重试"
       : rankData?.rank == null
         ? "还没有成绩，暂不参与排名"
@@ -218,7 +213,7 @@ export function StudentReportPage() {
           </span>
           <button
             type="button"
-            className="v9-btn rf-export"
+            className="v9-btn is-sm rf-export"
             onClick={exportScores}
             disabled={!scores || (!started && !modules.length)}
           >
@@ -226,16 +221,16 @@ export function StudentReportPage() {
             导出成绩单
           </button>
         </div>
-        {scoresQuery.isPending ? (
+        {overviewQuery.isPending ? (
           <p className="rf-empty" role="status" aria-live="polite">
             正在读取成绩…
           </p>
-        ) : scoresQuery.isError ? (
+        ) : overviewQuery.isError ? (
           <>
             <p className="rf-empty is-error" role="alert">
-              成绩加载失败：{reasonOf(scoresQuery.error)}
+              成绩加载失败：{reasonOf(overviewQuery.error)}
             </p>
-            <button type="button" className="v9-btn is-sm rf-retry" onClick={() => void scoresQuery.refetch()}>
+            <button type="button" className="v9-btn is-sm rf-retry" onClick={() => void overviewQuery.refetch()}>
               重新加载
             </button>
           </>
@@ -349,16 +344,16 @@ export function StudentReportPage() {
           <b id="sr-modules">模块与项目</b>
           <span className="rf-hd-note">同名同类型节点只算一次：办结任一实例即计入；模块分按三次案例权重加权后计入课程总评。</span>
         </div>
-        {scoresQuery.isPending ? (
+        {overviewQuery.isPending ? (
           <p className="rf-empty" role="status" aria-live="polite">
             正在读取模块成绩…
           </p>
-        ) : scoresQuery.isError ? (
+        ) : overviewQuery.isError ? (
           <>
             <p className="rf-empty is-error" role="alert">
-              模块成绩加载失败：{reasonOf(scoresQuery.error)}
+              模块成绩加载失败：{reasonOf(overviewQuery.error)}
             </p>
-            <button type="button" className="v9-btn is-sm rf-retry" onClick={() => void scoresQuery.refetch()}>
+            <button type="button" className="v9-btn is-sm rf-retry" onClick={() => void overviewQuery.refetch()}>
               重新加载
             </button>
           </>
@@ -428,15 +423,38 @@ export function StudentReportPage() {
                           {module.knowledge}%
                         </small>
                         {module.caseScores?.length ? (
-                          <small className="sr-module-note">
-                            三次案例：
-                            {module.caseScores
-                              .map(
-                                (item) =>
-                                  `${caseLabel(item.caseNo)} ${scoreText(item.doneNodes, item.score)} 分（权重 ${item.weight}%）`,
-                              )
-                              .join(" · ")}
-                          </small>
+                          <div className="sr-cases" aria-label="三次案例完成情况">
+                            {module.caseScores.map((item) => {
+                              const startedCase = item.doneNodes > 0;
+                              const finishedCase = item.nodeCount > 0 && item.doneNodes >= item.nodeCount;
+                              return (
+                                <div
+                                  key={item.caseNo}
+                                  className={`sr-case ${finishedCase ? "is-done" : startedCase ? "is-doing" : ""}`}
+                                >
+                                  <div className="sr-case-head">
+                                    <b>{caseLabel(item.caseNo)}案例</b>
+                                    <span className="sr-case-weight">权重 {item.weight}%</span>
+                                    <span className="sr-case-state">
+                                      {finishedCase ? "已全部办结" : startedCase ? "进行中" : "未开始"}
+                                    </span>
+                                  </div>
+                                  <div className="sr-case-info">
+                                    <span className="sr-case-score">
+                                      {scoreText(item.doneNodes, item.score)}
+                                      <small>分</small>
+                                    </span>
+                                    <span className="sr-case-prog">
+                                      已办结 {ratioText(item.doneNodes, item.nodeCount)} 节点 · 完成度 {item.completion}%
+                                    </span>
+                                  </div>
+                                  <span className="v9-bar" aria-hidden="true">
+                                    <i style={{ "--w": `${item.completion}%` } as CSSProperties} />
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : module.mixed ? (
                           <small className="sr-module-note">混合态 · 三次权重不参与，模块分按各项目实际套次汇总</small>
                         ) : null}
@@ -455,16 +473,23 @@ export function StudentReportPage() {
                                       已办结 {ratioText(project.doneNodes, project.nodeCount)} 节点 · 得分{" "}
                                       {scoreText(project.doneNodes, project.score)}
                                     </small>
-                                    {project.caseScores?.some((item) => item.doneNodes > 0) ? (
-                                      <small>
-                                        三次案例：
-                                        {project.caseScores
-                                          .map(
-                                            (item) =>
-                                              `第 ${item.caseNo} 次 ${ratioText(item.doneNodes, project.nodeCount)} · ${scoreText(item.doneNodes, item.score)} 分`,
-                                          )
-                                          .join(" · ")}
-                                      </small>
+                                    {project.caseScores?.length ? (
+                                      <span className="sr-pcases" aria-label="三次案例进度">
+                                        {project.caseScores.map((item) => {
+                                          const startedCase = item.doneNodes > 0;
+                                          const finishedCase =
+                                            project.nodeCount > 0 && item.doneNodes >= project.nodeCount;
+                                          return (
+                                            <span
+                                              key={item.caseNo}
+                                              className={`sr-pcase ${finishedCase ? "is-done" : startedCase ? "is-doing" : ""}`}
+                                            >
+                                              {caseLabel(item.caseNo)} {ratioText(item.doneNodes, project.nodeCount)} ·{" "}
+                                              {scoreText(item.doneNodes, item.score)} 分
+                                            </span>
+                                          );
+                                        })}
+                                      </span>
                                     ) : null}
                                   </div>
                                   <div className="sr-project-side">

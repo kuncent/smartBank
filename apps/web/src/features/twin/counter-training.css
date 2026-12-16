@@ -247,7 +247,7 @@
   transform: translateY(-3px);
   background: #fff;
   border-color: rgba(79, 163, 224, 0.45);
-  box-shadow: 0 12px 24px -18px rgba(10, 74, 120, 0.4);
+  box-shadow: var(--v9-shadow-row);
 }
 
 .ct-row.is-doing {
@@ -330,7 +330,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 11px;
-  background: #e8f1f9;
+  background: #edf3f8;
   color: var(--v9-ink-2);
   font-size: 12px;
   font-weight: 600;
@@ -389,7 +389,7 @@
 }
 
 .ct-score span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--v9-ink-3);
 }
 

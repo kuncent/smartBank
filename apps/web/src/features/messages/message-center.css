@@ -3,7 +3,7 @@
 .mc-root {
   position: relative;
   min-width: 0;
-  height: 64px;
+  height: 56px;
   display: flex;
 }
 

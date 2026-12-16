@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useProgress } from "@react-three/drei";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, CircleAlert, Clock, HeartHandshake, MonitorPlay, Pause, Play, ShieldAlert } from "lucide-react";
-import type { TrainingCatalog, TrainingHandoff, TrainingProgressView, TrainingProjectSpec } from "@smartbank/domain";
+import type { TrainingCatalog, TrainingHandoff, TrainingProjectSpec } from "@smartbank/domain";
 import {
   cameraPresets,
   qualityProfiles,
@@ -24,7 +24,8 @@ function cameraAction(action: CameraAction) {
 import { useAuth } from "../../lib/auth";
 import { readLoginToken, stripLoginTokenFromLocation } from "../../lib/login-token";
 import { apiRequest, ApiError } from "../../lib/api";
-import { ackInjection, discardSimulationRun, fetchClassroom, fetchSimulationRun, saveSimulationRun } from "../training/lesson-api";
+import { ackInjection, discardSimulationRun, fetchSimulationRun, saveSimulationRun } from "../training/lesson-api";
+import { trainingOverviewKey, useTrainingOverview } from "../training/use-training-overview";
 import { GateLoginCard } from "../auth/GateLoginCard";
 import { RolePickerDialog } from "../training/RolePickerDialog";
 import { TheaterHud } from "./TheaterHud";
@@ -177,29 +178,13 @@ export function TwinShowcasePage() {
     // 目录体量大（实测 121 KB）：切路由不该重拉，靠 invalidateQueries 失效即可。
     staleTime: 5 * 60_000,
   });
-  const scoresQuery = useQuery({
-    queryKey: ["training-scores"],
-    queryFn: () => apiRequest<TrainingProgressView>("/api/training/scores"),
-    enabled: authed,
-    staleTime: 60_000,
-  });
-  const handoffsQuery = useQuery({
-    queryKey: ["training-handoffs"],
-    queryFn: () => apiRequest<{ handoffs: TrainingHandoff[]; currentRole: string }>("/api/training/handoffs"),
-    enabled: authed,
-    refetchInterval: 20_000,
-  });
-  const pendingHandoffs = handoffsQuery.data?.handoffs ?? [];
-  const currentRole = handoffsQuery.data?.currentRole ?? "";
-
-  // 课堂控制：教师冻结、广播与注入事件都从这里轮询。
-  const classroomQuery = useQuery({
-    queryKey: ["training-classroom"],
-    queryFn: fetchClassroom,
-    enabled: authed,
-    refetchInterval: 15_000,
-  });
-  const classroom = classroomQuery.data?.classroom ?? null;
+  // 成绩、接力单与课堂控制统一走首屏聚合缓存：与实训中心/实训页/成绩复盘同一份键，
+  // 孪生大厅里的确认与结算也会同步失效这份缓存，不再出现两套缓存各说各话。
+  const overviewQuery = useTrainingOverview(authed, 15_000);
+  const scoresData = overviewQuery.data?.scores;
+  const pendingHandoffs = overviewQuery.data?.handoffs.handoffs ?? [];
+  const currentRole = overviewQuery.data?.handoffs.currentRole ?? "";
+  const classroom = overviewQuery.data?.classroom ?? null;
   const consumedInjections = useRef<Set<string>>(new Set());
   const seenBroadcast = useRef("");
   const myHandoffs = useMemo(
@@ -209,8 +194,7 @@ export function TwinShowcasePage() {
 
   const refreshTraining = () => {
     void queryClient.invalidateQueries({ queryKey: ["training-catalog"] });
-    void queryClient.invalidateQueries({ queryKey: ["training-scores"] });
-    void queryClient.invalidateQueries({ queryKey: ["training-handoffs"] });
+    void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
   };
 
   // 工位状态：把真实实训进度映射到 3D 工位牌、信标与各工位电脑屏幕。
@@ -269,19 +253,19 @@ export function TwinShowcasePage() {
       }),
     [catalogQuery.data],
   );
-  const overallScore = scoresQuery.data?.overall ?? 0;
+  const overallScore = scoresData?.overall ?? 0;
   // 与实训中心同一口径：成绩里的布置范围（同名节点去重），成绩未加载时退回目录节点数。
   const countedModules = useMemo(
-    () => (scoresQuery.data?.modules ?? []).filter((item) => item.counted !== false),
-    [scoresQuery.data],
+    () => (scoresData?.modules ?? []).filter((item) => item.counted !== false),
+    [scoresData],
   );
-  const totalNodes = scoresQuery.data
+  const totalNodes = scoresData
     ? countedModules.reduce((sum, item) => sum + item.nodeCount, 0)
     : (catalogQuery.data?.totals.nodes ?? 0);
   // 完成度与分母同口径：只算已启用模块里的可见项目。
   const doneNodes = useMemo(
     () =>
-      scoresQuery.data
+      scoresData
         ? countedModules.reduce((sum, item) => sum + item.doneNodes, 0)
         : (catalogQuery.data?.modules ?? [])
             .filter((module) => module.enabled !== false)
@@ -290,7 +274,7 @@ export function TwinShowcasePage() {
                 sum + module.projects.filter((project) => project.visible !== false).reduce((inner, project) => inner + project.doneNodes, 0),
               0,
             ),
-    [scoresQuery.data, countedModules, catalogQuery.data],
+    [scoresData, countedModules, catalogQuery.data],
   );
 
   // 按实测帧率逐级降档：连续两次低于 24 FPS 才动作，避免预热帧误判。
@@ -707,7 +691,7 @@ export function TwinShowcasePage() {
         .then((saved) => {
           if (saved?.run?.id) runIdRef.current = saved.run.id;
           if (!finished) return;
-          void queryClient.invalidateQueries({ queryKey: ["training-scores"] });
+          void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
           void queryClient.invalidateQueries({ queryKey: ["training-simulation-run"] });
         })
         .catch((error) => {
@@ -800,7 +784,7 @@ export function TwinShowcasePage() {
       if (consumedInjections.current.has(item.id)) return;
       consumedInjections.current.add(item.id);
       injectEvent(item.kind, item.title, item.detail);
-      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: ["training-classroom"] }));
+      void ackInjection(item.id).then(() => queryClient.invalidateQueries({ queryKey: trainingOverviewKey }));
     });
   }, [classroom?.injections, injectEvent, queryClient]);
 
@@ -1141,7 +1125,7 @@ export function TwinShowcasePage() {
           running={simulation.running}
           speed={simulation.speed}
           mode={simulation.mode}
-          examRuns={scoresQuery.data?.composition?.examRuns ?? 0}
+          examRuns={scoresData?.composition?.examRuns ?? 0}
           roles={simulation.roles}
           role={simulation.role}
           events={simulation.events}

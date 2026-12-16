@@ -730,32 +730,36 @@ body .student-profile-hero > span:first-child {
   margin-top: 10px;
 }
 
+/* 讲评建议：与全站一致的浅色卡片，淡紫底做区分，不再用深色块打破整页配色。 */
+.teacher-page .t9-advice {
+  background: linear-gradient(180deg, #f8f5ff 0%, #fff 68%);
+}
+
 .t9-advice p {
   margin: 10px 0 14px;
   font-size: 13px;
   line-height: 1.75;
-  color: rgba(255, 255, 255, 0.86);
+  color: var(--v9-ink-2);
 }
 
-/* 深色建议卡里的空态：图标与文案换成浅色，不能沿用白底卡片上的深色字。 */
 .teacher-page .t9-advice .empty-state {
   min-height: 0;
   padding: 10px 0 6px;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--v9-ink-3);
 }
 
 .teacher-page .t9-advice .empty-icon {
-  color: #9fe8ff;
-  background: rgba(255, 255, 255, 0.14);
+  color: var(--v9-teal-3);
+  background: #e6f3fd;
 }
 
 .teacher-page .t9-advice .empty-state h3 {
-  color: #fff;
+  color: var(--ink);
 }
 
 .teacher-page .t9-advice .empty-state p {
   margin: 6px 0 0;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--v9-ink-3);
 }
 
 /* ---------- 判分明细（学生抽屉与复盘弹窗共用，挂在 body 上） ---------- */

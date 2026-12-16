@@ -118,11 +118,12 @@
 .cp-case {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
   min-width: 0;
-  /* 三张套次卡同样收紧：下面还有三栏实训内容要显示。 */
-  padding: 8px 16px 9px;
+  /* 两张信息行（标题行 + 说明/进度行），进度条贴底边不占行高：下面还有三栏实训内容要显示。 */
+  padding: 6px 16px 12px;
   border: 1.5px solid #cfe4f7;
   border-radius: 18px;
   background: #fff;
@@ -176,6 +177,7 @@
 }
 
 .cp-casehead {
+  flex: 0 0 100%;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -183,7 +185,7 @@
 }
 
 .cp-casehead b {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.02em;
 }
@@ -191,7 +193,7 @@
 .cp-caseweight {
   flex: none;
   font-family: var(--v9-num);
-  font-size: 13px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 600;
   white-space: nowrap;
@@ -203,10 +205,10 @@
 }
 
 .cp-caserule {
+  flex: 1 1 80px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -214,20 +216,9 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v9-ink-3);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cp-caserule i {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 9px;
-  background: #eaf4fd;
-  color: var(--brand);
   font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
+  line-height: 17px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -235,17 +226,14 @@
   color: rgba(255, 255, 255, 0.88);
 }
 
-.cp-case.is-active .cp-caserule i {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
-}
-
 .cp-caseprog {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: var(--v9-ink-3);
   font-size: 12px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
@@ -253,11 +241,15 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
+/* 细进度条贴卡片底边，不占内容行高，两张信息行之外不再多出一行。 */
 .cp-casebar {
-  flex: 1;
-  height: 5px;
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 5px;
+  height: 3px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 2px;
   background: #e3edf6;
 }
 
@@ -339,20 +331,20 @@
 .cp-steps {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
 }
 
-/* 每张票等高（72px）、三列定宽：序号 44 / 名称自适应 / 徽标 84，名称最多两行；
+/* 每张票等高（56px）、三列定宽：序号 32 / 名称自适应 / 徽标 80，名称单行截断不换行；
    悬停只换描边不位移，尺寸与间距不随状态和文案长短变化。 */
 .cp-step {
   position: relative;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 84px;
+  grid-template-columns: 32px minmax(0, 1fr) 80px;
   align-items: stretch;
-  height: 72px;
+  height: 56px;
   border: 1px solid var(--v9-line-2);
   border-radius: 14px;
   background: #fff;
@@ -374,14 +366,14 @@
   outline-offset: 1px;
 }
 
-/* 票与票之间的轨道：对齐序号色块的中线。 */
+/* 票与票之间的轨道：对齐序号色块的中线，高度与间距一致。 */
 .cp-step:not(:last-child)::after {
   content: "";
   position: absolute;
-  left: 21px;
+  left: 15px;
   top: 100%;
   width: 2px;
-  height: 8px;
+  height: 6px;
   background: #dbe6f0;
 }
 
@@ -407,19 +399,18 @@
   justify-content: center;
   gap: 1px;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 6px;
 }
 
 .cp-step b {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  display: block;
   overflow: hidden;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
-  /* 窄栏里折成两行时两行字数均衡，不留孤字。 */
-  text-wrap: balance;
+  /* 名称不换行：窄栏里超出就省略号截断，完整名称悬停看 title。 */
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .cp-step small {
@@ -441,8 +432,8 @@
   display: inline-flex;
   align-items: center;
   height: 22px;
-  margin-right: 10px;
-  padding: 0 8px;
+  margin-right: 8px;
+  padding: 0 6px;
   border-radius: 11px;
   background: #edf3f8;
   color: var(--v9-ink-3);
@@ -504,6 +495,11 @@
 /* ---------- 柜面终端顶栏：左岗位工牌 · 中网点铭牌 · 右受理状态 ----------
    三段是同一套「铭牌」：等高 48px、同圆角 14px、同一内边距节奏（左 6 / 右 14），
    都是「图标位 + 上说明 11px/500 + 下主体 14px/700」；工牌深色为视觉重心，铭牌浅色，状态在右。 */
+/* 岗位卡收成两行：第一行岗位 / 网点 / 状态牌，第二行终端信息条（交易码、币种、日期、时间已见于单据要素条，不重复）。 */
+.cp-content .cp-post {
+  padding: 10px 14px;
+}
+
 .cp-post-t1 {
   display: flex;
   align-items: center;
@@ -516,10 +512,10 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   max-width: 100%;
-  height: 48px;
-  padding: 0 14px 0 6px;
+  height: 40px;
+  padding: 0 12px 0 5px;
   border-radius: 14px;
   background: linear-gradient(155deg, #102b46, #081a2c);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -529,8 +525,8 @@
 /* 头像只是装饰：不接收指针事件，浏览器自带的「图片下载」悬浮按钮就不会冒出来。 */
 .cp-rolechip img {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: #12283c;
   object-fit: cover;
@@ -578,9 +574,9 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
-  height: 48px;
-  padding: 0 14px 0 6px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px 0 5px;
   border-radius: 14px;
   background: #f3f8fd;
   box-shadow: inset 0 0 0 1px var(--v9-line-2);
@@ -588,8 +584,8 @@
 
 .cp-post-bank .v9-tile {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: #fff;
   color: var(--accent);
@@ -597,8 +593,8 @@
 }
 
 .cp-post-bank .v9-tile svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .cp-post-bank > div {
@@ -643,12 +639,12 @@
 .cp-post-t1 .v9-pill {
   flex: none;
   justify-content: center;
-  height: 48px;
-  min-width: 84px;
+  height: 40px;
+  min-width: 76px;
   margin-left: auto;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: 14px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
 }
@@ -665,7 +661,7 @@
 .cp-post-meta {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 12px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
   border-radius: 14px;
@@ -679,7 +675,7 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  padding: 7px 12px 8px;
+  padding: 5px 10px 6px;
   border-right: 1px solid var(--v9-line-2);
   border-bottom: 1px solid var(--v9-line-2);
 }
@@ -1175,8 +1171,34 @@
   background: #fff;
 }
 
+/* 单据说明：字段区下方、条码上方的办理提示（原型表单底部的「说明：…」）。 */
+.cp-voucher-note {
+  margin: 10px 0 0;
+  padding: 7px 10px;
+  border: 1px dashed rgba(46, 143, 214, 0.32);
+  border-radius: 8px;
+  background: #f5f9fe;
+  color: var(--v9-ink-3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.cp-voucher-note b {
+  color: var(--v9-ink-2);
+  font-weight: 700;
+}
+
 .cp-frow.is-full {
   grid-column: 1 / -1;
+}
+
+/* 授权回显两格：始终独占一行放在字段区末尾，横向仍按两列对齐其他字段格。 */
+.cp-authcells {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--cp-form-line);
 }
 
 .cp-flabel {
@@ -1190,7 +1212,8 @@
   background: var(--cp-form-label);
 }
 
-.cp-flabel label {
+.cp-flabel label,
+.cp-flabel-txt {
   color: var(--v9-ink-2);
   font-size: 13px;
   font-weight: 600;
@@ -1270,6 +1293,28 @@
 .cp-fvalue select:disabled {
   color: var(--muted-2);
   cursor: not-allowed;
+}
+
+/* 授权回显的纯文字值：与输入框同高同字号，像单据上打印好的授权记录。 */
+.cp-ftext {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 11px;
+  overflow: hidden;
+  color: var(--v9-ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-ftext.is-empty {
+  color: var(--v9-ink-4);
+  font-weight: 400;
 }
 
 .cp-fieldtools {
@@ -1851,6 +1896,24 @@
   color: var(--v9-ink-2);
 }
 
+.cp-quizx p {
+  margin: 0;
+}
+
+.cp-quizx p + p {
+  margin-top: 2px;
+}
+
+/* 答错时的「正确答案」行：绿色加粗，与下方错误解析分开，一眼能看到正解。 */
+.cp-quizx .cp-quizans {
+  color: #1d7a58;
+  font-weight: 600;
+}
+
+.cp-quizx .cp-quizans b {
+  color: var(--success);
+}
+
 .cp-quizitem.is-ok .cp-quizx {
   background: #f2fbf6;
   color: #1d7a58;
@@ -2405,6 +2468,122 @@
   font-size: 14px;
 }
 
+/* ---------- 加载骨架：接口回来前先撑起标题、套次条与三栏，避免整页空白 ---------- */
+
+.cp-skel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.cp-skel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 18px;
+}
+
+.cp-skel-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cp-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.cp-skel-card.is-tall {
+  flex: 1;
+}
+
+.cp-skel-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.cp-skel-bar,
+.cp-skel-block {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(10, 111, 179, 0.08);
+}
+
+.cp-skel-bar::after,
+.cp-skel-block::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+  transform: translateX(-100%);
+  animation: cp-skel-shine 1.4s ease-in-out infinite;
+}
+
+.cp-skel-bar {
+  height: 14px;
+}
+
+.cp-skel-bar.is-sm {
+  height: 10px;
+}
+
+.cp-skel-bar.is-w24 {
+  width: 24%;
+}
+
+.cp-skel-bar.is-w36 {
+  width: 36%;
+}
+
+.cp-skel-bar.is-w40 {
+  width: 40%;
+}
+
+.cp-skel-bar.is-w46 {
+  width: 46%;
+}
+
+.cp-skel-block.is-case {
+  height: 64px;
+  border-radius: 14px;
+}
+
+.cp-skel-block.is-step {
+  height: 52px;
+  border-radius: 12px;
+}
+
+.cp-skel-block.is-line {
+  height: 16px;
+}
+
+.cp-skel-block.is-field {
+  height: 38px;
+  border-radius: 10px;
+}
+
+@keyframes cp-skel-shine {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-skel-bar::after,
+  .cp-skel-block::after {
+    animation: none;
+  }
+}
+
 .cp-gate {
   display: grid;
   flex: 1;
@@ -2620,6 +2799,7 @@
 
   .cp-case {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 10px;
     padding: 3px 10px;
@@ -2635,7 +2815,7 @@
     font-size: 14px;
   }
 
-  /* 提示 / 重置徽标整条收起：与标题条并排后套次卡变窄，放不下这一行 */
+  /* 说明文字整条收起：与标题条并排后套次卡变窄，只留名称、权重与进度 */
   .cp-caserule {
     display: none;
   }
@@ -2652,9 +2832,12 @@
     text-overflow: ellipsis;
   }
 
+  /* 单行模式下进度条回到行内：与进度文字并排，卡片高度不再增加。 */
   .cp-casebar {
+    position: static;
     flex: 1 1 40px;
     min-width: 40px;
+    height: 5px;
   }
 
   /* 三栏：列间距与列内间距收紧 */
@@ -2951,6 +3134,7 @@
 
   .cp-case {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
     padding: 4px 10px;
@@ -2983,8 +3167,10 @@
   }
 
   .cp-casebar {
+    position: static;
     flex: 1 1 40px;
     min-width: 40px;
+    height: 5px;
   }
 
   .cp-col {

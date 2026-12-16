@@ -8,7 +8,8 @@ import { Modal } from "./ui";
 import { apiRequest } from "../lib/api";
 import { writeTwinMode } from "../features/twin/mode";
 import { MessageCenter } from "../features/messages/MessageCenter";
-import type { TrainingProgressView } from "@smartbank/domain";
+import { useTrainingOverview } from "../features/training/use-training-overview";
+import { prefetchRoute } from "../lib/route-prefetch";
 import "../styles/v9.css";
 import "../styles/v9-overlays.css";
 
@@ -79,6 +80,8 @@ function ActionPill({ pill, className }: { pill: V9ActionPill; className?: strin
       type="button"
       className={clsx("v9-statpill is-act", className)}
       onClick={go}
+      onMouseEnter={() => prefetchRoute(pill.to)}
+      onFocus={() => prefetchRoute(pill.to)}
       aria-label={pill.ariaLabel ?? `${pill.title}${pill.sub ? `：${pill.sub}` : ""}`}
     >
       <span className="v9-ic">{pill.icon}</span>
@@ -181,21 +184,12 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
     navigate("/twin");
   };
 
-  // 右上信息胶囊的成绩摘要：外壳自己取，用自己的 queryKey，不和页面已有的查询打架。
-  const scoresQuery = useQuery({
-    queryKey: ["shell-scores"],
-    queryFn: () => apiRequest<TrainingProgressView>("/api/training/scores"),
-    enabled: !compact && actsAsStudent,
-    staleTime: 60_000,
-  });
+  // 右上信息胶囊的成绩摘要：与实训中心、实训页、成绩复盘共用同一份首屏聚合数据，不再各取一次。
+  const overviewQuery = useTrainingOverview(!compact && Boolean(user) && actsAsStudent);
+  const scores = overviewQuery.data?.scores;
   // 班级排名：名次 / 班级总人数，同分并列；还没有任何成绩时不给出名次。教师不参与排名，接口也不给教师算名次。
-  const rankQuery = useQuery({
-    queryKey: ["shell-rank"],
-    queryFn: () => apiRequest<{ rank: number | null; classSize: number }>("/api/training/rank"),
-    enabled: !compact && isStudent,
-    staleTime: 60_000,
-  });
-  const rankText = isStudent ? (rankQuery.data ? `${rankQuery.data.rank ?? "—"}/${rankQuery.data.classSize}` : "—") : "不计入";
+  const rankData = overviewQuery.data?.rank;
+  const rankText = isStudent ? (rankData ? `${rankData.rank ?? "—"}/${rankData.classSize}` : "—") : "不计入";
   const classesQuery = useQuery({
     queryKey: ["shell-classes"],
     queryFn: () => apiRequest<{ totals?: { classes: number; students: number } }>("/api/teacher/training/classes"),
@@ -210,8 +204,8 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
   const [confirmOut, setConfirmOut] = useState(false);
 
   const roleLabel = user?.role === "teacher" ? "教师" : user?.role === "admin" ? "管理员" : "学生";
-  // 接口没回来时显示「—」，不拿假数字占位。
-  const scoreText = (value: number | undefined) => (typeof value === "number" ? String(Math.round(value)) : "—");
+  // 接口没回来时显示「—」，不拿假数字占位；服务端已按 1 位小数保留精度，这里不再二次取整抹掉 0.3 这类小数。
+  const scoreText = (value: number | undefined) => (typeof value === "number" ? String(value) : "—");
   const totals = classesQuery.data?.totals;
   const meLine = isStudent
     ? (user?.className ?? "未分班")
@@ -221,7 +215,7 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
   // 胶囊第二行只放短句，完整口径放在悬停提示里：教师是特殊学生账号，成绩与人数都不计入班级。
   const meHint = !isStudent && actsAsStudent ? "教师 · 特殊学生账号（不计入班级成绩与人数）" : meLine;
   const meTitle = actsAsStudent
-    ? `${user?.name ?? "未登录"} · ${meHint} · 课程总评 ${scoreText(scoresQuery.data?.overall)} · 班级排名 ${rankText}`
+    ? `${user?.name ?? "未登录"} · ${meHint} · 课程总评 ${scoreText(scores?.overall)} · 班级排名 ${rankText}`
     : `${user?.name ?? "未登录"} · ${meLine}`;
 
   return (
@@ -280,6 +274,8 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
                     className={clsx(index === activeIndex && "is-active")}
                     aria-current={index === activeIndex ? "page" : undefined}
                     title={item.to === TWIN_PATH ? (user?.role === "admin" ? "返回孪生银行网点" : "进入孪生银行网点") : undefined}
+                    onMouseEnter={() => prefetchRoute(item.to)}
+                    onFocus={() => prefetchRoute(item.to)}
                     onClick={() => {
                       // 孪生银行网点不是普通跳转：学生端与教师账号要记下模式并询问新手引导。
                       if (item.to === TWIN_PATH) enterTwin();
@@ -300,7 +296,14 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
                   <LogOut />
                 </button>
                 {/* 个人信息胶囊：头像首字 + 姓名 / 班级 + 成绩摘要，点进去看成绩。 */}
-                <button type="button" className="v9-me" onClick={() => navigate(actsAsStudent ? "/training/report" : "/teacher")} title={meTitle}>
+                <button
+                  type="button"
+                  className="v9-me"
+                  onMouseEnter={() => prefetchRoute(actsAsStudent ? "/training/report" : "/teacher")}
+                  onFocus={() => prefetchRoute(actsAsStudent ? "/training/report" : "/teacher")}
+                  onClick={() => navigate(actsAsStudent ? "/training/report" : "/teacher")}
+                  title={meTitle}
+                >
                   <span className="v9-avatar" aria-hidden="true">
                     {user?.name?.slice(0, 1) ?? "银"}
                   </span>
@@ -312,7 +315,7 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
                     <span className="v9-me-score">
                       <span>
                         <small>课程总评</small>
-                        <b>{scoreText(scoresQuery.data?.overall)}</b>
+                        <b>{scoreText(scores?.overall)}</b>
                       </span>
                       <span>
                         <small>班级排名</small>

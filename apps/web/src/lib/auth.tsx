@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Session } from "@smartbank/domain";
 import { apiRequest } from "./api";
 import { clearTwinMode } from "../features/twin/mode";
@@ -20,6 +21,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(() => {
     const raw = localStorage.getItem("smartbank_session");
     if (!raw) return null;
@@ -30,6 +32,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   });
   const [loading, setLoading] = useState(false);
+
+  /**
+   * 切换账号必须整块清空查询缓存：多数查询键（成绩、目录、班级、消息）只按业务维度划分，
+   * 不按账号划分；共有机房换人登录时，残留的新鲜缓存会把上一个账号的成绩/进度/消息带给下一个人。
+   */
+  const resetAccountCache = useCallback(() => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(() => ({
     user: session?.user ?? null,
@@ -43,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.setItem("smartbank_session", JSON.stringify(next));
         // 每次登录都重新选模式：上一次登录留下的选择不带进这一次。
         clearTwinMode();
+        resetAccountCache();
         setSession(next);
       } finally {
         setLoading(false);
@@ -53,9 +65,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem("smartbank_token");
       localStorage.removeItem("smartbank_session");
       clearTwinMode();
+      resetAccountCache();
       setSession(null);
     },
-  }), [loading, session]);
+  }), [loading, session, resetAccountCache]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

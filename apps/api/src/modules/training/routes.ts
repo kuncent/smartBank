@@ -55,6 +55,7 @@ import { IdentityRepository } from "../../infrastructure/repositories/identity-r
 import {
   answerKeyOf,
   authAccountsOf,
+  caseMaterialsOf,
   evaluateNode,
   evaluateQuiz,
   findProject,
@@ -377,8 +378,8 @@ function maskRecords(
 }
 
 /**
- * 随堂检验判分明细脱敏：首交只回正误与考点；
- * 同一题第 2 次作答（或教师讲评）才下发正确答案与解析；考试案例与仅正误档位永不下发。
+ * 随堂检验判分明细：提交后即下发正确答案与解析（错题给出解析），
+ * 仅「仅正误」档位与考试案例不下发正确答案和解析；教师讲评始终完整返回。
  */
 function maskQuizResult<T extends { correct: number; explanation: string; attempts: number }>(
   questions: T[],
@@ -386,7 +387,7 @@ function maskQuizResult<T extends { correct: number; explanation: string; attemp
 ): T[] {
   if (options.teacher) return questions;
   const never = options.caseNo === 3 || options.feedback === "verdict";
-  return questions.map((item) => (!never && item.attempts >= 2 ? item : { ...item, correct: -1, explanation: "" }));
+  return never ? questions.map((item) => ({ ...item, correct: -1, explanation: "" })) : questions;
 }
 
 /** 随堂检验办结门槛：已提交；非考试案例还要求正确率 ≥ 60%。 */
@@ -972,12 +973,18 @@ function moduleSnapshotOf(
     doneNodes,
     nodeCount,
     scoreSum,
-    score: nodeCount ? Math.round(scoreSum / nodeCount) : 0,
-    completion: nodeCount ? Math.round((doneNodes / nodeCount) * 100) : 0,
-    ability: doneNodes ? Math.round(scoreSum / doneNodes) : 0,
+    // 中间量保留精度，只在最终输出时取一位小数：逐层四舍五入会把 1/107 的完成度在乘上案例/模块权重后抹成 0。
+    score: nodeCount ? scoreSum / nodeCount : 0,
+    completion: nodeCount ? (doneNodes / nodeCount) * 100 : 0,
+    ability: doneNodes ? scoreSum / doneNodes : 0,
     quizRight,
     quizTotal,
   };
+}
+
+/** 成绩字段统一保留 1 位小数，避免小数逐层取整丢失进度。 */
+function round1(value: number) {
+  return Math.round(value * 10) / 10;
 }
 
 /** 教师总览按学生循环时复用字段标签，避免同一节点反复解析规格。 */
@@ -999,7 +1006,7 @@ function fieldLabelsOf(moduleKey: TrainingModuleKey, projectId: number, nodeInde
  * - 模块分 = 能力分（已办结节点平均分）× 完成度（已办结去重节点 ÷ 布置去重节点）；
  * - 仿真得分只取考核日结算的最高分；没有证据的分量不计入，按有效占比归一化。
  */
-function buildScores(
+export function buildScores(
   repository: TrainingRepository,
   userKey: string,
   user: FastifyRequest["user"] | null,
@@ -1083,9 +1090,9 @@ function buildScores(
       nodes,
     );
     let caseScores: TrainingCaseScore[] | undefined;
-    let score = current.score;
-    let completion = current.completion;
-    let ability = current.ability;
+    let score = round1(current.score);
+    let completion = round1(current.completion);
+    let ability = round1(current.ability);
     let knowledge = current.quizTotal ? Math.round((current.quizRight / current.quizTotal) * 100) : 0;
 
     if (!mixed) {
@@ -1095,9 +1102,9 @@ function buildScores(
         return {
           caseNo,
           weight: moduleSetting.caseWeights[caseNo - 1] ?? 0,
-          score: snapshot.score,
-          completion: snapshot.completion,
-          ability: snapshot.ability,
+          score: round1(snapshot.score),
+          completion: round1(snapshot.completion),
+          ability: round1(snapshot.ability),
           knowledge: snapshot.quizTotal ? Math.round((snapshot.quizRight / snapshot.quizTotal) * 100) : 0,
           doneNodes: snapshot.doneNodes,
           nodeCount: snapshot.nodeCount,
@@ -1105,11 +1112,11 @@ function buildScores(
       });
       const weightSum = caseScores.reduce((sum, item) => sum + item.weight, 0);
       const weighted = (pick: (item: TrainingCaseScore) => number) =>
-        weightSum ? Math.round(caseScores!.reduce((sum, item) => sum + pick(item) * item.weight, 0) / weightSum) : 0;
-      score = weighted((item) => item.score);
-      completion = weighted((item) => item.completion);
-      ability = weighted((item) => item.ability);
-      knowledge = weighted((item) => item.knowledge);
+        weightSum ? caseScores!.reduce((sum, item) => sum + pick(item) * item.weight, 0) / weightSum : 0;
+      score = round1(weighted((item) => item.score));
+      completion = round1(weighted((item) => item.completion));
+      ability = round1(weighted((item) => item.ability));
+      knowledge = Math.round(weighted((item) => item.knowledge));
     }
 
     const hasEvidence = caseScores
@@ -1138,17 +1145,15 @@ function buildScores(
   const weightSum = evidencedModules.reduce((sum, module) => sum + (settings.moduleWeights[module.moduleKey] ?? 0), 0);
   const weightedModule = (pick: (module: TrainingModuleScore) => number) =>
     weightSum
-      ? Math.round(
-          evidencedModules.reduce(
-            (sum, module) => sum + pick(module) * (settings.moduleWeights[module.moduleKey] ?? 0),
-            0,
-          ) / weightSum,
-        )
+      ? evidencedModules.reduce(
+          (sum, module) => sum + pick(module) * (settings.moduleWeights[module.moduleKey] ?? 0),
+          0,
+        ) / weightSum
       : 0;
-  const teaching = weightedModule((module) => module.score);
-  const teachingCompletion = weightedModule((module) => module.completion);
-  const teachingAbility = weightedModule((module) => module.ability);
-  const teachingKnowledge = weightedModule((module) => module.knowledge);
+  const teaching = round1(weightedModule((module) => module.score));
+  const teachingCompletion = round1(weightedModule((module) => module.completion));
+  const teachingAbility = round1(weightedModule((module) => module.ability));
+  const teachingKnowledge = Math.round(weightedModule((module) => module.knowledge));
   // 仿真得分：只取考核日结算的最高四维总评；练习日不计成绩。
   const runs = repository.runsOfUser(userKey).filter((run) => Boolean(run.finishedAt));
   const examRuns = runs.filter((run) => run.mode === "exam");
@@ -1159,7 +1164,7 @@ function buildScores(
   const effectiveSimulationWeight = examRuns.length ? simulationWeight : 0;
   const effectiveTotal = effectiveTeachingWeight + effectiveSimulationWeight;
   const overall = effectiveTotal
-    ? Math.round((teaching * effectiveTeachingWeight + simulation * effectiveSimulationWeight) / effectiveTotal)
+    ? round1((teaching * effectiveTeachingWeight + simulation * effectiveSimulationWeight) / effectiveTotal)
     : 0;
 
   return {
@@ -1288,6 +1293,83 @@ function reuseSourceOf(
   return best;
 }
 
+/** 待确认的岗位接力单：学生看本人与同班同学，教师只看自己管辖的班级（另加本人）。 */
+export function buildTrainingHandoffs(
+  repository: TrainingRepository,
+  request: FastifyRequest,
+  identity: IdentityRepository,
+) {
+  const actorKey = userKeyOf(request);
+  const user = request.user;
+  const isTeacherActor = user?.role === "teacher" || user?.role === "admin";
+  const handoffMode: TrainingHandoffMode = settingsForClass(repository, user?.classId ?? undefined).handoffMode;
+  const list = isTeacherActor
+    ? repository.pendingHandoffs({}).filter((item) => item.userKey === actorKey || identity.canManageClass(user, Number(item.classId)))
+    : handoffMode === "peer"
+      ? repository.pendingHandoffs({ userKey: actorKey, classId: user?.classId ?? undefined })
+      : repository.pendingHandoffs({ userKey: actorKey });
+  return { handoffs: list, currentRole: currentRoleOf(repository, actorKey), handoffMode };
+}
+
+interface ClassScoreEntry {
+  overall: number;
+  scored: boolean;
+}
+
+/**
+ * 班级成绩看板缓存：总览每 15 秒轮询一次，若每个学生的每次轮询都遍历全班重算成绩，
+ * 一个班一轮就是 O(班级人数²) 次 buildScores。按「写版本号 + 班级名册」缓存看板，
+ * 同一版本内一个班只算一遍，任何写入（提交、设置、仿真结算等）都会让版本号自增立即失效。
+ */
+const classScoreBoards = new WeakMap<
+  TrainingRepository,
+  Map<number, { version: number; roster: string; entries: Map<string, ClassScoreEntry> }>
+>();
+
+function classScoreBoardOf(repository: TrainingRepository, identity: IdentityRepository, classId: number) {
+  const classmates = identity.listStudentsByClass(classId);
+  const roster = classmates.map((account) => account.userId).join("|");
+  const version = repository.writeVersion;
+  let boards = classScoreBoards.get(repository);
+  if (!boards) {
+    boards = new Map();
+    classScoreBoards.set(repository, boards);
+  }
+  const cached = boards.get(classId);
+  if (cached && cached.version === version && cached.roster === roster) return { classmates, entries: cached.entries };
+  const entries = new Map<string, ClassScoreEntry>();
+  for (const account of classmates) {
+    const view = buildScores(repository, account.userId, null, classId);
+    entries.set(account.userId, { overall: view.overall, scored: hasScoreEvidence(view) });
+  }
+  boards.set(classId, { version, roster, entries });
+  return { classmates, entries };
+}
+
+/** 学生端：本人在本班的总评名次与班级人数（同分并列；还没有任何成绩证据的学生不参与排名）。 */
+export function buildTrainingRank(
+  repository: TrainingRepository,
+  request: FastifyRequest,
+  identity: IdentityRepository,
+) {
+  const user = request.user;
+  const classId = user?.classId;
+  if (!user || user.role !== "student" || classId === undefined || classId === null) return { rank: null as number | null, classSize: 0 };
+  const { classmates, entries } = classScoreBoardOf(repository, identity, classId);
+  const mine = entries.get(user.id) ?? (() => {
+    const view = buildScores(repository, userKeyOf(request), user);
+    return { overall: view.overall, scored: hasScoreEvidence(view) };
+  })();
+  if (!mine.scored) return { rank: null as number | null, classSize: classmates.length };
+  let rank = 1;
+  for (const account of classmates) {
+    if (account.userId === user.id) continue;
+    const other = entries.get(account.userId);
+    if (other?.scored && other.overall > mine.overall) rank += 1;
+  }
+  return { rank: rank as number | null, classSize: classmates.length };
+}
+
 export async function trainingRoutes(
   app: FastifyInstance,
   repository = new TrainingRepository(),
@@ -1324,7 +1406,16 @@ export async function trainingRoutes(
     // 未开始的项目也要展示「本笔记账数据」的初始值，否则首节点引用预置数据（如客户号）时无从作答。
     const rt = (record?.rt ?? initialRuntime(moduleKey, id, caseNo)) as Record<string, unknown>;
     const form = node?.form ?? {};
-    const materials: TrainingMaterialGroup[] = materialsOf(moduleKey, id, nodeIndex, rt, form, caseNo);
+    // 右侧「案例情景」展示同一案例下所有节点的资料，学生按本节点需要从中查找；
+    // 客户签名仍按当前节点资料判定，避免多客户项目里认错签署人。
+    const nodeMaterials: TrainingMaterialGroup[] = materialsOf(moduleKey, id, nodeIndex, rt, form, caseNo);
+    const materials: TrainingMaterialGroup[] = caseMaterialsOf(
+      moduleKey,
+      id,
+      rt,
+      (record?.nodes ?? []).map((item) => item?.form ?? {}),
+      caseNo,
+    );
     spec.skills = nodeSkillsOf(moduleKey, id, nodeIndex, caseNo, project.name, rt, form);
     // 字段填写要点里也会夹带本案答案（如「本案为 000000008」）：学生端按句删除，删光则不给提示。
     if (access.gated) {
@@ -1389,7 +1480,7 @@ export async function trainingRoutes(
       nodes: buildNodeOutlines(repository, userKey, moduleKey, id, caseNo, project.nodes, record, project.name),
       node: spec,
       materials,
-      customerName: customerOf(moduleKey, id, nodeIndex, caseNo, materials),
+      customerName: customerOf(moduleKey, id, nodeIndex, caseNo, nodeMaterials),
       form,
       hints: Object.keys(node?.hints ?? {}),
       attempts: node?.attempts ?? {},
@@ -2182,28 +2273,7 @@ export async function trainingRoutes(
   });
 
   /** 待确认的岗位接力单：学生看本人与同班同学，教师只看自己管辖的班级（另加本人）。 */
-  app.get("/api/training/handoffs", async (request) => {
-    const actorKey = userKeyOf(request);
-    const user = request.user;
-    const isTeacher = user?.role === "teacher" || user?.role === "admin";
-    const handoffMode = settingsForClass(repository, user?.classId ?? undefined).handoffMode;
-    // 只有「同学接力」模式才把全班的待确认单给学生看；默认的换岗模式只看自己的，
-    // 否则顶栏「待接力 N 单」会把同学的业务也算进来。
-    // 教师必须按所辖班级收口：不能看到、更不能处理别班学生的接力单。
-    const list = isTeacher
-      ? repository
-          .pendingHandoffs({})
-          .filter((item) => item.userKey === actorKey || identity.canManageClass(user, Number(item.classId)))
-      : handoffMode === "peer"
-        ? repository.pendingHandoffs({ userKey: actorKey, classId: user?.classId ?? undefined })
-        : repository.pendingHandoffs({ userKey: actorKey });
-    return {
-      handoffs: list,
-      // 学生当前岗位与本班接力模式：供 3D 场景显示岗位身份并决定「换岗接手」是否可用。
-      currentRole: currentRoleOf(repository, actorKey),
-      handoffMode,
-    };
-  });
+  app.get("/api/training/handoffs", async (request) => buildTrainingHandoffs(repository, request, identity));
 
   app.post("/api/training/handoff", async (request, reply) => {
     const parsed = trainingHandoffSchema.safeParse(request.body);
@@ -2337,22 +2407,7 @@ export async function trainingRoutes(
   app.get("/api/training/scores", async (request) => buildScores(repository, userKeyOf(request), request.user));
 
   /** 学生端：本人在本班的总评名次与班级人数（同分并列；还没有任何成绩证据的学生不参与排名）。 */
-  app.get("/api/training/rank", async (request) => {
-    const user = request.user;
-    const classId = user?.classId;
-    if (!user || user.role !== "student" || classId === undefined || classId === null) return { rank: null, classSize: 0 };
-    const classmates = identity.listStudentsByClass(classId);
-    // 「有成绩」与成绩单、班级均分同一判定（hasScoreEvidence）：只做了非默认套次或有考核日结算也算有成绩。
-    const mine = buildScores(repository, userKeyOf(request), user);
-    if (!hasScoreEvidence(mine)) return { rank: null, classSize: classmates.length };
-    let rank = 1;
-    for (const account of classmates) {
-      if (account.userId === user.id) continue;
-      const other = buildScores(repository, account.userId, null, classId);
-      if (hasScoreEvidence(other) && other.overall > mine.overall) rank += 1;
-    }
-    return { rank, classSize: classmates.length };
-  });
+  app.get("/api/training/rank", async (request) => buildTrainingRank(repository, request, identity));
 
   /** 学生端：教师发给我的反馈与辅导任务。 */
   app.get("/api/training/notes", async (request) => {

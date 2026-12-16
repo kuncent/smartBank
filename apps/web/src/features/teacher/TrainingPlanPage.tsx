@@ -286,7 +286,8 @@ export function TeacherTrainingPlanPage() {
   const showNotice = (text: string, tone: "success" | "error" = "success") => pushToast({ tone, text });
 
   const classesQuery = useQuery({
-    queryKey: ["tp-classes"],
+    // 与外壳、消息中心的班级列表共用同一个查询键，同一个接口不再各拉一次。
+    queryKey: ["shell-classes"],
     queryFn: () => apiRequest<{ classes: TeacherClassInfo[] }>("/api/teacher/training/classes"),
   });
 
@@ -918,7 +919,6 @@ export function TeacherTrainingPlanPage() {
         ]}
       />
       <TeacherHead
-        eyebrow="TRAINING SETTINGS · 实训设置与权限"
         title="实训设置"
         description="选中班级 → 勾选项目 → 设置开放权限与案例，修改即时保存并下发到学生端。"
         actions={
