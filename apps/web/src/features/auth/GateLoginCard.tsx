@@ -86,12 +86,12 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
           {mode === "password" ? (
             <>
               <label className="gate-field">
-                <span>学号 / 工号</span>
+                <span>智云账号（学号 / 工号）</span>
                 <input
                   value={username}
                   maxLength={40}
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="请输入学号或工号"
+                  placeholder="请输入智云账号（学号或工号）"
                   autoComplete="username"
                 />
               </label>
@@ -130,7 +130,7 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
             }}
           >
             <KeyRound size={13} />
-            {mode === "password" ? "使用智云 SSO Token 登录" : "改回学号 / 工号密码登录"}
+            {mode === "password" ? "使用智云 SSO Token 登录" : "改回智云账号密码登录"}
           </button>
 
           {notice && !error ? <div className="gate-notice">{notice}</div> : null}
@@ -143,7 +143,7 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
 
         <p className="gate-note">
           <ShieldCheck size={14} />
-          账号由学校统一发放，如无法登录请联系指导教师。
+          登录由智云平台统一认证，账号由学校统一发放；如无法登录请联系指导教师。
         </p>
       </div>
 

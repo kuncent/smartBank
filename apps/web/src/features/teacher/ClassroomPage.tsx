@@ -125,7 +125,7 @@ export function TeacherClassroomPage() {
     queries: classes.map((item) => ({
       queryKey: ["tc-classroom", item.id],
       queryFn: () => fetchTeacherClassroom(item.id),
-      refetchInterval: 15_000,
+      refetchInterval: 5_000,
     })),
   });
   const classroomEntry = classroomQueries.find((_, index) => classes[index]?.id === classId);
@@ -230,11 +230,11 @@ export function TeacherClassroomPage() {
   const sendBroadcast = () => {
     const message = broadcast.trim();
     if (!message) return;
-    runControl({ action: "broadcast", message }, "广播已发送，学生端实时可见。", () => setBroadcast(""));
+    runControl({ action: "broadcast", message }, "广播已发送，学生端约 5 秒内同步可见。", () => setBroadcast(""));
   };
 
   const injectEvent = (kind: string, title: string) =>
-    runControl({ action: "inject", kind }, `已注入事件「${title}」，学生端事件流实时可见。`);
+    runControl({ action: "inject", kind }, `已注入事件「${title}」，学生端事件流约 5 秒内同步可见。`);
 
   const startClass = () => runControl({ action: "start" }, "已开始上课，学生端会提示本节课进行中。");
 
@@ -632,7 +632,7 @@ export function TeacherClassroomPage() {
           </div>
           <b>课堂控制</b>
         </div>
-        <p className="tc-desc">冻结会暂停学生端的营业时钟；下课只结束本节课，学生仍可自主练习。广播与注入事件会实时出现在学生端事件流。</p>
+        <p className="tc-desc">冻结会暂停学生端的营业时钟；下课只结束本节课，学生仍可自主练习。广播与注入事件会在约 5 秒内同步到学生端事件流。</p>
 
         <div className="tc-control">
           <div className="tc-control-state">

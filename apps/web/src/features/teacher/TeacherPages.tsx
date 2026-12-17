@@ -607,12 +607,16 @@ export function TeacherPage() {
   const { summary, students } = data;
   const issues = commonIssues(students);
   const attentionCount = students.filter(needsAttention).length;
-  const chartData = students.slice(0, 8).map((student) => ({
-    id: student.id,
-    name: student.name.slice(-2),
-    score: student.avgNodeScore,
-    progress: student.progress,
-  }));
+  // 对比图固定取完成度最高的前 8 名（同完成度按节点平均分降序），并明确说明取样口径。
+  const chartData = [...students]
+    .sort((a, b) => b.progress - a.progress || b.avgNodeScore - a.avgNodeScore)
+    .slice(0, 8)
+    .map((student) => ({
+      id: student.id,
+      name: student.name.slice(-2),
+      score: student.avgNodeScore,
+      progress: student.progress,
+    }));
   const moduleTotals = new Map<string, { name: string; done: number; total: number }>();
   students.forEach((student) => {
     student.modules.forEach((module) => {
@@ -833,7 +837,11 @@ export function TeacherPage() {
         <section className="v9-card">
           <div className="v9-hd">
             <b>节点得分与完成度</b>
-            <span className="t9-hd-sub">按学生对比</span>
+            <span className="t9-hd-sub">
+              {students.length > 8
+                ? `按完成度取前 8 名对比（共 ${students.length} 人）`
+                : `按完成度排序对比（共 ${students.length} 人）`}
+            </span>
           </div>
           <div className="class-chart">
             <TeacherScoreChart data={chartData} />

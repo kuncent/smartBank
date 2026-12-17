@@ -356,7 +356,7 @@ const STEPS: GuideStep[] = [
     rules: [
       { tone: "bad", text: "单据漏验会被复核退单" },
       { tone: "bad", text: "判分未通过同样退单，需重新办理" },
-      { tone: "good", text: "提示不扣分，只记录使用次数" },
+      { tone: "good", text: "用过提示的字段按 0.4 系数计分，并记录使用次数" },
       { tone: "good", text: "终端办理时营业时钟放慢到三成" },
     ],
   },

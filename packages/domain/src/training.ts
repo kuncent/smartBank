@@ -391,6 +391,10 @@ export interface TrainingProjectScore {
   doneNodes: number;
   nodeCount: number;
   score: number;
+  /** 项目当前生效套次（教师锁定套次优先，否则为本班默认开放套次）；doneNodes/score 按该套次统计。 */
+  caseNo?: TrainingCaseNo;
+  /** 教师给该项目单独锁定了套次：学生端不能再切换其他套次。 */
+  caseLocked?: boolean;
   /** 三次案例各自的项目得分与进度。 */
   caseScores?: TrainingProjectCaseScore[];
 }

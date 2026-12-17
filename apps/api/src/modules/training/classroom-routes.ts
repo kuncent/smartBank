@@ -487,6 +487,12 @@ export async function classroomRoutes(
     const classId = Number(body.classId);
     if (!guardTeacherClass(reply, request, identity, classId)) return;
     const action = String(body.action ?? "");
+    const allowedActions = new Set(["start", "freeze", "resume", "end", "broadcast", "inject", "clear"]);
+    if (!allowedActions.has(action)) return reply.code(400).send({ message: "不支持的课堂操作" });
+    if (action === "broadcast" && !String(body.message ?? "").trim()) return reply.code(400).send({ message: "请填写广播内容" });
+    if (action === "inject" && !EVENT_TEMPLATES.some((item) => item.kind === body.kind)) {
+      return reply.code(400).send({ message: "事件类型无效" });
+    }
     const current = repository.classroom(classId) ?? createClassroomState(classId);
     const session = classroomSessionOf(current);
     const rejected: Record<string, string | null> = {

@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export interface JsonStoreOptions<T> {
@@ -30,13 +31,24 @@ export class JsonStore<T> {
   ) {}
 
   async load(): Promise<T> {
-    let raw: unknown;
+    let text: string;
     try {
-      raw = JSON.parse(await readFile(this.filePath, "utf8"));
-    } catch {
+      text = await readFile(this.filePath, "utf8");
+    } catch (error) {
+      // 只有文件不存在才按首次启动初始化种子数据；权限、占用等读取失败必须暴露出来。
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       this.data = this.factory();
       await this.persist(this.data);
       return this.data;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      // 数据文件损坏时拒绝覆盖：直接报错并保留原文件，避免把整份业务数据重置成种子。
+      throw new Error(
+        `${this.filePath} 数据文件已损坏，无法解析：${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     const current = this.options.version ?? versionOf(this.factory());
     const fileVersion = versionOf(raw);
@@ -93,7 +105,8 @@ export class JsonStore<T> {
 
   private async persist(data: T): Promise<void> {
     await mkdir(dirname(this.filePath), { recursive: true });
-    const tempPath = `${this.filePath}.tmp`;
+    // 每次写入用独立临时文件，避免多个实例/进程共用同一个 .tmp 时互相截断。
+    const tempPath = `${this.filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     await writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
     // Windows 上目标文件被其他进程短暂占用（备份、杀毒扫描、只读查看）时 rename 会抛 EPERM，
     // 重试几次再失败，避免一次偶发占用把整笔提交变成 500。
@@ -102,7 +115,10 @@ export class JsonStore<T> {
         await rename(tempPath, this.filePath);
         return;
       } catch (error) {
-        if (attempt >= 5) throw error;
+        if (attempt >= 5) {
+          await unlink(tempPath).catch(() => undefined);
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, 20 * attempt));
       }
     }

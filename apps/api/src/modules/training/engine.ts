@@ -689,7 +689,8 @@ export function evaluateNode(input: {
       want: result.want,
       ok: result.ok,
       reason: result.reason,
-      score: result.ok ? factor(tryNo) : 0,
+      // 提示扣分：用过字段提示的字段按 0.4 系数计分（与计分规则及旧引擎 attemptFactor 保持一致）。
+      score: result.ok ? factor(tryNo) * (hinted ? 0.4 : 1) : 0,
       attempts: result.ok ? wrongBefore : tryNo,
       hinted,
     };

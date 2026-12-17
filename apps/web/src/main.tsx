@@ -32,7 +32,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 /* 数字孪生网点由页面组件在自身首帧渲染完成后开孔，
    避免 React 懒加载 chunk 还没到达、页面还是空白时就掀幕；
    已登录的内页直接跳过开屏，其余路由首帧后放行。
-   /login 现在也由网点页承载（登录卡片叠在同一块画布上），开屏页由它等场景全部预热完再掀。 */
+   /login 现在也由网点页承载（登录卡片叠在同一块画布上），首帧就绪后再最多多等 4 秒预热即掀幕。 */
 const isTwinRoute = /^\/twin\/?$/.test(window.location.pathname);
 const isLoginRoute = /^\/login\/?$/.test(window.location.pathname);
 let hasSession = false;

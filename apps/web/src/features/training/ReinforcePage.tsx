@@ -95,6 +95,8 @@ function stateNote(query: QueryState, loadingText: string, errorText: string) {
   return null;
 }
 
+const caseLabel = (caseNo: number) => (caseNo === 1 ? "教学" : caseNo === 2 ? "练习" : "考试");
+
 /** 未办结原因文案：字段全对时要说清还差随堂检验，不能笼统归到「流程没走完」。 */
 function blockerText(item: ReinforceItem, passLine: number) {
   if (item.blocker === "todo") return "这个节点的录入表单还没提交过：先把字段填齐提交，再做随堂检验。";
@@ -115,7 +117,6 @@ export function ReinforcePage() {
   const masteryQuery = useQuery({ queryKey: ["training-mastery"], queryFn: fetchMastery });
 
   const items = reinforceQuery.data?.items ?? [];
-  const total = reinforceQuery.data?.total ?? items.length;
   const passLine = reinforceQuery.data?.passLine ?? 0.6;
   // 分区计数与分区列表都取自当前列表数据，不另发请求、不改数据口径。
   const pendingItems = items.filter((item) => item.status !== "fixed");
@@ -154,7 +155,7 @@ export function ReinforcePage() {
     const rows = items.map((item) => [
       item.projectName,
       item.nodeName,
-      `失败于第 ${item.failedCaseNo} 次，重做按第 ${item.caseNo} 次`,
+      `失败于${caseLabel(item.failedCaseNo)}案例，重做按${caseLabel(item.caseNo)}案例`,
       item.status === "fixed" ? "已修复" : "待强化",
       item.status === "fixed" ? "" : blockerLabel[item.blocker],
       item.reviewCount,
@@ -247,7 +248,7 @@ export function ReinforcePage() {
             </div>
             {visibleItems.length > itemLimit ? (
               <p className="rf-empty rf-more" role="status" aria-live="polite">
-                共 {total} 条错题，先展示最需要处理的 {itemLimit} 条。
+                本页签共 {visibleItems.length} 条，先展示最需要处理的 {itemLimit} 条。
               </p>
             ) : null}
             <div id="rf-tabpanel" role="tabpanel" aria-labelledby={tab === "pending" ? "rf-tab-pending" : "rf-tab-fixed"}>
@@ -295,10 +296,10 @@ export function ReinforcePage() {
                             </span>
                           </div>
                           <small>
-                            {item.projectName} · 失败于第 {item.failedCaseNo} 次案例 · {formatTime(item.failedAt)} ·{" "}
+                            {item.projectName} · 失败于{caseLabel(item.failedCaseNo)}案例 · {formatTime(item.failedAt)} ·{" "}
                             {item.reviewCount > 0 ? `失败 ${item.reviewCount} 次` : `提交 ${item.submitCount} 次，未被驳回`}
                           </small>
-                          <small className="rf-case">重做按第 {item.caseNo} 次案例进行</small>
+                          <small className="rf-case">重做按{caseLabel(item.caseNo)}案例进行</small>
                           <small className="rf-review">
                             {item.status === "fixed"
                               ? "已修复：原节点已办结"
@@ -356,7 +357,7 @@ export function ReinforcePage() {
               )}
             </div>
             {visibleItems.length > itemLimit ? (
-              <button type="button" className="v9-btn rf-more-btn" onClick={() => setItemLimit(items.length)}>
+              <button type="button" className="v9-btn rf-more-btn" onClick={() => setItemLimit(visibleItems.length)}>
                 加载更多（还有 {visibleItems.length - itemLimit} 条）
               </button>
             ) : null}

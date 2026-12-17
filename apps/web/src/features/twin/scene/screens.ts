@@ -183,7 +183,7 @@ export function createAdvisoryTexture() {
     context.fillRect(0, 712, 640, 48);
     context.fillStyle = muted;
     context.font = font(15, 400);
-    context.fillText("TIANZE TECH · 财富管理 · 样板演示数据", 36, 742);
+    context.fillText("TIANZE TECH · 财富管理 · 数字孪生演示环境", 36, 742);
   });
 }
 
@@ -800,7 +800,7 @@ export function drawModuleScreen(context: CanvasRenderingContext2D, input: Modul
 
   context.fillStyle = "#9aa8ba";
   context.font = font(11, 400);
-  context.fillText("数字孪生网点 · 实训工位实时同步", 344, 760);
+  context.fillText("数字孪生网点 · 实训工位状态同步", 344, 760);
 }
 
 /** 模块电脑屏幕使用可重绘贴图：进度变化时原地重画，不重复创建纹理。 */

@@ -9,7 +9,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "seed": "tsx src/infrastructure/store/reset.ts",
+    "seed": "node ../../scripts/reset-demo.mjs",
     "audit:data": "tsx src/modules/training/audit-data.ts"
   },
   "dependencies": {

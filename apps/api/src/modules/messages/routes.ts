@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { roleFromId } from "@smartbank/domain";
 import type { IdentityRepository } from "../../infrastructure/repositories/identity-repository";
+import { appendAudit } from "../training/audit";
 import { validateTrainingTarget } from "../training/engine";
 import type { TrainingRepository } from "../training/repository";
 import { guardTeacherClass, isTeacher } from "../training/teacher-scope";
@@ -12,6 +14,8 @@ import { guardTeacherClass, isTeacher } from "../training/teacher-scope";
 
 const listQuerySchema = z.object({
   classId: z.coerce.number().int().positive().optional(),
+  page: z.coerce.number().int().min(1).max(10_000).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
 });
 
 /** 可选跳转目标：学生点开消息后直达的项目与节点；项目须属于该模块、节点序号须在范围内。 */
@@ -60,8 +64,13 @@ export async function messageRoutes(app: FastifyInstance, training: TrainingRepo
     }
 
     const viewerKey = userKeyOf(request);
-    const messages = training.listMessages({ classId, viewerKey, teacher });
-    return { messages, unread: messages.filter((item) => !item.read).length };
+    return training.listMessages({
+      classId,
+      viewerKey,
+      teacher,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
   });
 
   /** 发送：教师发给全班或指定学生，学生固定发给本班教师。 */
@@ -73,10 +82,10 @@ export async function messageRoutes(app: FastifyInstance, training: TrainingRepo
 
     if (teacher) {
       if (!guardTeacherClass(reply, request, identity, payload.classId)) return;
-      // 定向消息的收件人必须是该班的学生：不能把别班（甚至不存在）的账号写进本班消息。
+      // 定向消息的收件人必须是该班的学生：不能把别班、教师或管理员账号写进本班消息。
       if (payload.targetKey) {
         const account = identity.findById(payload.targetKey);
-        if (!account || account.classId !== payload.classId) {
+        if (!account || account.classId !== payload.classId || roleFromId(account.roleId) !== "student") {
           return reply.code(400).send({ message: "收件人不属于该班级" });
         }
       }
@@ -102,6 +111,14 @@ export async function messageRoutes(app: FastifyInstance, training: TrainingRepo
       title: payload.title,
       body: payload.body,
     });
+    appendAudit(training, {
+      actorId: userKeyOf(request),
+      actorName: senderNameOf(request),
+      actorRole: user.role,
+      action: teacher ? "发送班级消息" : "发送教师提问",
+      classId: payload.classId,
+      detail: `${payload.targetKey ? "定向消息" : teacher ? "全班消息" : "学生提问"}：${payload.title}`,
+    });
     return reply.code(201).send({ message });
   });
 
@@ -124,6 +141,14 @@ export async function messageRoutes(app: FastifyInstance, training: TrainingRepo
       return reply.code(403).send({ message: "无权查看该消息" });
     }
     training.markMessageRead(id, viewerKey);
+    appendAudit(training, {
+      actorId: viewerKey,
+      actorName: senderNameOf(request),
+      actorRole: user.role,
+      action: "阅读消息",
+      classId: message.classId ?? undefined,
+      detail: `消息「${message.title}」`,
+    });
     return { ok: true };
   });
 }

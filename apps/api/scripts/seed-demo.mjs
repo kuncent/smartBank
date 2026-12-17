@@ -4,9 +4,9 @@
  * 让教师端（教学总览 / 班级学情 / 干预队列 / 共性差错 / 课堂控制）不再是一片空白。
  *
  * 用法（必须先停掉 API：身份文件是整份读写的，API 运行时会把脚本写进去的账号覆盖掉）：
- *   node apps/api/scripts/seed-demo.mjs                      # 默认给模板学生所在班级造 11 名学生
+ *   node apps/api/scripts/seed-demo.mjs                      # 默认以 2023010101 为模板，给其所在班级造 11 名学生
  *   node apps/api/scripts/seed-demo.mjs --students 20        # 人数
- *   node apps/api/scripts/seed-demo.mjs --template 19898800030 --class 216
+ *   node apps/api/scripts/seed-demo.mjs --template 2023010102 --class 101
  *   node apps/api/scripts/seed-demo.mjs --data D:\some\dir   # 指定数据目录（默认 apps/api/data）
  *   node apps/api/scripts/seed-demo.mjs --reset              # 按 data/demo-seed.json 精确回滚
  *
@@ -36,7 +36,7 @@ const option = (name, fallback) => {
 
 const dataDirArg = option("--data", "");
 const dataDir = path.resolve(dataDirArg || path.join(scriptDir, "..", "data"));
-const templateId = option("--template", "19898800030");
+const templateId = option("--template", "2023010101");
 const studentCount = Math.max(1, Math.min(40, Number(option("--students", "11")) || 11));
 const manifestPath = path.join(dataDir, "demo-seed.json");
 const apiPort = Number(process.env.PORT ?? 4000);
@@ -136,19 +136,38 @@ async function seed() {
   if (fs.existsSync(manifestPath)) abort("已经有一批演示数据（data/demo-seed.json 还在）：先 --reset 再重新生成。");
 
   const identity = readIdentity();
-  const template = identity.users[templateId];
-  if (!template) abort(`模板学生 ${templateId} 不存在：换一个 --template。`);
-  const classId = Number(option("--class", String(template.classId)));
+  const requestedTemplate = identity.users[templateId];
+  if (!requestedTemplate) abort(`模板学生 ${templateId} 不存在：默认演示学生为 2023010101，可用 --template 指定其他学生。`);
+  const classId = Number(option("--class", String(requestedTemplate.classId)));
   if (!Number.isFinite(classId) || classId <= 0) abort("班级 id 无效。");
 
   const db = openDb();
-  const templateKey = template.userId;
-  const templateProjects = db.prepare("SELECT * FROM projects WHERE user_key = ?").all(templateKey);
-  const templateNodes = db.prepare("SELECT * FROM nodes WHERE user_key = ? ORDER BY module_key, project_id, case_no, node_index").all(templateKey);
-  const templateAttempts = db.prepare("SELECT * FROM attempts WHERE user_key = ?").all(templateKey);
-  const templateHandoffs = db.prepare("SELECT * FROM handoffs WHERE user_key = ?").all(templateKey);
-  const templateRole = db.prepare("SELECT role FROM users WHERE user_key = ?").get(templateKey)?.role ?? "临柜柜员";
-  if (!templateProjects.length || !templateNodes.length) abort("模板学生没有任何实训进度，先让模板学生做几个节点再跑脚本。");
+  // 指定模板还没有实训进度时，退而取同班/任意一个有进度的学生作为克隆源；身份信息仍沿用指定模板。
+  let template = requestedTemplate;
+  let sourceKey = requestedTemplate.userId;
+  let templateProjects = db.prepare("SELECT * FROM projects WHERE user_key = ?").all(sourceKey);
+  let templateNodes = db.prepare("SELECT * FROM nodes WHERE user_key = ? ORDER BY module_key, project_id, case_no, node_index").all(sourceKey);
+  if (!templateProjects.length || !templateNodes.length) {
+    const candidates = db
+      .prepare("SELECT DISTINCT user_key FROM nodes LIMIT 50")
+      .all()
+      .map((row) => Object.values(identity.users).find((user) => user.userId === row.user_key))
+      .filter(Boolean);
+    const preferred = candidates.find((user) => user.classId === classId) ?? candidates[0];
+    if (preferred) {
+      template = preferred;
+      sourceKey = preferred.userId;
+      templateProjects = db.prepare("SELECT * FROM projects WHERE user_key = ?").all(sourceKey);
+      templateNodes = db.prepare("SELECT * FROM nodes WHERE user_key = ? ORDER BY module_key, project_id, case_no, node_index").all(sourceKey);
+      console.warn(`! 模板学生 ${templateId} 没有实训进度，已改用同班/其他有进度的学生 ${preferred.studentId} 作为克隆源。`);
+    }
+  }
+  const templateAttempts = db.prepare("SELECT * FROM attempts WHERE user_key = ?").all(sourceKey);
+  const templateHandoffs = db.prepare("SELECT * FROM handoffs WHERE user_key = ? AND status = 'pending'").all(sourceKey);
+  const templateRole = db.prepare("SELECT role FROM users WHERE user_key = ?").get(requestedTemplate.userId)?.role ?? "临柜柜员";
+  if (!templateProjects.length || !templateNodes.length) {
+    abort("库里还没有任何学生做过实训节点：先让一名学生（如 2023010101）完成几个节点，再运行本脚本生成演示数据。");
+  }
 
   // 真实错因按「模块:项目:节点」归档：弱水平学生的尝试记录复用同一节点的错因，字段名不会对不上。
   const failPool = new Map();
@@ -186,8 +205,8 @@ async function seed() {
   for (let index = 0; index < studentCount; index += 1) {
     const level = levels[index];
     const userName = NAMES[index % NAMES.length];
-    const numeric = Number(template.studentId);
-    const studentId = Number.isFinite(numeric) ? String(numeric + index + 1) : `${template.studentId}-${index + 1}`;
+    const numeric = Number(requestedTemplate.studentId);
+    const studentId = Number.isFinite(numeric) ? String(numeric + index + 1) : `${requestedTemplate.studentId}-${index + 1}`;
     const userId = randomUUID();
     identity.users[studentId] = {
       ...template,
@@ -302,7 +321,7 @@ async function seed() {
     }
 
     // 接力单：一部分学生留一张待接力，教师端「待接力」列不再是 0。
-    const pending = templateHandoffs.find((item) => item.status === "pending");
+    const pending = templateHandoffs[0];
     if (pending && level > 0.2 && level < 0.85 && rand() < 0.6) {
       const payload = JSON.parse(pending.payload);
       payload.userKey = userId;
@@ -331,7 +350,7 @@ async function seed() {
     "utf8",
   );
 
-  console.log(`✓ 已为班级 ${classId} 生成 ${seeded.length} 名演示学生（模板：${template.userName} ${templateId}）`);
+  console.log(`✓ 已为班级 ${classId} 生成 ${seeded.length} 名演示学生（模板：${requestedTemplate.userName} ${templateId}）`);
   console.log(`  项目 ${stats.projects} · 节点 ${stats.nodes}（已办结 ${stats.doneNodes}）· 尝试 ${stats.attempts}（带错因 ${stats.failedAttempts}）· 待接力 ${stats.handoffs}`);
   console.log(`  清单：${manifestPath}（回滚：node apps/api/scripts/seed-demo.mjs --reset）`);
 }

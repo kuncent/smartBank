@@ -249,6 +249,8 @@ export function TeacherTrainingPlanPage() {
   const [currentStep, setCurrentStep] = useState<string>(stepIds[0]);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const initialized = useRef(false);
+  /** 每个班级上一份服务端设置快照：刷新回填时据此判断本地是否有未保存编辑。 */
+  const serverSnapshots = useRef<Record<number, TrainingSettings>>({});
 
   // 日志分页写进地址栏（?page=2&size=20），写法与教师端「学生列表」一致：刷新与后退都停在同一页。
   const logPageSize = searchParams.get("size") === "20" ? 20 : 10;
@@ -368,8 +370,23 @@ export function TeacherTrainingPlanPage() {
   }, [activeModule]);
 
   useEffect(() => {
-    if (!settingsQuery.data) return;
-    setLocalSettings(settingsQuery.data);
+    const remote = settingsQuery.data;
+    if (!remote) return;
+    const snapshots = serverSnapshots.current;
+    setLocalSettings((current) => {
+      const next = { ...current };
+      for (const [key, saved] of Object.entries(remote)) {
+        const classId = Number(key);
+        const local = current[classId];
+        const before = snapshots[classId];
+        // 本地无内容、本地与上一份服务端快照一致（没有未保存修改）或本地已与服务端一致时跟随服务端刷新；
+        // 本地存在未保存编辑时保留本地内容，避免刷新回填覆盖正在编辑的表单。
+        const untouched = !local || (before !== undefined && stableStringify(local) === stableStringify(before));
+        if (untouched || stableStringify(local) === stableStringify(saved)) next[classId] = saved;
+      }
+      return next;
+    });
+    serverSnapshots.current = { ...snapshots, ...remote };
   }, [settingsQuery.data]);
 
   /**
@@ -432,9 +449,12 @@ export function TeacherTrainingPlanPage() {
         return;
       }
       setSaveError(null);
-      // 回显服务端实际保存的值：本地快照以服务端返回的设置为准。
+      // 回显服务端实际保存的值：设置会影响目录、成绩与学生端外壳，相关查询一并失效刷新。
       void queryClient.invalidateQueries({ queryKey: ["tp-settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["tp-scores"] });
+      void queryClient.invalidateQueries({ queryKey: ["tp-catalog"] });
       void queryClient.invalidateQueries({ queryKey: ["tp-logs"] });
+      void queryClient.invalidateQueries({ queryKey: ["shell-classes"] });
       const previous = payload.previous;
       // 撤销：把保存前的快照原样再提交一次；本地先回到上一版，避免自动保存把撤销掉的改动又写出去。
       pushToast({
@@ -764,12 +784,12 @@ export function TeacherTrainingPlanPage() {
   const projectTri = (projectId: number, field: "visible" | "operable") =>
     triOf(selectedClassIds.map((classId) => resolvedProject(localSettings[classId], activeModule, projectId)[field]));
 
-  const projectCaseTri = (projectId: number) => {
+  /** 项目套次下拉三态：显式锁定的套次 / 「follow」跟随默认 / null 多班不一致。 */
+  const projectCaseTri = (projectId: number): TrainingCaseNo | "follow" | null => {
     const values = selectedClassIds.map(
-      (classId) =>
-        projectSettingOf(localSettings[classId], activeModule, projectId)?.caseNo ??
-        firstOpenCase(localSettings[classId]?.openCases),
+      (classId) => projectSettingOf(localSettings[classId], activeModule, projectId)?.caseNo ?? "follow",
     );
+    if (!values.length) return "follow";
     return values.every((value) => value === values[0]) ? values[0] : null;
   };
 
@@ -1448,6 +1468,7 @@ export function TeacherTrainingPlanPage() {
                 const feedbackValue = projectFeedbackTri(project.id);
                 const exportValue = projectExportTri(project.id);
                 const setting = resolvedProject(localSettings[selectedClassIds[0]], activeModule, project.id);
+                const caseLocked = projectSettingOf(localSettings[selectedClassIds[0]], activeModule, project.id)?.caseNo !== undefined;
                 const rowClass = !setting.visible
                   ? "tp-row is-hidden"
                   : !setting.operable
@@ -1507,7 +1528,7 @@ export function TeacherTrainingPlanPage() {
                     </td>
                     <td>
                       <select
-                        className={caseValue === null ? "tp-select is-mixed" : projectSettingOf(localSettings[selectedClassIds[0]], activeModule, project.id)?.caseNo ? "tp-select is-set" : "tp-select"}
+                        className={caseValue === null ? "tp-select is-mixed" : caseLocked ? "tp-select is-set" : "tp-select"}
                         value={caseValue === null ? "mixed" : String(caseValue)}
                         onChange={(event) => {
                           const value = event.target.value;

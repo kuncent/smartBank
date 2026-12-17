@@ -85,17 +85,17 @@ export class IdentityRepository {
     if (user.role === "admin") return this.listClasses().map((item) => item.id);
     if (user.role !== "teacher") return [];
     const account = user.id ? this.findById(user.id) : undefined;
-    // 未绑定班级的教师优先按本校收口；本校还没有班级时才退回全部，避免跨学校看到别校班级。
-    const schoolClasses = account?.schoolId
+    // fail-closed：教师账号不存在（被删除/禁用）时不授予任何班级，不能再回退成全校班级。
+    if (!account) return [];
+    // 未绑定班级的教师优先按本校收口；本校还没有班级时返回空，不跨学校放开。
+    const schoolClasses = account.schoolId
       ? this.listClasses().filter((item) => item.schoolId === account.schoolId)
       : [];
-    const ids = account?.teacherClassIds?.length
+    const ids = account.teacherClassIds?.length
       ? account.teacherClassIds
-      : account?.classId
+      : account.classId
         ? [account.classId]
-        : schoolClasses.length
-          ? schoolClasses.map((item) => item.id)
-          : this.listClasses().map((item) => item.id);
+        : schoolClasses.map((item) => item.id);
     return ids.filter((id) => Boolean(this.classById(id)));
   }
 

@@ -77,7 +77,7 @@ describe("接口错误分层", () => {
 
   it("5xx 给出稍后重试的提示", async () => {
     mockFetch(500, { message: "服务暂时不可用" });
-    const error = await rejected(apiRequest("/api/dashboard"));
+    const error = await rejected(apiRequest("/api/training/catalog"));
     expect(error.kind).toBe("server");
     expect(error.message).toContain("服务暂时不可用");
     expect(error.message).toContain("稍后重试");
@@ -94,7 +94,7 @@ describe("接口错误分层", () => {
 
   it("其他接口 401 清理会话并跳登录页", async () => {
     mockFetch(401, { message: "登录已失效，请重新登录" });
-    const error = await rejected(apiRequest("/api/dashboard"));
+    const error = await rejected(apiRequest("/api/training/catalog"));
     expect(error.kind).toBe("unauthorized");
     expect(localStorage.removeItem).toHaveBeenCalledWith("smartbank_token");
     expect(window.location.replace).toHaveBeenCalledWith("/login");
@@ -123,7 +123,7 @@ describe("接口错误分层", () => {
         init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
       }),
     );
-    const error = await rejected(apiRequest("/api/dashboard", undefined, { timeoutMs: 5 }));
+    const error = await rejected(apiRequest("/api/training/catalog", undefined, { timeoutMs: 5 }));
     expect(error).toBeInstanceOf(ApiError);
     expect(error.kind).toBe("timeout");
     expect(error.status).toBe(0);
@@ -137,7 +137,7 @@ describe("接口错误分层", () => {
       }),
     );
     const controller = new AbortController();
-    const pending = apiRequest("/api/dashboard", undefined, { signal: controller.signal, timeoutMs: 0 });
+    const pending = apiRequest("/api/training/catalog", undefined, { signal: controller.signal, timeoutMs: 0 });
     controller.abort();
     const error = await pending.catch((err: unknown) => err);
     expect(error).not.toBeInstanceOf(ApiError);
@@ -146,7 +146,7 @@ describe("接口错误分层", () => {
 
   it("网络异常归为 network", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
-    const error = await rejected(apiRequest("/api/dashboard"));
+    const error = await rejected(apiRequest("/api/training/catalog"));
     expect(error).toBeInstanceOf(ApiError);
     expect(error.kind).toBe("network");
     expect(error.message).toContain("网络");

@@ -770,19 +770,51 @@ export class TrainingRepository {
   /* ---------------- 消息通知中心 ---------------- */
 
   /**
-   * 班级消息列表：教师看本班全部（含学生发来的提问），学生只看发给全班或发给自己的。
-   * 已读与否按查看者本人算，发送者自己不参与已读统计。
+   * 班级消息分页：教师看本班全部（含学生发来的提问），学生只看发给全班或发给自己的。
+   * 已读与否按查看者本人算；未读数是整个可见范围的总数，不随分页截断。
    */
-  listMessages(options: { classId: number; viewerKey: string; teacher: boolean; limit?: number }): StoredMessage[] {
-    const limit = options.limit ?? 50;
-    const rows = (
+  listMessages(options: {
+    classId: number;
+    viewerKey: string;
+    teacher: boolean;
+    page?: number;
+    pageSize?: number;
+  }): { messages: StoredMessage[]; total: number; unread: number; page: number; pageSize: number; hasMore: boolean } {
+    const page = Math.max(1, Math.floor(options.page ?? 1));
+    const pageSize = Math.min(100, Math.max(1, Math.floor(options.pageSize ?? 50)));
+    const scopeSql = options.teacher
+      ? "class_id = ?"
+      : "class_id = ? AND ((audience = 'class' AND (target_key IS NULL OR target_key = ?)) OR sender_key = ?)";
+    const scopeParams = options.teacher
+      ? [options.classId]
+      : [options.classId, options.viewerKey, options.viewerKey];
+    const totalRow = this.statement(`SELECT COUNT(*) AS total FROM messages WHERE ${scopeSql}`).get(...scopeParams) as
+      | { total?: number }
+      | undefined;
+    const total = Number(totalRow?.total ?? 0);
+    const unreadRow = (
       options.teacher
-        ? this.statement("SELECT * FROM messages WHERE class_id = ? ORDER BY seq DESC LIMIT ?").all(options.classId, limit)
+        ? this.statement(
+            `SELECT COUNT(*) AS total FROM messages m WHERE m.class_id = ?
+             AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.user_key = ?)`,
+          ).get(options.classId, options.viewerKey)
         : this.statement(
-            "SELECT * FROM messages WHERE class_id = ? AND ((audience = 'class' AND (target_key IS NULL OR target_key = ?)) OR sender_key = ?) ORDER BY seq DESC LIMIT ?",
-          ).all(options.classId, options.viewerKey, options.viewerKey, limit)
-    ) as unknown as MessageRow[];
-    return rows.map((row) => this.toMessage(row, options.viewerKey));
+            `SELECT COUNT(*) AS total FROM messages m WHERE m.class_id = ?
+             AND ((m.audience = 'class' AND (m.target_key IS NULL OR m.target_key = ?)) OR m.sender_key = ?)
+             AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.user_key = ?)`,
+          ).get(options.classId, options.viewerKey, options.viewerKey, options.viewerKey)
+    ) as { total?: number } | undefined;
+    const rows = this.statement(
+      `SELECT * FROM messages WHERE ${scopeSql} ORDER BY seq DESC LIMIT ? OFFSET ?`,
+    ).all(...scopeParams, pageSize, (page - 1) * pageSize) as unknown as MessageRow[];
+    return {
+      messages: rows.map((row) => this.toMessage(row, options.viewerKey)),
+      total,
+      unread: Number(unreadRow?.total ?? 0),
+      page,
+      pageSize,
+      hasMore: page * pageSize < total,
+    };
   }
 
   createMessage(input: {

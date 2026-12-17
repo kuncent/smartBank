@@ -25,7 +25,11 @@ import { useAuth } from "../../lib/auth";
 import { readLoginToken, stripLoginTokenFromLocation } from "../../lib/login-token";
 import { apiRequest, ApiError } from "../../lib/api";
 import { ackInjection, discardSimulationRun, fetchSimulationRun, saveSimulationRun } from "../training/lesson-api";
-import { trainingOverviewKey, useTrainingOverview } from "../training/use-training-overview";
+import {
+  TRAINING_OVERVIEW_SYNC_MS,
+  trainingOverviewKey,
+  useTrainingOverview,
+} from "../training/use-training-overview";
 import { GateLoginCard } from "../auth/GateLoginCard";
 import { RolePickerDialog } from "../training/RolePickerDialog";
 import { TheaterHud } from "./TheaterHud";
@@ -180,7 +184,7 @@ export function TwinShowcasePage() {
   });
   // 成绩、接力单与课堂控制统一走首屏聚合缓存：与实训中心/实训页/成绩复盘同一份键，
   // 孪生大厅里的确认与结算也会同步失效这份缓存，不再出现两套缓存各说各话。
-  const overviewQuery = useTrainingOverview(authed, 15_000);
+  const overviewQuery = useTrainingOverview(authed, TRAINING_OVERVIEW_SYNC_MS);
   const scoresData = overviewQuery.data?.scores;
   const pendingHandoffs = overviewQuery.data?.handoffs.handoffs ?? [];
   const currentRole = overviewQuery.data?.handoffs.currentRole ?? "";
@@ -328,9 +332,14 @@ export function TwinShowcasePage() {
 
   // iframe 预加载等 3D 资源加载完成后再开始，避免与场景初始化争抢主线程。
   const assetsReady = !webgl || (!active && progress >= 100);
-  // 开屏页就是给后面加载用的：室内模型、着色器与贴图全部预热完才掀幕，
-  // 登录之后不再出现任何加载（开屏页自带硬兜底，不会一直挂着）。
-  const loading = !firstFrame || (webgl && !sceneSettled);
+  // 开屏页最多多等 4 秒 3D 预热：登录卡片首帧就绪后不能让模型/着色器一直挡着登录入口，
+  // 超时先掀幕露出登录页，场景继续在后台预热（入店运镜前仍会等 sceneSettled）。
+  const [introWaitElapsed, setIntroWaitElapsed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIntroWaitElapsed(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const loading = !firstFrame || (webgl && !sceneSettled && !introWaitElapsed);
   const introReleased = useRef(false);
 
   // 等登录页 / 大厅资源加载并完成渲染后，再掀开开屏遮罩，避免提前露出未完成的画面。
@@ -400,9 +409,9 @@ export function TwinShowcasePage() {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [interiorReady, sceneWarmed, sceneSettled]);
-  // 兜底：模型或预热迟迟不到时不能把开屏页一直挂着，20 秒后照常揭开（与开屏页硬上限一致）。
+  // 兜底：模型或预热迟迟不到时按场景已就绪放行入店运镜，避免登录后一直等不到起飞。
   useEffect(() => {
-    const timer = window.setTimeout(() => setSceneSettled(true), 20000);
+    const timer = window.setTimeout(() => setSceneSettled(true), 12000);
     return () => window.clearTimeout(timer);
   }, []);
   // 大厅视角定格：室内陈设已挂载、3D 资源加载完成，且镜头已经停在机位预设上。

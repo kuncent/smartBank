@@ -496,6 +496,47 @@ function authViewOf(
   return { requirement, state: { status: "granted", tellerNo: stored.tellerNo, at: stored.at }, supervisorNo };
 }
 
+const AUTH_PWD_KEY = /(^|\.)authPwd$/i;
+const AUTH_USER_KEY = /(^|\.)authUser$/i;
+const AUTH_FIELD_KEY = /(^|\.)(authPwd|authUser)$/i;
+
+/** 授权密码只保存在服务端授权记录里：任何返回给浏览器的表单都要剔除该字段。 */
+function stripAuthSecrets(form: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(form)) {
+    if (!AUTH_PWD_KEY.test(key)) next[key] = value;
+  }
+  return next;
+}
+
+/** 合并客户端提交时忽略客户端提供的授权栏字段：授权柜员号与密码只以服务端授权记录为准。 */
+function stripAuthInput(form: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(form)) {
+    if (!AUTH_FIELD_KEY.test(key)) next[key] = value;
+  }
+  return next;
+}
+
+/** 授权通过后由服务端写回授权栏真值，避免把授权密码当作普通字段在客户端与草稿里流转。 */
+function withAuthFields(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo: number,
+  form: Record<string, string>,
+  tellerNo: string,
+  password: string,
+): Record<string, string> {
+  const next = { ...form };
+  const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+  for (const field of spec?.fields ?? []) {
+    if (AUTH_USER_KEY.test(field.key)) next[field.key] = tellerNo;
+    if (AUTH_PWD_KEY.test(field.key)) next[field.key] = password;
+  }
+  return next;
+}
+
 function emptyNode(): StoredTrainingNode {
   return {
     done: false,
@@ -847,7 +888,7 @@ function composeCatalog(repository: TrainingRepository, userKey: string, user: F
     return {
       ...meta,
       enabled: !gated || settings.modules[meta.key].enabled,
-      caseWeights: settings.modules[meta.key].caseWeights,
+      caseWeights: effectiveCaseWeights(settings.modules[meta.key].caseWeights, settings.openCases),
       projectCount: projects.length,
       nodeCount: projects.reduce((total, project) => total + project.nodes.length, 0),
       projects: projects.map((project) => {
@@ -987,6 +1028,38 @@ function round1(value: number) {
   return Math.round(value * 10) / 10;
 }
 
+/**
+ * 学生端有效案例权重：未开放的案例不参与计分，开放案例的配置权重归一化到合计 100。
+ * 例如默认只开放教学案例时，教学案例按 100% 计，而不是永远只能拿到配置的 30%。
+ */
+function effectiveCaseWeights(weights: [number, number, number], openCases: unknown): [number, number, number] {
+  const open = normalizeOpenCases(openCases);
+  const raw = [0, 1, 2].map((index) => (open.includes((index + 1) as 1 | 2 | 3) ? Math.max(0, weights[index] ?? 0) : 0));
+  const total = raw.reduce((sum, item) => sum + item, 0);
+  if (total <= 0) {
+    // 开放案例配置权重全为 0 时按等权兜底，避免整块成绩恒为 0。
+    const share = Math.floor(100 / open.length);
+    const fallback: [number, number, number] = [0, 0, 0];
+    open.forEach((caseNo, index) => {
+      fallback[caseNo - 1] = share + (index === 0 ? 100 - share * open.length : 0);
+    });
+    return fallback;
+  }
+  if (total === 100 && raw.every((value, index) => value === weights[index])) return weights;
+  const scaled = raw.map((value) => (value / total) * 100);
+  const floored = scaled.map(Math.floor);
+  let remainder = 100 - floored.reduce((sum, item) => sum + item, 0);
+  const order = [0, 1, 2].sort((a, b) => scaled[b] - floored[b] - (scaled[a] - floored[a]));
+  for (const index of order) {
+    if (remainder <= 0) break;
+    if (raw[index] > 0) {
+      floored[index] += 1;
+      remainder -= 1;
+    }
+  }
+  return floored as [number, number, number];
+}
+
 /** 教师总览按学生循环时复用字段标签，避免同一节点反复解析规格。 */
 const fieldLabelCache = new Map<string, Map<string, string>>();
 function fieldLabelsOf(moduleKey: TrainingModuleKey, projectId: number, nodeIndex: number, caseNo: number) {
@@ -1077,6 +1150,8 @@ export function buildScores(
         doneNodes: projectDone,
         nodeCount: project.nodes.length,
         score: project.nodes.length ? Math.round(projectScoreSum / project.nodes.length) : 0,
+        caseNo,
+        caseLocked: moduleSetting.projects[String(project.id)]?.caseNo !== undefined,
         caseScores,
       });
     }
@@ -1096,12 +1171,13 @@ export function buildScores(
     let knowledge = current.quizTotal ? Math.round((current.quizRight / current.quizTotal) * 100) : 0;
 
     if (!mixed) {
-      // 统一套次：三次案例各自取快照，按教师权重加权（需求 4.2）。
+      // 统一套次：三次案例各自取快照，按开放案例归一化后的权重加权（需求 4.2）。
+      const caseWeights = effectiveCaseWeights(moduleSetting.caseWeights, settings.openCases);
       caseScores = ([1, 2, 3] as const).map((caseNo) => {
         const snapshot = moduleSnapshotOf(meta.key, visible, () => caseNo, nodes);
         return {
           caseNo,
-          weight: moduleSetting.caseWeights[caseNo - 1] ?? 0,
+          weight: caseWeights[caseNo - 1] ?? 0,
           score: round1(snapshot.score),
           completion: round1(snapshot.completion),
           ability: round1(snapshot.ability),
@@ -1274,6 +1350,14 @@ function reuseSourceOf(
     if (item.moduleKey !== moduleKey) continue;
     nodes.set(`${item.projectId}@${item.caseNo}:${item.nodeIndex}`, item);
   }
+  const recordCache = new Map<string, ReturnType<typeof readProject>>();
+  const sourceRecordOf = (sourceProjectId: number, sourceCaseNo: number) => {
+    const cacheKey = `${sourceProjectId}@${sourceCaseNo}`;
+    if (!recordCache.has(cacheKey)) {
+      recordCache.set(cacheKey, readProject(repository, userKey, moduleKey, sourceProjectId, sourceCaseNo));
+    }
+    return recordCache.get(cacheKey);
+  };
   const key = nodeKeyOf(node);
   let best: { projectId: number; projectName: string; caseNo: number; nodeIndex: number; score: number } | null = null;
   for (const project of listProjects(moduleKey)) {
@@ -1281,16 +1365,50 @@ function reuseSourceOf(
     const projectSetting = moduleSetting.projects[String(project.id)];
     if (projectSetting?.visible === false) continue;
     const caseNo = projectSetting?.caseNo ?? firstOpenCase(settings.openCases);
+    // 考试案例（第 3 套）成绩一律不得作为沿用来源，避免免做考题或跨套次套分。
+    if (caseNo === 3) continue;
     for (let index = 0; index < project.nodes.length; index += 1) {
       if (nodeKeyOf(project.nodes[index]) !== key) continue;
       const state = nodes.get(`${project.id}@${caseNo}:${index}`);
       if (!state?.done) continue;
-      if (!best || state.score > best.score) {
-        best = { projectId: project.id, projectName: project.name, caseNo, nodeIndex: index, score: state.score };
+      // readProject 会过滤结构版本已变更的旧进度，避免沿用失效来源。
+      const sourceRecord = sourceRecordOf(project.id, caseNo);
+      const sourceNode = sourceRecord?.nodes[index];
+      if (!sourceRecord || !sourceNode?.done) continue;
+      const score = sourceNode.score ?? state.score;
+      if (!best || score > best.score) {
+        best = { projectId: project.id, projectName: project.name, caseNo, nodeIndex: index, score };
       }
     }
   }
   return best;
+}
+
+/**
+ * 沿用的授权闸门：与 submit 同口径按目标节点应有表单判定授权要求。
+ * 返回 blocked=true 时不允许沿用（缺授权或授权签名已失效）。
+ */
+function reuseAuthBlockOf(
+  repository: TrainingRepository,
+  userKey: string,
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo: number,
+): { blocked: boolean; reason?: string } {
+  const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+  if (!spec) return { blocked: false };
+  const record = readProject(repository, userKey, moduleKey, projectId, caseNo);
+  const rt = record?.rt ?? initialRuntime(moduleKey, projectId, caseNo);
+  const merged = {
+    ...(record?.nodes[nodeIndex]?.form ?? {}),
+    ...answerKeyOf(moduleKey, projectId, nodeIndex, caseNo, rt),
+  };
+  const requirement = authRequirementOf({ moduleKey, nodeName: spec.name, form: merged, fields: spec.fields });
+  if (!requirement.required) return { blocked: false };
+  const auth = record?.nodes[nodeIndex]?.auth;
+  if (auth && auth.sig === formSignature(merged)) return { blocked: false };
+  return { blocked: true, reason: requirement.reason };
 }
 
 /** 待确认的岗位接力单：学生看本人与同班同学，教师只看自己管辖的班级（另加本人）。 */
@@ -1406,6 +1524,8 @@ export async function trainingRoutes(
     // 未开始的项目也要展示「本笔记账数据」的初始值，否则首节点引用预置数据（如客户号）时无从作答。
     const rt = (record?.rt ?? initialRuntime(moduleKey, id, caseNo)) as Record<string, unknown>;
     const form = node?.form ?? {};
+    // 返回给前端的表单剔除授权密码，授权密码只存在服务端节点记录里。
+    const clientForm = stripAuthSecrets(form);
     // 右侧「案例情景」展示同一案例下所有节点的资料，学生按本节点需要从中查找；
     // 客户签名仍按当前节点资料判定，避免多客户项目里认错签署人。
     const nodeMaterials: TrainingMaterialGroup[] = materialsOf(moduleKey, id, nodeIndex, rt, form, caseNo);
@@ -1461,6 +1581,9 @@ export async function trainingRoutes(
     // 考试案例（第 3 套）必须本人独立完成：既不沿用成绩，也不迁随堂检验状态。
     const reuseSource =
       node?.done || caseNo === 3 ? null : reuseSourceOf(repository, userKey, moduleKey, id, project.nodes[nodeIndex], access.settings);
+    const reuseAuthBlock = reuseSource
+      ? reuseAuthBlockOf(repository, userKey, moduleKey, id, nodeIndex, caseNo)
+      : { blocked: false };
 
     const payload: TrainingProjectSpec = {
       moduleKey,
@@ -1481,7 +1604,7 @@ export async function trainingRoutes(
       node: spec,
       materials,
       customerName: customerOf(moduleKey, id, nodeIndex, caseNo, nodeMaterials),
-      form,
+      form: clientForm,
       hints: Object.keys(node?.hints ?? {}),
       attempts: node?.attempts ?? {},
       nodeState: { done: Boolean(node?.done), score: node?.score ?? 0, tries: node?.tries ?? 0, resets: node?.resets ?? 0 },
@@ -1499,7 +1622,7 @@ export async function trainingRoutes(
         round: quizRound,
       },
       quizGate: quizGateOf(node?.quiz, quizQuestions.length, caseNo),
-      reuse: reuseSource
+      reuse: reuseSource && !reuseAuthBlock.blocked
         ? {
             available: true,
             projectId: reuseSource.projectId,
@@ -1507,7 +1630,14 @@ export async function trainingRoutes(
             caseNo: reuseSource.caseNo as 1 | 2 | 3,
             score: reuseSource.score,
           }
-        : { available: false, ...(caseNo === 3 ? { reason: REUSE_EXAM_NOTICE } : {}) },
+        : {
+            available: false,
+            ...(caseNo === 3
+              ? { reason: REUSE_EXAM_NOTICE }
+              : reuseAuthBlock.blocked
+                ? { reason: "本笔业务须授权后记账，请直接办理本节点并完成授权" }
+                : {}),
+          },
       quizResult,
       submittedRecords: maskRecords(Object.values(node?.records ?? {}), feedback, node?.attempts ?? {}, caseNo),
       progress: {
@@ -1533,7 +1663,7 @@ export async function trainingRoutes(
           nextNodeIndex,
         };
       }),
-      caseWeights: access.settings.modules[moduleKey].caseWeights,
+      caseWeights: effectiveCaseWeights(access.settings.modules[moduleKey].caseWeights, access.settings.openCases),
       handoffMode: access.settings.handoffMode,
       materialCopyAllowed: access.settings.allowMaterialCopy,
       currentRole: currentRoleOf(repository, userKey),
@@ -1569,7 +1699,8 @@ export async function trainingRoutes(
     // 判定与签名都基于「服务端已存表单 + 本次提交」的合并结果，避免漏填金额绕过判定。
     {
       const stored = readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex];
-      const merged = { ...(stored?.form ?? {}), ...form };
+      // 客户端不持有授权密码：合并时保留服务端已存的授权盐/密码字段，忽略客户端伪造的同名字段。
+      const merged = { ...(stored?.form ?? {}), ...stripAuthInput(form) };
       const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
       if (spec) {
         const requirement = authRequirementOf({ moduleKey, nodeName: spec.name, form: merged, fields: spec.fields });
@@ -1595,12 +1726,14 @@ export async function trainingRoutes(
       if (node.done) return;
       const quizQuestions = quizOf(moduleKey, projectId, nodeIndex, caseNo, node.quiz?.round ?? 0) ?? [];
       const quizScore = node.quiz?.done ? node.quiz.score : 0;
+      // 合并服务端已存字段（含授权密码）再判分：客户端表单不含授权密码也能正常核验授权栏。
+      const effectiveForm = { ...node.form, ...stripAuthInput(form) };
       const evaluation = evaluateNode({
         moduleKey,
         projectId,
         nodeIndex,
         caseNo,
-        form,
+        form: effectiveForm,
         // 判分系数只看累计答错次数：旧数据没有该记录时按 0 起算，不追溯扣分。
         attempts: Object.fromEntries(Object.entries(node.records ?? {}).map(([key, item]) => [key, item.wrongs ?? 0])),
         hints: node.hints,
@@ -1632,7 +1765,7 @@ export async function trainingRoutes(
           wrongs: field.attempts,
         };
       }
-      node.form = { ...node.form, ...form };
+      node.form = effectiveForm;
       // 办结门槛：字段全对，且随堂检验已提交并达正确率（考试案例只要求已提交）。
       const fieldsOk = evaluation.fields.every((field) => field.ok);
       const gate = quizGateOf(node.quiz, quizQuestions.length, caseNo);
@@ -1744,7 +1877,10 @@ export async function trainingRoutes(
 
     const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
     if (!spec) return reply.code(404).send({ message: "节点不存在" });
-    const merged = { ...(readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.form ?? {}), ...form };
+    const merged = {
+      ...(readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.form ?? {}),
+      ...stripAuthInput(form),
+    };
     const requirement = authRequirementOf({ moduleKey, nodeName: spec.name, form: merged, fields: spec.fields });
     if (!requirement.required) {
       return reply.code(409).send({ message: "本笔业务未达授权条件，可直接提交", code: "auth-not-required" });
@@ -1768,8 +1904,10 @@ export async function trainingRoutes(
       if (!record) return;
       const node = record.nodes[nodeIndex];
       if (node.done) return;
-      node.form = merged;
-      node.auth = { tellerNo, at, sig: formSignature(merged), why: requirement.reason, kind: requirement.kind };
+      // 由服务端写入授权栏真值并签名；授权密码不外泄给浏览器、不进入草稿。
+      const signedForm = withAuthFields(moduleKey, projectId, nodeIndex, caseNo, merged, tellerNo, password);
+      node.form = signedForm;
+      node.auth = { tellerNo, at, sig: formSignature(signedForm), why: requirement.reason, kind: requirement.kind };
       record.updatedAt = at;
       repository.saveProject(userKey, caseNo, record);
     });
@@ -1815,11 +1953,21 @@ export async function trainingRoutes(
     const roles = nodeRolesOf(moduleKey, projectId, caseNo);
     if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
 
+    // 沿用与 submit 共用授权闸门：须授权的节点缺授权或授权签名失效时不得沿用。
+    const authBlock = reuseAuthBlockOf(repository, userKey, moduleKey, projectId, nodeIndex, caseNo);
+    if (authBlock.blocked) {
+      return reply.code(409).send({
+        message: `本笔业务须授权后记账：${authBlock.reason ?? "请完成业务授权"}`,
+        code: "auth-required",
+      });
+    }
+
     const nodeName = project.nodes[nodeIndex][0];
     const source = reuseSourceOf(repository, userKey, moduleKey, projectId, project.nodes[nodeIndex], access.settings);
     if (!source) return reply.code(404).send({ message: "本模块没有可沿用的同名节点成绩" });
-    const sourceNode = readProject(repository, userKey, moduleKey, source.projectId, source.caseNo)?.nodes[source.nodeIndex];
-    if (!sourceNode?.done) return reply.code(404).send({ message: "同名节点成绩已失效，请重新办理本节点" });
+    const sourceRecord = readProject(repository, userKey, moduleKey, source.projectId, source.caseNo);
+    const sourceNode = sourceRecord?.nodes[source.nodeIndex];
+    if (!sourceRecord || !sourceNode?.done) return reply.code(404).send({ message: "同名节点成绩已失效，请重新办理本节点" });
 
     let failure: string | null = null;
     let nodeScore = 0;

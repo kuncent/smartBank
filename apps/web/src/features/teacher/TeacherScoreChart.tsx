@@ -36,7 +36,7 @@ const TOOLTIP_OFFSET = 10;
 
 const SERIES: Series[] = [
   { key: "score", label: "节点平均分", fill: () => "#1f7fc8", tooltipColor: "#000" },
-  { key: "progress", label: "完成度 %", fill: () => "#e2e8f0", tooltipColor: "#e2e8f0" },
+  { key: "progress", label: "完成度 %", fill: () => "#e2e8f0", tooltipColor: "#475569" },
 ];
 
 function digitCount(value: number) {

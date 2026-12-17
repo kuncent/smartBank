@@ -6,18 +6,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { ZodError } from "zod";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
-import { SimulationRepository } from "./infrastructure/repositories/simulation-repository";
-import { authRoutes, SESSION_TTL_MS } from "./modules/auth/routes";
+import { authRoutes, SESSION_TTL_MS, toUser } from "./modules/auth/routes";
 import { SessionStore } from "./modules/auth/sessions";
-import { dashboardRoutes } from "./modules/dashboard/routes";
-import { scenarioRoutes } from "./modules/scenarios/routes";
-import { journeyRoutes } from "./modules/journeys/routes";
-import { strategyRoutes } from "./modules/strategies/routes";
-import { riskRoutes } from "./modules/risk/routes";
-import { intelligenceRoutes } from "./modules/intelligence/routes";
-import { assessmentRoutes } from "./modules/assessment/routes";
-import { teacherRoutes } from "./modules/teacher/routes";
-import { decisionRoutes } from "./modules/decisions/routes";
 import { trainingRoutes } from "./modules/training/routes";
 import { classroomRoutes } from "./modules/training/classroom-routes";
 import { simulationRoutes } from "./modules/training/simulation-routes";
@@ -25,7 +15,6 @@ import { messageRoutes } from "./modules/messages/routes";
 import { TrainingRepository } from "./modules/training/repository";
 
 export interface AppDependencies {
-  simulation?: SimulationRepository;
   identity?: IdentityRepository;
   training?: TrainingRepository;
   sessions?: SessionStore;
@@ -38,45 +27,18 @@ function corsOrigins(): Array<string | RegExp> {
   return [/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 }
 
-/**
- * 展示层（经营沙盘）接口：只对教师与管理员开放。
- * 文档口径见 docs/commercial-product-mainline.md §4——展示层学生不可见、只读、不产生成绩。
- */
-const SHOWCASE_API_PREFIXES = [
-  "/api/dashboard",
-  "/api/tasks",
-  "/api/scenarios",
-  "/api/journeys",
-  "/api/customers",
-  "/api/strategies",
-  "/api/risk-events",
-  "/api/transactions",
-  "/api/insights",
-  "/api/models",
-  "/api/ai",
-  "/api/assessment",
-  "/api/decisions",
-];
-
-function isShowcaseApi(url: string) {
-  const path = url.split("?")[0];
-  return SHOWCASE_API_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-}
-
 /** 已压缩的静态资源扩展名：压缩插件按 Content-Type 判定时会把 wasm、GLB 也算作可压，这里统一排除。 */
 const ALREADY_COMPRESSED =
   /\.(?:png|jpe?g|webp|gif|avif|ico|glb|gltf|wasm|mp4|webm|mov|zip|gz|br|woff2?|ttf|otf|eot)$/i;
 
 export async function createApp(dependencies: AppDependencies = {}): Promise<FastifyInstance> {
-  const simulation = dependencies.simulation ?? new SimulationRepository();
   const identity = dependencies.identity ?? new IdentityRepository();
   const training = dependencies.training ?? new TrainingRepository();
   const sessions = dependencies.sessions ?? new SessionStore();
   training.load();
-  await Promise.all([simulation.load(), identity.load(), sessions.load()]);
+  await Promise.all([identity.load(), sessions.load()]);
 
   const app = Fastify({ logger: true });
-  app.decorate("simulation", simulation);
   app.decorate("identity", identity);
   app.addHook("onClose", async () => {
     training.close();
@@ -120,10 +82,15 @@ export async function createApp(dependencies: AppDependencies = {}): Promise<Fas
     if (!record) {
       return reply.code(401).send({ message: "登录已失效，请重新登录" });
     }
-    request.user = record.session.user;
-    if (isShowcaseApi(request.url) && request.user.role !== "teacher" && request.user.role !== "admin") {
-      return reply.code(403).send({ message: "展示层仅对教师开放" });
+    // 每次请求回查身份库：账号被删除/禁用后旧 token 立即失效；角色或班级调整也实时生效。
+    const account = identity.findById(record.session.user.id);
+    if (!account) {
+      await sessions.remove(token).catch((error) => {
+        request.log.warn({ err: error }, "清理失效会话失败");
+      });
+      return reply.code(401).send({ message: "账号已失效，请重新登录" });
     }
+    request.user = toUser(account);
     // 滑动续期：只在剩余有效期不足一半时才写盘，失败不影响本次请求。
     void sessions.touch(token, SESSION_TTL_MS).catch((error) => {
       request.log.warn({ err: error }, "会话续期失败");
@@ -150,15 +117,6 @@ export async function createApp(dependencies: AppDependencies = {}): Promise<Fas
   app.get("/health", async () => ({ status: "ok", service: "smartbank-api", timestamp: new Date().toISOString() }));
 
   await authRoutes(app, identity, sessions, training);
-  await app.register(dashboardRoutes);
-  await app.register(scenarioRoutes);
-  await app.register(journeyRoutes);
-  await app.register(strategyRoutes);
-  await app.register(riskRoutes);
-  await app.register(intelligenceRoutes);
-  await app.register(assessmentRoutes);
-  await app.register(teacherRoutes);
-  await app.register(decisionRoutes);
   await trainingRoutes(app, training, identity);
   await classroomRoutes(app, training, identity);
   await simulationRoutes(app, training, identity);

@@ -35,7 +35,7 @@ export interface UserAccount {
   /** 学号 / 工号，即登录名 */
   studentId: string;
   userName: string;
-  /** sha256("smartbank:{studentId}:{password}")，外部账号可为空 */
+  /** 保留字段兼容历史数据；登录统一由智云接口校验，本地不再保存可用口令哈希。 */
   passwordHash: string;
   classId: number;
   className: string;
@@ -64,14 +64,6 @@ export interface IdentityState {
   users: Record<string, UserAccount>;
 }
 
-const DEMO_PASSWORD_HASH: Record<string, string> = {
-  "2023010101": "ffcdc83fb2586330d504a904556a0da2cf59fa1848f04454866f590944a0e52e",
-  "2023010102": "ed330f4c1a1242a5334ee6456dff9b3e20f6aec746bc8207110704177203773c",
-  "2023010201": "8ab2b3d1e9b63bf2c9243beefdffe211c8d2de25e9a9dd73147e388fd90fd236",
-  T2023001: "de23fc4b73036171440ef8972bd24943b4b82cdceb0b8f1838d54b8444cf3598",
-  admin: "dc55a0b5c19679e5b7823b441bac03faab10c57af5aea527116f7dce442b53e7",
-};
-
 const NOW = "2026-12-03T00:00:00.000Z";
 
 function account(input: {
@@ -91,7 +83,7 @@ function account(input: {
     userId: input.userId,
     studentId: input.studentId,
     userName: input.userName,
-    passwordHash: DEMO_PASSWORD_HASH[input.studentId] ?? "",
+    passwordHash: "",
     classId: input.classId,
     className: input.className,
     phone: input.phone,
@@ -109,10 +101,89 @@ function account(input: {
   };
 }
 
-/** 演示账号：密码统一为 888888，角色分别覆盖学生 / 教师 / 管理员。 */
+/** 演示身份占位：覆盖学生 / 教师 / 管理员三种角色；登录统一走智云认证，本地不保存口令。 */
 export function createIdentityState(): IdentityState {
   const classA = "2023 级数字经济 1 班";
   const classB = "2023 级数字经济 2 班";
+  const users: Record<string, UserAccount> = {
+    "2023010101": account({
+      userId: "b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      studentId: "2023010101",
+      userName: "陈曦",
+      roleId: 4,
+      classId: 101,
+      className: classA,
+      phone: "13800000001",
+    }),
+    "2023010102": account({
+      userId: "c7e2d3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+      studentId: "2023010102",
+      userName: "李想",
+      roleId: 4,
+      classId: 101,
+      className: classA,
+      phone: "13800000002",
+    }),
+    "2023010201": account({
+      userId: "d8f3e4a5-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
+      studentId: "2023010201",
+      userName: "周宁",
+      roleId: 4,
+      classId: 102,
+      className: classB,
+      phone: "13800000003",
+    }),
+    T2023001: account({
+      userId: "e9a4f5b6-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+      studentId: "T2023001",
+      userName: "王老师",
+      roleId: 3,
+      classId: 101,
+      className: classA,
+      phone: "13900000001",
+      teacherClassIds: [101, 102],
+    }),
+    admin: account({
+      userId: "f0b5a6c7-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
+      studentId: "admin",
+      userName: "系统管理员",
+      roleId: 1,
+      classId: 0,
+      className: "",
+      collegeId: 10,
+      majorId: 1001,
+    }),
+  };
+  // 补足两个演示班的在册学生名单（每班 10 人），让教师端的班级学情、班级对比与课堂花名册有真实规模。
+  const rosterA = ["林知夏", "周予安", "陈思远", "苏婉清", "陆景行", "许星河", "沈书瑶", "顾言深"];
+  const rosterB = ["何嘉树", "叶知秋", "江逾白", "温以宁", "程牧野", "阮清欢", "谢怀瑾", "白若溪", "纪云深"];
+  let phoneSeq = 4;
+  rosterA.forEach((userName, index) => {
+    const seq = String(index + 3).padStart(2, "0");
+    const studentId = `20230101${seq}`;
+    users[studentId] = account({
+      userId: `aa010100-0000-4000-8000-0000000000${String(index + 1).padStart(2, "0")}`,
+      studentId,
+      userName,
+      roleId: 4,
+      classId: 101,
+      className: classA,
+      phone: `138000000${String(phoneSeq++).padStart(2, "0")}`,
+    });
+  });
+  rosterB.forEach((userName, index) => {
+    const seq = String(index + 2).padStart(2, "0");
+    const studentId = `20230102${seq}`;
+    users[studentId] = account({
+      userId: `bb010200-0000-4000-8000-0000000000${String(index + 1).padStart(2, "0")}`,
+      studentId,
+      userName,
+      roleId: 4,
+      classId: 102,
+      className: classB,
+      phone: `138000000${String(phoneSeq++).padStart(2, "0")}`,
+    });
+  });
   return {
     version: 2,
     schools: [{ id: 1, name: "天择大学" }],
@@ -122,54 +193,6 @@ export function createIdentityState(): IdentityState {
       { id: 101, schoolId: 1, collegeId: 10, majorId: 1001, name: classA, grade: "2023" },
       { id: 102, schoolId: 1, collegeId: 10, majorId: 1001, name: classB, grade: "2023" },
     ],
-    users: {
-      "2023010101": account({
-        userId: "b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-        studentId: "2023010101",
-        userName: "陈曦",
-        roleId: 4,
-        classId: 101,
-        className: classA,
-        phone: "13800000001",
-      }),
-      "2023010102": account({
-        userId: "c7e2d3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-        studentId: "2023010102",
-        userName: "李想",
-        roleId: 4,
-        classId: 101,
-        className: classA,
-        phone: "13800000002",
-      }),
-      "2023010201": account({
-        userId: "d8f3e4a5-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
-        studentId: "2023010201",
-        userName: "周宁",
-        roleId: 4,
-        classId: 102,
-        className: classB,
-        phone: "13800000003",
-      }),
-      T2023001: account({
-        userId: "e9a4f5b6-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
-        studentId: "T2023001",
-        userName: "王老师",
-        roleId: 3,
-        classId: 101,
-        className: classA,
-        phone: "13900000001",
-        teacherClassIds: [101, 102],
-      }),
-      admin: account({
-        userId: "f0b5a6c7-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
-        studentId: "admin",
-        userName: "系统管理员",
-        roleId: 1,
-        classId: 0,
-        className: "",
-        collegeId: 10,
-        majorId: 1001,
-      }),
-    },
+    users,
   };
 }

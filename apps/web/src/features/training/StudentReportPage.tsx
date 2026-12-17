@@ -18,7 +18,7 @@ import {
   RotateCcw,
   Trophy,
 } from "lucide-react";
-import type { TrainingCatalog, TrainingTeachingNote } from "@smartbank/domain";
+import type { TrainingCatalog, TrainingProjectScore, TrainingTeachingNote } from "@smartbank/domain";
 import { resolveTrainingTarget, trainingTargetHref } from "@smartbank/domain";
 import { V9Shell, type V9NavItem } from "../../components/V9Shell";
 import { apiRequest, downloadCsv, exportFileName, formatTime } from "../../lib/api";
@@ -48,7 +48,48 @@ const scoreText = (done: number, score: number) => (done > 0 ? `${score}` : "—
 
 const caseLabel = (caseNo: number) => (caseNo === 1 ? "教学" : caseNo === 2 ? "练习" : "考试");
 
-/** 项目筛选：口径只有一个——项目里有没有已办结的节点。 */
+type ActiveCase = { caseNo: 1 | 2 | 3; doneNodes: number; score: number };
+
+/**
+ * 项目当前展示套次：
+ * - 教师锁定套次时只看锁定套次；
+ * - 否则优先展示「进行中」且进度最多的套次（并列取套次更高的），
+ *   没有进行中的套次时：默认套次有进度就展示默认套次，否则展示已办结套次里进度最多的那个。
+ * 这样学生在练习/考试案例里做的进度、得分与跳转套次都能对上，不会被默认套次的 0 覆盖。
+ */
+function activeCaseOf(project: TrainingProjectScore): ActiveCase {
+  const baseCaseNo = project.caseNo ?? 1;
+  const cases = project.caseScores ?? [];
+  const base = cases.find((item) => item.caseNo === baseCaseNo);
+  if (project.caseLocked || !cases.length) {
+    return {
+      caseNo: baseCaseNo,
+      doneNodes: base?.doneNodes ?? project.doneNodes,
+      score: base?.score ?? project.score,
+    };
+  }
+  const pickBest = (items: Array<{ caseNo: 1 | 2 | 3; doneNodes: number; score: number }>) =>
+    items.reduce((best, item) =>
+      item.doneNodes > best.doneNodes || (item.doneNodes === best.doneNodes && item.caseNo > best.caseNo) ? item : best,
+    );
+  const unfinished = cases.filter((item) => item.doneNodes > 0 && item.doneNodes < project.nodeCount);
+  if (unfinished.length) {
+    const item = pickBest(unfinished);
+    return { caseNo: item.caseNo, doneNodes: item.doneNodes, score: item.score };
+  }
+  const started = cases.filter((item) => item.doneNodes > 0);
+  if (!started.length || (base && base.doneNodes > 0)) {
+    return {
+      caseNo: baseCaseNo,
+      doneNodes: base?.doneNodes ?? project.doneNodes,
+      score: base?.score ?? project.score,
+    };
+  }
+  const item = pickBest(started);
+  return { caseNo: item.caseNo, doneNodes: item.doneNodes, score: item.score };
+}
+
+/** 项目筛选：「有进度」看任一套次是否有已办结节点；「未完成」看当前展示套次是否尚未全部办结。 */
 type ProjectFilter = "all" | "started" | "todo";
 
 const PROJECT_FILTERS: Array<{ key: ProjectFilter; label: string }> = [
@@ -100,11 +141,18 @@ export function StudentReportPage() {
   // 瓦片色仍按模块在全量里的位置轮换，筛掉模块不会让其余模块换色。
   const moduleViews = modules
     .map((module, index) => {
-      const projects = (scores?.projects ?? []).filter((project) => project.moduleKey === module.moduleKey);
-      const shown = projects.filter((project) =>
-        filter === "all" ? true : filter === "started" ? project.doneNodes > 0 : project.doneNodes === 0,
+      const projects = (scores?.projects ?? [])
+        .filter((project) => project.moduleKey === module.moduleKey)
+        .map((project) => {
+          const active = activeCaseOf(project);
+          const hasProgress = project.doneNodes > 0 || (project.caseScores ?? []).some((item) => item.doneNodes > 0);
+          const finished = project.nodeCount > 0 && active.doneNodes >= project.nodeCount;
+          return { project, active, hasProgress, finished };
+        });
+      const shown = projects.filter((item) =>
+        filter === "all" ? true : filter === "started" ? item.hasProgress : !item.finished,
       );
-      const hasProgress = module.doneNodes > 0 || module.score > 0 || projects.some((project) => project.doneNodes > 0);
+      const hasProgress = module.doneNodes > 0 || module.score > 0 || projects.some((item) => item.hasProgress);
       return { module, index, projects, shown, hasProgress };
     })
     .filter((view) => filter === "all" || view.shown.length > 0);
@@ -170,19 +218,22 @@ export function StudentReportPage() {
       owner,
       stamp,
     ]);
-    const projectRows: Array<Array<string | number>> = (scores?.projects ?? []).map((project) => [
-      "项目",
-      `${project.moduleKey} · ${project.projectName}`,
-      project.score,
-      "",
-      "",
-      "",
-      project.doneNodes,
-      project.nodeCount,
-      "",
-      owner,
-      stamp,
-    ]);
+    const projectRows: Array<Array<string | number>> = (scores?.projects ?? []).map((project) => {
+      const active = activeCaseOf(project);
+      return [
+        "项目",
+        `${project.moduleKey} · ${project.projectName}（${caseLabel(active.caseNo)}案例${project.caseLocked ? "·教师锁定" : ""}）`,
+        active.score,
+        "",
+        "",
+        "",
+        active.doneNodes,
+        project.nodeCount,
+        "",
+        owner,
+        stamp,
+      ];
+    });
     downloadCsv(exportFileName(owner, "实训成绩单"), [header, ...summary, ...moduleRows, ...projectRows]);
   };
 
@@ -375,7 +426,9 @@ export function StudentReportPage() {
                   {item.label}
                 </button>
               ))}
-              <span className="sr-filter-note">按项目有没有已办结节点筛选；筛完为空的项目所在模块不显示。</span>
+              <span className="sr-filter-note">
+                「有进度」= 任一套次有已办结节点；「未完成」= 当前展示套次尚未全部办结；筛完为空的项目所在模块不显示。
+              </span>
             </div>
             {moduleViews.length === 0 ? (
               <p className="rf-empty" role="status" aria-live="polite">
@@ -462,16 +515,17 @@ export function StudentReportPage() {
                           <p className="sr-module-none">本模块暂时没有可显示的项目。</p>
                         ) : (
                           <ul className="sr-projects">
-                            {shown.map((project) => {
-                              const finished = project.nodeCount > 0 && project.doneNodes >= project.nodeCount;
-                              const nodeIndex = Math.min(project.doneNodes, Math.max(project.nodeCount - 1, 0));
+                            {shown.map(({ project, active, finished }) => {
+                              const nodeIndex = Math.min(active.doneNodes, Math.max(project.nodeCount - 1, 0));
                               return (
                                 <li key={`${project.moduleKey}:${project.projectId}`} className="sr-project">
                                   <div className="sr-project-main">
                                     <b>{project.projectName}</b>
                                     <small>
-                                      已办结 {ratioText(project.doneNodes, project.nodeCount)} 节点 · 得分{" "}
-                                      {scoreText(project.doneNodes, project.score)}
+                                      当前套次 {caseLabel(active.caseNo)}案例
+                                      {project.caseLocked ? "（教师锁定）" : ""} · 已办结{" "}
+                                      {ratioText(active.doneNodes, project.nodeCount)} 节点 · 得分{" "}
+                                      {scoreText(active.doneNodes, active.score)}
                                     </small>
                                     {project.caseScores?.length ? (
                                       <span className="sr-pcases" aria-label="三次案例进度">
@@ -498,11 +552,11 @@ export function StudentReportPage() {
                                       {Array.from({ length: project.nodeCount }, (_, node) => (
                                         <Fragment key={node}>
                                           {node > 0 ? (
-                                            <span className={`v9-seg ${node <= project.doneNodes ? "is-on" : ""}`} />
+                                            <span className={`v9-seg ${node <= active.doneNodes ? "is-on" : ""}`} />
                                           ) : null}
                                           <span
                                             className={`v9-nd ${
-                                              node < project.doneNodes ? "is-done" : node === nodeIndex ? "is-cur" : ""
+                                              node < active.doneNodes ? "is-done" : node === nodeIndex ? "is-cur" : ""
                                             }`}
                                           />
                                         </Fragment>
@@ -512,7 +566,9 @@ export function StudentReportPage() {
                                       type="button"
                                       className={`v9-btn is-sm ${finished ? "" : "is-primary"}`}
                                       onClick={() =>
-                                        navigate(`/training/${project.moduleKey}/${project.projectId}?node=${nodeIndex}`)
+                                        navigate(
+                                          `/training/${project.moduleKey}/${project.projectId}?node=${nodeIndex}&case=${active.caseNo}`,
+                                        )
                                       }
                                     >
                                       {finished ? "回顾" : "继续"}

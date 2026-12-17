@@ -2222,7 +2222,7 @@
 }
 
 .cp-storytext.is-open {
-  max-height: 900px;
+  max-height: none;
   opacity: 1;
 }
 
@@ -2266,6 +2266,7 @@
 
 .cp-mats {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 10px;
 }
@@ -2288,9 +2289,11 @@
   background: var(--accent);
 }
 
-/* 案例要素表：与单据同一套品牌蓝细线表格语言，标签格浅蓝底。 */
+/* 案例要素表：与单据同一套品牌蓝细线表格语言，标签格浅蓝底。
+   右栏较窄：固定两列比例，标签允许换行、取值按需折行，避免长标签把取值列挤成细条。 */
 .cp-tb {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   border: 1px solid #b9d8f0;
   font-size: 13px;
@@ -2311,18 +2314,24 @@
 
 /* 业务要素这类键值表：标签比取值小一档，一眼能分出「名目」与「内容」。 */
 .cp-tb th {
-  width: 96px;
+  width: 36%;
   border-right: 1px solid #d7e8f7;
   background: #eaf4fd;
   color: var(--v9-ink-2);
   font-size: 12px;
   font-weight: 400;
-  white-space: nowrap;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cp-tb td {
+  width: 64%;
   color: var(--ink);
-  word-break: break-all;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 /* 与单据字段同名的要素：可一键定位到单据上对应的格子。 */
@@ -2338,17 +2347,19 @@
 
 .cp-tblink {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   width: 100%;
   /* 点击区不小于 32px：紧凑视口下按文字高度只有二十出头，定位按钮会很难点中。 */
   min-height: 32px;
-  padding: 0;
+  padding: 3px 0;
   border: 0;
   background: transparent;
   color: var(--brand);
   font: inherit;
   font-weight: 600;
+  line-height: 1.55;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 

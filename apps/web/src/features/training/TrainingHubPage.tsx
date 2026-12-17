@@ -32,7 +32,7 @@ import { V9Wheel } from "../../components/V9Wheel";
 import { apiRequest, studentErrorText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { ackInjection } from "./lesson-api";
-import { trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
+import { TRAINING_OVERVIEW_SYNC_MS, trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
 import { caseClosedText, caseFallbackText, firstOpenCase, isCaseOpen, showCaseToast } from "./case-open";
 import { RolePickerDialog } from "./RolePickerDialog";
 import { twinStations, type TwinModuleKey } from "../twin/twin-assets";
@@ -351,7 +351,7 @@ export function TrainingHubPage() {
     staleTime: 5 * 60_000,
   });
   // 首屏聚合：成绩、排名、接力单与课堂控制一次取回，与外壳右上胶囊共用同一份缓存。
-  const overviewQuery = useTrainingOverview(true, 15_000);
+  const overviewQuery = useTrainingOverview(true, TRAINING_OVERVIEW_SYNC_MS);
   const scoresData = overviewQuery.data?.scores;
   const isStudent = user?.role === "student";
   const rankData = overviewQuery.data?.rank;
@@ -651,11 +651,14 @@ export function TrainingHubPage() {
     },
   });
 
-  /** 关闭准入弹层：回到关卡列表，不进入任何节点。 */
+  /** 关闭准入弹层：回到关卡列表，不进入任何节点；保留当前选中的案例套次。 */
   const closeEntry = () => {
     setRoleError("");
     setFlowNotice("");
-    setSearchParams({}, { replace: true });
+    const next = new URLSearchParams();
+    const currentCase = searchParams.get("case");
+    if (currentCase) next.set("case", currentCase);
+    setSearchParams(next, { replace: true });
   };
 
   /** 点关卡：先看本笔业务由哪个岗位经办，选对岗位后才进入实训页面。 */

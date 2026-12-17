@@ -173,6 +173,28 @@
   color: rgba(255, 255, 255, 0.5);
 }
 
+.mc-more {
+  flex: none;
+  align-self: center;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mc-more:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.mc-more:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .mc-item {
   padding: 11px 13px;
   border-radius: 12px;

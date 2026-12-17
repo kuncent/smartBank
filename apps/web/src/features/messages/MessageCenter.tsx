@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Bell, CheckCheck, Send, X } from "lucide-react";
 import type { TrainingCatalog, TrainingModuleKey, TrainingTarget } from "@smartbank/domain";
@@ -28,7 +28,13 @@ interface MessageItem {
 interface MessagesPayload {
   messages: MessageItem[];
   unread: number;
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
 }
+
+const MESSAGE_PAGE_SIZE = 50;
 
 interface TeacherClass {
   id: number;
@@ -49,7 +55,7 @@ function formatTime(iso: string) {
 
 /**
  * 消息通知中心：占据底部中间的胶囊位，点开是消息列表与发送框。
- * 教师向班级广播，学生向本班教师提问；未读数实时反映在胶囊上。
+ * 教师向班级广播，学生向本班教师提问；未读数与最新消息定时刷新在胶囊上。
  */
 export function MessageCenter() {
   const { user } = useAuth();
@@ -118,18 +124,23 @@ export function MessageCenter() {
     if (teacher && classId === undefined && classes.length) setClassId(classes[0].id);
   }, [teacher, classId, classes]);
 
-  const messagesQuery = useQuery({
+  const messagesQuery = useInfiniteQuery({
     queryKey: [LIST_QUERY_KEY, activeClassId],
-    queryFn: () =>
-      apiRequest<MessagesPayload>(`/api/messages${activeClassId ? `?classId=${activeClassId}` : ""}`),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ page: String(pageParam), pageSize: String(MESSAGE_PAGE_SIZE) });
+      if (activeClassId) params.set("classId", String(activeClassId));
+      return apiRequest<MessagesPayload>(`/api/messages?${params.toString()}`);
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
     // 教师端班级列表就绪前 activeClassId 会是账号上的 0：此时不发请求，否则每次进页面都会先撞一次 403。
     enabled: Boolean(user) && (armed || open) && activeClassId !== undefined && activeClassId > 0,
     // 面板打开时刷新更勤：课堂上教师发完消息，学生端要尽快看到。
-    refetchInterval: open ? 15_000 : 60_000,
+    refetchInterval: open ? 5_000 : 60_000,
   });
 
-  const messages = messagesQuery.data?.messages ?? [];
-  const unread = messagesQuery.data?.unread ?? 0;
+  const messages = messagesQuery.data?.pages.flatMap((page) => page.messages) ?? [];
+  const unread = messagesQuery.data?.pages[0]?.unread ?? 0;
   const latest = messages[0];
 
   const sendMutation = useMutation({
@@ -299,6 +310,16 @@ export function MessageCenter() {
                 </article>
               );
             })}
+            {messagesQuery.hasNextPage ? (
+              <button
+                type="button"
+                className="mc-more"
+                disabled={messagesQuery.isFetchingNextPage}
+                onClick={() => void messagesQuery.fetchNextPage()}
+              >
+                {messagesQuery.isFetchingNextPage ? "正在加载更早的消息…" : "加载更早的消息"}
+              </button>
+            ) : null}
           </div>
 
           <footer className="mc-compose">

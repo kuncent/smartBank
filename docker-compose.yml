@@ -9,6 +9,12 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: "4000"
       NODE_ENV: production
+      SIMULATION_DATA_DIR: /app/data
+      # 登录唯一渠道：智云登录接口（必须能访问该地址，不再回落本地账号）
+      LOGIN_API_BASE: ${LOGIN_API_BASE:-https://ecosim.sztzjy.com:166/server}
+      LOGIN_API_TIMEOUT_MS: ${LOGIN_API_TIMEOUT_MS:-5000}
+      # 跨域来源（逗号分隔）；经 nginx 同源代理时可留空
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
     ports:
       - "${API_PORT:-4000}:4000"
     volumes:

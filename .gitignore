@@ -15,3 +15,4 @@ apps/api/data/*.db-wal
 .trae-html-share-packages/
 .screenshots/
 tmp/
+backups/

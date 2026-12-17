@@ -11,7 +11,9 @@
     "test": "pnpm -r test",
     "test:domain": "pnpm --filter @smartbank/domain test",
     "test:api": "pnpm --filter @smartbank/api test",
-    "seed": "pnpm --filter @smartbank/api seed"
+    "seed": "node scripts/reset-demo.mjs",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
@@ -19,6 +21,6 @@
     "typescript": "^5.7.3"
   },
   "engines": {
-    "node": ">=18.12"
+    "node": ">=22"
   }
 }

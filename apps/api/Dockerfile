@@ -15,6 +15,7 @@ COPY tsconfig.base.json ./
 COPY packages/domain/src ./packages/domain/src
 COPY packages/contracts/src ./packages/contracts/src
 COPY apps/api/src ./apps/api/src
+COPY apps/api/vendor ./apps/api/vendor
 COPY apps/api/tsconfig.json ./apps/api/tsconfig.json
 RUN pnpm --filter @smartbank/api build
 RUN pnpm --filter @smartbank/api deploy --legacy --prod deploy
@@ -32,6 +33,8 @@ RUN addgroup -S smartbank \
     && chown -R smartbank:smartbank /app
 
 COPY --from=build --chown=smartbank:smartbank /app/deploy/ ./
+# 实训引擎运行时按文件读取 apps/api/vendor（目录、判分、题库），必须随镜像带入。
+COPY --from=build --chown=smartbank:smartbank /app/apps/api/vendor ./vendor
 
 USER smartbank
 EXPOSE 4000

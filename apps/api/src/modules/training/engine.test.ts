@@ -290,6 +290,27 @@ describe("实训内容引擎契约", () => {
     expect([...byKey.values()].filter((field) => field.key !== wrongKey).every((field) => field.score === 1)).toBe(true);
   });
 
+  it("用过字段提示的字段按 0.4 系数计分，未用提示的字段不受影响", () => {
+    const moduleKey: TrainingModuleKey = "counter";
+    const projectId = 1;
+    const rt = initialRuntime(moduleKey, projectId, 1);
+    const answer = answerKeyOf(moduleKey, projectId, 0, 1, rt);
+    const plain = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: answer, attempts: {}, hints: {}, rt });
+    const target = plain?.fields.find((field) => field.key in answer && field.score === 1);
+    expect(target).toBeTruthy();
+    const hinted = evaluateNode({
+      moduleKey,
+      projectId,
+      nodeIndex: 0,
+      form: answer,
+      attempts: {},
+      hints: { [target!.key]: true },
+      rt,
+    });
+    expect(hinted?.fields.find((field) => field.key === target!.key)?.score).toBeCloseTo(0.4, 6);
+    expect(hinted?.fields.filter((field) => field.key !== target!.key).every((field) => field.score === 1)).toBe(true);
+  });
+
   it("每个节点都有办理岗位，跨岗位节点会要求接力", () => {
     for (const moduleKey of MODULES) {
       for (const project of listProjects(moduleKey)) {

@@ -59,6 +59,8 @@ export function GuideTour({ steps, open, onClose }: GuideTourProps) {
   const [index, setIndex] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const [tipHeight, setTipHeight] = useState(TIP_HEIGHT);
+  // 视口尺寸放进 state：窗口缩放时说明框宽度与夹取位置跟着重算，小屏（如 320px）也不会溢出。
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const tipRef = useRef<HTMLDivElement>(null);
   const step = steps[index];
   const missing = box === null;
@@ -86,6 +88,19 @@ export function GuideTour({ steps, open, onClose }: GuideTourProps) {
 
   useEffect(() => {
     if (open) setIndex(0);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () =>
+      setViewport((current) =>
+        current.width === window.innerWidth && current.height === window.innerHeight
+          ? current
+          : { width: window.innerWidth, height: window.innerHeight },
+      );
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, [open]);
 
   useLayoutEffect(() => {
@@ -143,9 +158,10 @@ export function GuideTour({ steps, open, onClose }: GuideTourProps) {
 
   if (!open || !step) return null;
 
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-  const tipWidth = TIP_WIDTH;
+  const viewportWidth = viewport.width;
+  const viewportHeight = viewport.height;
+  // 窄屏（≤364px）时说明框收窄到视口内，避免左右溢出被裁掉。
+  const tipWidth = Math.min(TIP_WIDTH, Math.max(160, viewportWidth - EDGE * 2));
   // 内容再长也不让说明框越过视口：超高时在框内滚动，底部按钮始终点得到。
   const tipMaxHeight = Math.max(180, viewportHeight - EDGE * 2);
   const clampLeft = (left: number) => Math.min(Math.max(EDGE, left), Math.max(EDGE, viewportWidth - tipWidth - EDGE));
@@ -213,7 +229,7 @@ export function GuideTour({ steps, open, onClose }: GuideTourProps) {
       <div
         className="tg-tip"
         ref={tipRef}
-        style={{ top: tipTop, left: tipLeft, width: TIP_WIDTH, maxHeight: tipMaxHeight }}
+        style={{ top: tipTop, left: tipLeft, width: tipWidth, maxHeight: tipMaxHeight }}
       >
         <div className="tg-tip-head">
           <span className="tg-step">

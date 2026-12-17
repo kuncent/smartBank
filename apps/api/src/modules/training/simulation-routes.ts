@@ -42,14 +42,60 @@ function numberOf(value: unknown, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/** 指标以整数入档：前端给什么都收敛成非负整数，避免脏数据进成绩。 */
+function clampInt(value: unknown, max: number) {
+  return Math.min(max, Math.max(0, Math.round(numberOf(value))));
+}
+
+/**
+ * 仿真指标以过程计数为准在服务端重算：客户端提交的四维与总评一律忽略，
+ * 全部限幅到 0–100，避免被篡改出 999 分或前后不一致的假成绩。
+ */
 function metricsOf(raw: unknown): SimulationMetrics {
   const source = (raw ?? {}) as Record<string, unknown>;
-  const metrics = createEmptyMetrics();
-  for (const key of Object.keys(metrics) as Array<keyof SimulationMetrics>) {
-    metrics[key] = Math.max(0, Math.round(numberOf(source[key])));
+  const served = clampInt(source.served, 10_000);
+  const rejects = clampInt(source.rejects, 10_000);
+  const complaints = clampInt(source.complaints, 10_000);
+  const lost = clampInt(source.lost, 10_000);
+  const unverified = clampInt(source.unverified, 10_000);
+  const unreported = clampInt(source.unreported, 10_000);
+  const audits = clampInt(source.audits, 10_000);
+  const soothed = clampInt(source.soothed, 10_000);
+  const avgWait = clampInt(source.avgWait, 1_440);
+  const satisfaction = clampInt(source.satisfaction, 100);
+  let result = 0;
+  let compliance = 0;
+  let experience = 0;
+  let collaboration = 0;
+  if (served + rejects > 0) {
+    result = Math.min(100, Math.round((served / (served + rejects)) * 100));
+    compliance = Math.min(100, Math.max(0, 100 - unverified * 20 - unreported * 30 - audits * 15));
+    experience = Math.min(100, Math.max(0, satisfaction - lost * 10 - complaints * 5));
+    collaboration = Math.min(
+      100,
+      Math.max(0, 100 - complaints * 12 - lost * 15 + Math.min(10, soothed * 5)),
+    );
   }
-  return metrics;
+  const total = Math.min(
+    100,
+    Math.max(0, Math.round(result * 0.4 + compliance * 0.25 + experience * 0.25 + collaboration * 0.1)),
+  );
+  return {
+    served,
+    rejects,
+    complaints,
+    lost,
+    unverified,
+    unreported,
+    audits,
+    soothed,
+    avgWait,
+    satisfaction,
+    result,
+    compliance,
+    experience,
+    collaboration,
+    total,
+  };
 }
 
 export async function simulationRoutes(
@@ -91,6 +137,14 @@ export async function simulationRoutes(
 
     repository.transaction(() => {
       const existing = carried ?? repository.openRun(userKey);
+      // 营业日模式一经开启即锁定：不能把进行中的考核日改成练习日再删除重开。
+      if (existing && existing.mode !== mode) {
+        failure =
+          existing.mode === "exam"
+            ? "考核日进行中不可切换为练习日"
+            : "当前还有未结算的练习日，请先结算或放弃后再开始新的营业日";
+        return;
+      }
       if (mode === "exam") {
         // 考核日限 3 次：已结算的考核日不再新增，避免反复刷分。
         const finishedExams = repository
@@ -101,8 +155,9 @@ export async function simulationRoutes(
           return;
         }
         // 考核日禁止回退：快照回退会让时钟倒退，服务端直接拒绝。
+        // 走到这里 existing 若存在，模式已与 mode 一致（考核日），不再依赖可变的 mode 判断。
         const clock = Math.max(0, numberOf(body.clock));
-        if (existing && existing.mode === "exam" && clock < existing.clock) {
+        if (existing && clock < existing.clock) {
           failure = "考核日不可回退到更早的时点";
           return;
         }
@@ -123,7 +178,7 @@ export async function simulationRoutes(
         startedAt: now,
         updatedAt: now,
       };
-      run.mode = mode;
+      // mode 创建后不再改写（上方已拒绝模式切换），保证考核日记录不可被降级成练习日。
       run.phase = phase;
       // 已结算的存档只接受收尾阶段的存档：结算那一刻的现场与四维就是这一日的最终结果，不再改写。
       if (!run.finishedAt) {

@@ -213,8 +213,8 @@ function computeMetrics(customers: SimCustomer[], stats: SimStats, pending: numb
   const result = Math.round((stats.served / (stats.served + stats.rejects)) * 100);
   const compliance = Math.max(0, 100 - stats.unverified * 20 - stats.unreported * 30 - stats.audits * 15);
   const experience = Math.max(0, satisfaction - stats.lost * 10 - stats.complaints * 5);
-  const collaboration = Math.max(0, 100 - stats.complaints * 12 - stats.lost * 15 + Math.min(10, stats.soothed * 5));
-  const total = Math.round(result * 0.4 + compliance * 0.25 + experience * 0.25 + collaboration * 0.1);
+  const collaboration = Math.min(100, Math.max(0, 100 - stats.complaints * 12 - stats.lost * 15 + Math.min(10, stats.soothed * 5)));
+  const total = Math.min(100, Math.max(0, Math.round(result * 0.4 + compliance * 0.25 + experience * 0.25 + collaboration * 0.1)));
   return { ...stats, avgWait, satisfaction, result, compliance, experience, collaboration, total, pending };
 }
 

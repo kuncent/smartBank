@@ -1,14 +1,10 @@
-﻿import { mkdtemp, rm, writeFile } from "node:fs/promises";
+﻿import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
-  KpiMetric,
-  RiskEvent,
-  Scenario,
-  ScenarioEvent,
   TrainingCatalog,
   TrainingProgressView,
   TrainingProjectSpec,
@@ -17,7 +13,6 @@ import type {
 import { createIdentityState, createEmptyMetrics, authRequirementOf } from "@smartbank/domain";
 import { createApp } from "./app";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
-import { SimulationRepository } from "./infrastructure/repositories/simulation-repository";
 import { JsonStore } from "./infrastructure/store/json-store";
 import { SessionStore } from "./modules/auth/sessions";
 import { answerKeyOf, listProjects, quizAnswerKeyOf, authAccountsOf, publicSpec } from "./modules/training/engine";
@@ -26,10 +21,128 @@ import { TrainingRepository } from "./modules/training/repository";
 let app: FastifyInstance;
 let tempDir: string;
 
+/**
+ * 登录唯一渠道是智云接口：测试用本地假智云服务承接 /api/user/encrypt 与 /api/user/login，
+ * 账号与种子身份占位一一对应，校验真实登录链路但不访问外网。
+ */
+const DEMO_PASSWORD = "888888";
+const zhiyunProfiles: Record<
+  string,
+  { userId: string; name: string; roleId: number; classId: number; className: string; collegeId: number; majorId: number }
+> = {
+  "2023010101": {
+    userId: "b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    name: "陈曦",
+    roleId: 4,
+    classId: 101,
+    className: "2023 级数字经济 1 班",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  "2023010102": {
+    userId: "c7e2d3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+    name: "李想",
+    roleId: 4,
+    classId: 101,
+    className: "2023 级数字经济 1 班",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  "2023010201": {
+    userId: "d8f3e4a5-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
+    name: "周宁",
+    roleId: 4,
+    classId: 102,
+    className: "2023 级数字经济 2 班",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  T2023001: {
+    userId: "e9a4f5b6-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+    name: "王老师",
+    roleId: 3,
+    classId: 101,
+    className: "2023 级数字经济 1 班",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  admin: {
+    userId: "f0b5a6c7-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
+    name: "系统管理员",
+    roleId: 1,
+    classId: 0,
+    className: "",
+    collegeId: 10,
+    majorId: 1001,
+  },
+};
+
+let zhiyunServer: Server;
+let previousLoginBase: string | undefined;
+
+beforeAll(async () => {
+  previousLoginBase = process.env.LOGIN_API_BASE;
+  zhiyunServer = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const send = (body: unknown) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === "GET" && url.pathname === "/api/user/encrypt") {
+      send({ code: 200, msg: "加密成功", data: `cipher:${url.searchParams.get("pwd") ?? ""}` });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/user/login") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const body = new URLSearchParams(raw);
+      const username = body.get("username") ?? "";
+      const profile = zhiyunProfiles[username];
+      if (!profile) {
+        send({ code: 401, msg: "账号不存在", data: null });
+        return;
+      }
+      if (body.get("passwordEncode") !== `cipher:${DEMO_PASSWORD}`) {
+        send({ code: 401, msg: "密码错误", data: null });
+        return;
+      }
+      send({
+        code: 200,
+        msg: null,
+        data: {
+          userId: profile.userId,
+          name: profile.name,
+          username,
+          studentId: username,
+          roleId: profile.roleId,
+          classId: profile.classId,
+          className: profile.className,
+          schoolId: 1,
+          schoolName: "天择大学",
+          collegeId: profile.collegeId,
+          majorId: profile.majorId,
+          accessToken: `mock-access-${username}`,
+        },
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => zhiyunServer.listen(0, "127.0.0.1", resolve));
+  const address = zhiyunServer.address() as { port: number };
+  process.env.LOGIN_API_BASE = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => zhiyunServer.close(() => resolve()));
+  if (previousLoginBase === undefined) delete process.env.LOGIN_API_BASE;
+  else process.env.LOGIN_API_BASE = previousLoginBase;
+});
+
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), "smartbank-api-test-"));
   app = await createApp({
-    simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
     identity: new IdentityRepository(join(tempDir, "identity-state.json")),
     training: new TrainingRepository(join(tempDir, "training.db")),
     sessions: new SessionStore(join(tempDir, "sessions.json")),
@@ -136,9 +249,9 @@ describe("health and authentication", () => {
     expect(health.json()).toMatchObject({ status: "ok", service: "smartbank-api" });
     expect(Number.isNaN(Date.parse(health.json().timestamp))).toBe(false);
 
-    const dashboard = await app.inject({ method: "GET", url: "/api/dashboard" });
-    expect(dashboard.statusCode).toBe(401);
-    expect(dashboard.json()).toMatchObject({ message: "请先登录" });
+    const catalog = await app.inject({ method: "GET", url: "/api/training/catalog" });
+    expect(catalog.statusCode).toBe(401);
+    expect(catalog.json()).toMatchObject({ message: "请先登录" });
   });
 
   it("validates login, returns a session, and invalidates it on logout", async () => {
@@ -172,7 +285,7 @@ describe("health and authentication", () => {
       collegeId: 10,
       majorId: 1001,
     });
-    expect(session.source).toBe("local");
+    expect(session.source).toBe("external");
     expect(Date.parse(session.expiresAt)).toBeGreaterThan(Date.now());
 
     const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: authorization(session.token) });
@@ -214,6 +327,15 @@ describe("store concurrency and versioning", () => {
     });
     const reopened = new JsonStore(file, () => ({ version: 1, value: 0 }));
     await expect(reopened.load()).rejects.toThrow(/高于程序支持的/);
+  });
+
+  it("refuses to overwrite a corrupted state file and reports the parse error", async () => {
+    const file = join(tempDir, "corrupt.json");
+    await writeFile(file, "{ not valid json", "utf8");
+    const store = new JsonStore(file, () => ({ version: 1, value: 0 }));
+    await expect(store.load()).rejects.toThrow(/已损坏/);
+    // 损坏文件保持原样，绝不能被种子静默覆盖。
+    expect(await readFile(file, "utf8")).toBe("{ not valid json");
   });
 
   it("migrates an older state file when a migration is provided", async () => {
@@ -346,17 +468,14 @@ describe("login hardening", () => {
     expect(unknown.json().message).toBe(wrong.json().message);
   });
 
-  it("upgrades the legacy password hash to scrypt after a successful login", async () => {
+  it("本地身份占位不保存口令哈希，登录只经智云校验", async () => {
     const identity = new IdentityRepository(join(tempDir, "identity-state.json"));
     await identity.load();
-    expect(identity.findByUsername("2023010101")?.passwordHash).not.toMatch(/^scrypt\$/);
-    await login("student");
-    const upgraded = new IdentityRepository(join(tempDir, "identity-state.json"));
-    await upgraded.load();
-    expect(upgraded.findByUsername("2023010101")?.passwordHash).toMatch(/^scrypt\$/);
-    // 升级后仍能用原密码登录。
-    const again = await login("student");
-    expect(again.token).toMatch(/^[a-f0-9]{48}$/);
+    expect(identity.findByUsername("2023010101")?.passwordHash).toBe("");
+    const student = await login("student");
+    expect(student.source).toBe("external");
+    expect(student.token).toMatch(/^[a-f0-9]{48}$/);
+    expect("accessToken" in student).toBe(false);
   });
 
   it("rate limits repeated failed logins", async () => {
@@ -377,7 +496,6 @@ describe("session persistence", () => {
   it("keeps a session across restarts and renews it on use", async () => {
     const session = await login("student");
     const restarted = await createApp({
-      simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
       identity: new IdentityRepository(join(tempDir, "identity-state.json")),
       training: new TrainingRepository(join(tempDir, "training.db")),
       sessions: new SessionStore(join(tempDir, "sessions.json")),
@@ -395,231 +513,6 @@ describe("session persistence", () => {
     await after.load();
     expect(after.find(session.token)!.expiresAt).toBe(expiresBefore);
     await restarted.close();
-  });
-});
-
-describe("dashboard and scenario progression", () => {
-  it("returns the seeded dashboard for teachers and hides the showcase layer from students", async () => {
-    const student = await login("student");
-    for (const url of ["/api/dashboard", "/api/strategies", "/api/risk-events", "/api/decisions", "/api/assessment"]) {
-      const denied = await app.inject({ method: "GET", url, headers: authorization(student.token) });
-      expect(denied.statusCode).toBe(403);
-      expect(denied.json()).toMatchObject({ message: "展示层仅对教师开放" });
-    }
-    const studentWrite = await app.inject({
-      method: "POST",
-      url: "/api/decisions",
-      headers: authorization(student.token),
-      payload: { title: "越权决策", summary: "不应写入" },
-    });
-    expect(studentWrite.statusCode).toBe(403);
-
-    const { token } = await login("teacher");
-    const response = await app.inject({ method: "GET", url: "/api/dashboard", headers: authorization(token) });
-
-    expect(response.statusCode).toBe(200);
-    const dashboard = response.json() as {
-      scenario: Scenario;
-      kpis: KpiMetric[];
-      activities: ScenarioEvent[];
-      tasks: Array<{ id: string }>;
-    };
-    expect(dashboard.scenario.id).toBe("scenario-quarter-operation");
-    expect(dashboard.kpis.length).toBeGreaterThan(0);
-    expect(dashboard.activities.length).toBeGreaterThan(0);
-    expect(dashboard.tasks.length).toBeGreaterThan(0);
-  });
-
-  it("advances the requested periods and rejects invalid advancement requests", async () => {
-    const { token } = await login("teacher");
-    const headers = authorization(token);
-    const initial = await app.inject({ method: "GET", url: "/api/dashboard", headers });
-    const initialBody = initial.json() as { scenario: Scenario; kpis: KpiMetric[]; trend: unknown[] };
-
-    const invalid = await app.inject({
-      method: "POST",
-      url: `/api/scenarios/${initialBody.scenario.id}/advance`,
-      headers,
-      payload: { periods: 5 },
-    });
-    expect(invalid.statusCode).toBe(400);
-
-    const wrongScenario = await app.inject({
-      method: "POST",
-      url: "/api/scenarios/another-scenario/advance",
-      headers,
-      payload: { periods: 1 },
-    });
-    expect(wrongScenario.statusCode).toBe(400);
-
-    const advanced = await app.inject({
-      method: "POST",
-      url: `/api/scenarios/${initialBody.scenario.id}/advance`,
-      headers,
-      payload: { periods: 2 },
-    });
-    expect(advanced.statusCode).toBe(200);
-    const body = advanced.json() as { scenario: Scenario; kpis: KpiMetric[]; trend: unknown[]; activities: ScenarioEvent[] };
-    expect(body.scenario.currentPeriod).toBe(initialBody.scenario.currentPeriod + 2);
-    expect(body.scenario.progress).toBe(100);
-    expect(body.scenario.status).toBe("completed");
-    expect(body.trend).toHaveLength(initialBody.trend.length + 2);
-    expect(body.kpis.find((metric) => metric.id === "customers")?.value).toBeGreaterThan(
-      initialBody.kpis.find((metric) => metric.id === "customers")?.value ?? 0,
-    );
-    expect(body.activities[0].title).toBe("市场环境更新");
-  });
-});
-
-describe("strategy and risk workflows", () => {
-  it("creates a strategy, applies its impact, and persists it in the strategy list", async () => {
-    const { token } = await login("teacher");
-    const headers = authorization(token);
-    const before = await app.inject({ method: "GET", url: "/api/strategies", headers });
-    const beforeBody = before.json() as { items: unknown[] };
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/strategies",
-      headers,
-      payload: {
-        name: "Automated acquisition strategy",
-        type: "acquisition",
-        segment: "young",
-        channel: "mobile",
-        budget: 100_000,
-        riskAppetite: 20,
-        targetLift: 20,
-        description: "Integration test",
-      },
-    });
-
-    expect(response.statusCode).toBe(201);
-    const body = response.json() as {
-      strategy: { id: string; status: string; actualLift: number };
-      items: Array<{ id: string; name: string }>;
-    };
-    expect(body.strategy.id).toMatch(/^str-/);
-    expect(body.strategy).toMatchObject({ status: "running", actualLift: 3.6 });
-    expect(body.items).toHaveLength(beforeBody.items.length + 1);
-    expect(body.items[0]).toMatchObject({ id: body.strategy.id, name: "Automated acquisition strategy" });
-
-    const persisted = await app.inject({ method: "GET", url: "/api/strategies", headers });
-    expect(persisted.statusCode).toBe(200);
-    expect((persisted.json() as { items: Array<{ id: string }> }).items.some((item) => item.id === body.strategy.id)).toBe(true);
-
-    const invalid = await app.inject({
-      method: "POST",
-      url: "/api/strategies",
-      headers,
-      payload: { name: "Invalid", type: "acquisition", segment: "young", channel: "mobile", budget: -1, riskAppetite: 20, targetLift: 20 },
-    });
-    expect(invalid.statusCode).toBe(400);
-  });
-
-  it("resolves an open risk event and rejects invalid or unknown decisions", async () => {
-    const { token } = await login("teacher");
-    const headers = authorization(token);
-    const riskResponse = await app.inject({ method: "GET", url: "/api/risk-events?status=open", headers });
-    expect(riskResponse.statusCode).toBe(200);
-    const event = (riskResponse.json() as { items: RiskEvent[] }).items[0];
-    expect(event).toBeDefined();
-
-    const dashboard = await app.inject({ method: "GET", url: "/api/dashboard", headers });
-    const fraudLoss = (dashboard.json() as { kpis: KpiMetric[] }).kpis.find((metric) => metric.id === "fraud-loss")?.value ?? 0;
-
-    const resolved = await app.inject({
-      method: "POST",
-      url: `/api/risk-events/${event.id}/resolve`,
-      headers,
-      payload: { decision: "block" },
-    });
-    expect(resolved.statusCode).toBe(200);
-    const body = resolved.json() as { event: RiskEvent; kpis: KpiMetric[]; activities: ScenarioEvent[] };
-    expect(body.event.status).toBe("resolved");
-    expect(body.kpis.find((metric) => metric.id === "fraud-loss")?.value).toBe(Math.round(fraudLoss - 0.35));
-    expect(body.activities[0]).toMatchObject({ title: "风险事件已拦截", source: "风险中心" });
-
-    const invalid = await app.inject({
-      method: "POST",
-      url: `/api/risk-events/${event.id}/resolve`,
-      headers,
-      payload: { decision: "ignore" },
-    });
-    expect(invalid.statusCode).toBe(400);
-
-    const missing = await app.inject({
-      method: "POST",
-      url: "/api/risk-events/missing-event/resolve",
-      headers,
-      payload: { decision: "block" },
-    });
-    expect(missing.statusCode).toBe(404);
-  });
-});
-
-describe("teacher permissions and event injection", () => {
-  it("allows teachers and admins but rejects students on teacher endpoints", async () => {
-    const student = await login("student");
-    const studentOverview = await app.inject({ method: "GET", url: "/api/teacher/overview", headers: authorization(student.token) });
-    expect(studentOverview.statusCode).toBe(403);
-    const studentStatus = await app.inject({
-      method: "POST",
-      url: "/api/teacher/scenario/status",
-      headers: authorization(student.token),
-      payload: { status: "paused" },
-    });
-    expect(studentStatus.statusCode).toBe(403);
-
-    const teacher = await login("teacher");
-    const teacherOverview = await app.inject({ method: "GET", url: "/api/teacher/overview", headers: authorization(teacher.token) });
-    expect(teacherOverview.statusCode).toBe(200);
-    expect((teacherOverview.json() as { students: unknown[] }).students.length).toBeGreaterThan(0);
-
-    const paused = await app.inject({
-      method: "POST",
-      url: "/api/teacher/scenario/status",
-      headers: authorization(teacher.token),
-      payload: { status: "paused" },
-    });
-    expect(paused.statusCode).toBe(200);
-    expect(paused.json()).toMatchObject({ scenario: { status: "paused" } });
-
-    const admin = await login("admin");
-    const adminOverview = await app.inject({ method: "GET", url: "/api/teacher/overview", headers: authorization(admin.token) });
-    expect(adminOverview.statusCode).toBe(200);
-  });
-
-  it("injects a teacher event into the dashboard and validates input and permissions", async () => {
-    const student = await login("student");
-    const forbidden = await app.inject({
-      method: "POST",
-      url: "/api/teacher/events",
-      headers: authorization(student.token),
-      payload: { title: "Student event", description: "Should be forbidden", severity: "critical" },
-    });
-    expect(forbidden.statusCode).toBe(403);
-
-    const teacher = await login("teacher");
-    const headers = authorization(teacher.token);
-    const payload = { title: "Liquidity stress test", description: "Inject a critical market event", severity: "critical" };
-    const response = await app.inject({ method: "POST", url: "/api/teacher/events", headers, payload });
-    expect(response.statusCode).toBe(200);
-    const activity = (response.json() as { activities: ScenarioEvent[] }).activities[0];
-    expect(activity).toMatchObject({ ...payload, source: "教师注入" });
-    expect(activity.id).toMatch(/^teacher-event-/);
-    expect(Number.isNaN(Date.parse(activity.time))).toBe(false);
-
-    const dashboard = await app.inject({ method: "GET", url: "/api/dashboard", headers });
-    expect((dashboard.json() as { activities: ScenarioEvent[] }).activities[0].id).toBe(activity.id);
-
-    const invalid = await app.inject({
-      method: "POST",
-      url: "/api/teacher/events",
-      headers,
-      payload: { title: "", description: "", severity: "critical" },
-    });
-    expect(invalid.statusCode).toBe(400);
   });
 });
 
@@ -934,7 +827,7 @@ describe("training business flow and scoring", () => {
     const classes = classesResponse.json() as {
       classes: Array<{ id: number; studentCount: number; enabledModules: number }>;
     };
-    expect(classes.classes.find((item) => item.id === 101)?.studentCount).toBe(2);
+    expect(classes.classes.find((item) => item.id === 101)?.studentCount).toBe(10);
 
     const settingsResponse = await app.inject({
       method: "GET",
@@ -1014,7 +907,18 @@ describe("training business flow and scoring", () => {
       average: { overall: number };
       moduleWeights: Record<string, number>;
     };
-    expect(scoreBody.students.map((item) => item.studentId)).toEqual(["2023010101", "2023010102"]);
+    expect(scoreBody.students.map((item) => item.studentId)).toEqual([
+      "2023010101",
+      "2023010102",
+      "2023010103",
+      "2023010104",
+      "2023010105",
+      "2023010106",
+      "2023010107",
+      "2023010108",
+      "2023010109",
+      "2023010110",
+    ]);
     expect(scoreBody.students[0].scores.modules).toHaveLength(4);
     expect(scoreBody.moduleWeights).toEqual({ counter: 25, pay: 25, credit: 25, itl: 25 });
 
@@ -1474,7 +1378,6 @@ describe("training role handoff", () => {
     const identityFile = join(tempDir, "identity-other-teacher.json");
     await writeFile(identityFile, JSON.stringify(identity), "utf8");
     const scoped = await createApp({
-      simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
       identity: new IdentityRepository(identityFile),
       training: new TrainingRepository(join(tempDir, "training.db")),
       sessions: new SessionStore(join(tempDir, "sessions.json")),
@@ -1883,7 +1786,8 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
   it("limits exam days and only counts exam settlements in the simulation score", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
-    const metrics = { ...createEmptyMetrics(), served: 6, total: 82 };
+    // 服务端按过程计数重算：served=4/rejects=1 → 结果 80；unverified=2 → 合规 60；满意度 100 → 体验 100；协同 100 → 总评 82。
+    const metrics = { ...createEmptyMetrics(), served: 4, rejects: 1, satisfaction: 100, unverified: 2, total: 82 };
 
     const practice = await app.inject({
       method: "POST",
@@ -1949,7 +1853,6 @@ describe("teacher class scope", () => {
     const identityFile = join(tempDir, "identity-legacy.json");
     await writeFile(identityFile, JSON.stringify(legacy), "utf8");
     const scoped = await createApp({
-      simulation: new SimulationRepository(join(tempDir, "scoped-simulation.json")),
       identity: new IdentityRepository(identityFile),
       training: new TrainingRepository(join(tempDir, "scoped-training.db")),
       sessions: new SessionStore(join(tempDir, "scoped-sessions.json")),
@@ -2229,7 +2132,8 @@ describe("上线前多账号验收", () => {
     });
   }
 
-  const examMetrics = { ...createEmptyMetrics(), served: 6, result: 80, compliance: 85, experience: 82, collaboration: 90, total: 82 };
+  // 过程计数 → 服务端重算结果 80、合规 60、体验 100、协同 100，总评 82（客户端提交的四维/总评不参与计算）。
+  const examMetrics = { ...createEmptyMetrics(), served: 4, rejects: 1, satisfaction: 100, unverified: 2, total: 82 };
 
   it("学生访问教师端接口一律 403，写接口不泄露参数校验细节", async () => {
     const student = await login("student");
@@ -2477,7 +2381,7 @@ describe("上线前多账号验收", () => {
   it("结算后的收尾存档续写同一条，不新增记录也不多扣考核次数", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
-    const metrics = { ...createEmptyMetrics(), served: 5, total: 80 };
+    const metrics = examMetrics;
 
     const settled = await app.inject({
       method: "POST",
@@ -2508,7 +2412,7 @@ describe("上线前多账号验收", () => {
     expect(debrief.statusCode).toBe(200);
     const debriefRun = (debrief.json() as { run: { id: string; metrics: { total: number } } }).run;
     expect(debriefRun.id).toBe(runId);
-    expect(debriefRun.metrics.total).toBe(80);
+    expect(debriefRun.metrics.total).toBe(82);
 
     // 别的账号拿不到别人的存档：按新存档落库。
     const classmate = await loginAs("2023010102");
@@ -2536,7 +2440,7 @@ describe("上线前多账号验收", () => {
     // 同一天只落一条结算记录：一次考核日只扣一次次数。
     expect(composition?.examRuns).toBe(1);
     expect(composition?.simulationRuns).toBe(1);
-    expect(composition?.simulation).toBe(80);
+    expect(composition?.simulation).toBe(82);
   });
 
   it("成绩构成可调，合计必须为 100", async () => {
@@ -2815,9 +2719,8 @@ describe("上线前多账号验收", () => {
 describe("外部登录接口对接", () => {
   let server: Server;
   let base = "";
-  let mode: "ok" | "not-found" | "wrong-password" = "ok";
+  let mode: "ok" | "not-found" | "wrong-password" | "broken" = "ok";
   let previousBase: string | undefined;
-  let previousStrict: string | undefined;
 
   const studentProfile = {
     userId: "ext-student-id",
@@ -2855,10 +2758,14 @@ describe("外部登录接口对接", () => {
   beforeEach(async () => {
     mode = "ok";
     previousBase = process.env.LOGIN_API_BASE;
-    previousStrict = process.env.LOGIN_API_STRICT;
     server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (req.method === "GET" && url.pathname === "/api/user/encrypt") {
+        if (mode === "broken") {
+          res.writeHead(500, { "Content-Type": "text/plain" });
+          res.end("upstream error");
+          return;
+        }
         reply(res, { code: 200, msg: "加密成功", data: "cipher" });
         return;
       }
@@ -2896,15 +2803,12 @@ describe("外部登录接口对接", () => {
     const address = server.address() as { port: number };
     base = `http://127.0.0.1:${address.port}`;
     process.env.LOGIN_API_BASE = base;
-    process.env.LOGIN_API_STRICT = "false";
   });
 
   afterEach(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (previousBase === undefined) delete process.env.LOGIN_API_BASE;
     else process.env.LOGIN_API_BASE = previousBase;
-    if (previousStrict === undefined) delete process.env.LOGIN_API_STRICT;
-    else process.env.LOGIN_API_STRICT = previousStrict;
   });
 
   it("外部登录成功后按返回字段落库学校、班级、身份与学号", async () => {
@@ -2914,8 +2818,10 @@ describe("外部登录接口对接", () => {
       payload: { username: "ext-student", password: "123qwe" },
     });
     expect(response.statusCode).toBe(200);
-    const body = response.json() as { token: string; user: User; source: string };
+    const body = response.json() as { token: string; user: User; source: string; accessToken?: string };
     expect(body.source).toBe("external");
+    // 外部 accessToken 仅保存在服务端会话里，响应不得下发给浏览器。
+    expect(body.accessToken).toBeUndefined();
     expect(body.user).toMatchObject({
       id: "ext-student-id",
       role: "student",
@@ -2977,23 +2883,31 @@ describe("外部登录接口对接", () => {
     expect(ids).not.toContain(102);
   });
 
-  it("外部账号不存在时回退本地历史账号；密码错误不回退", async () => {
+  it("登录只有智云一个渠道：外部拒绝或不返回该账号时不再回落本地账号", async () => {
     mode = "not-found";
-    const local = await app.inject({
+    const notFound = await app.inject({
       method: "POST",
       url: "/api/auth/login",
       payload: { username: "2023010101", password: "888888" },
     });
-    expect(local.statusCode).toBe(200);
-    expect((local.json() as { source: string }).source).toBe("local");
+    expect(notFound.statusCode).toBe(401);
 
     mode = "wrong-password";
     const denied = await app.inject({
       method: "POST",
       url: "/api/auth/login",
-      payload: { username: "2023010101", password: "888888" },
+      payload: { username: "admin", password: "888888" },
     });
     expect(denied.statusCode).toBe(401);
+
+    // 外部服务异常时返回 503，同样不允许拿本地演示口令登录。
+    mode = "broken";
+    const unavailable = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { username: "admin", password: "888888" },
+    });
+    expect(unavailable.statusCode).toBe(503);
   });
 
   it("无效的 URL Token 返回明确的重新登录提示", async () => {
@@ -3228,9 +3142,9 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     const scores = await app.inject({ method: "GET", url: "/api/training/scores", headers });
     const counter = (scores.json() as TrainingProgressView).modules.find((item) => item.moduleKey === "counter");
     expect(counter?.doneNodes).toBe(0);
-    // 节点未办结，已提交的检验仍计入知识分（第 1 套 100%，另两套无检验按 0，权重 30/30/40）。
+    // 节点未办结，已提交的检验仍计入知识分；默认只开放第 1 套，开放套次归一化后知识分为 100。
     expect(counter?.caseScores?.find((item) => item.caseNo === 1)?.knowledge).toBe(100);
-    expect(counter?.knowledge).toBe(30);
+    expect(counter?.knowledge).toBe(100);
   });
 
   it("目录节点总数与成绩口径一致（按名称 + 单据类型去重）", async () => {
@@ -3268,6 +3182,170 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
 
     const notes = await app.inject({ method: "GET", url: "/api/training/notes", headers: authorization(student.token) });
     expect((notes.json() as { notes: unknown[] }).notes).toHaveLength(1);
+  });
+
+  it("需授权节点缺授权时不允许沿用，完成授权后正常提交", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    let found: { moduleKey: "counter" | "pay" | "credit" | "itl"; targetId: number; sourceId: number; sourceIndex: number } | null = null;
+    for (const moduleKey of ["counter", "pay", "credit", "itl"] as const) {
+      const projects = listProjects(moduleKey);
+      for (const target of projects) {
+        const spec = publicSpec(moduleKey, target.id, 0, 1);
+        if (!spec) continue;
+        const requirement = authRequirementOf({
+          moduleKey,
+          nodeName: spec.name,
+          form: answerKeyOf(moduleKey, target.id, 0, 1),
+          fields: spec.fields,
+        });
+        if (!requirement.required) continue;
+        const targetNode = target.nodes[0];
+        for (const source of projects) {
+          if (source.id === target.id) continue;
+          const index = source.nodes.findIndex(([name, type]) => name === targetNode[0] && type === targetNode[1]);
+          if (index >= 0) {
+            found = { moduleKey, targetId: target.id, sourceId: source.id, sourceIndex: index };
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (found) break;
+    }
+    expect(found, "应存在首节点需要授权且可沿用的同名节点对").not.toBeNull();
+
+    for (let index = 0; index <= found!.sourceIndex; index += 1) {
+      await pickRole(headers, found!.moduleKey, found!.sourceId, index);
+      const step = await completeNode(headers, found!.moduleKey, found!.sourceId, index);
+      expect(step.submit.statusCode).toBe(200);
+    }
+    await pickRole(headers, found!.moduleKey, found!.targetId, 0);
+    const spec = await specOf(headers, found!.moduleKey, found!.targetId, 0);
+    expect(spec.reuse?.available).toBe(false);
+    expect(spec.reuse?.reason).toContain("授权");
+
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/api/training/reuse",
+      headers,
+      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1 },
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({ code: "auth-required" });
+
+    // 按正常流程完成授权并提交：服务端回填授权栏，浏览器提交的表单不含授权密码。
+    const answer = answerKeyOf(found!.moduleKey, found!.targetId, 0, 1);
+    const authorized = await authorizeIfRequired(headers, found!.moduleKey, found!.targetId, 0, 1, answer);
+    expect(authorized?.statusCode).toBe(200);
+    const afterAuth = await specOf(headers, found!.moduleKey, found!.targetId, 0);
+    for (const field of afterAuth.node?.fields ?? []) {
+      expect(String(field.key), "接口返回的表单字段不应包含授权密码").not.toMatch(/(^|\.)authPwd$/i);
+    }
+    for (const key of Object.keys(afterAuth.form ?? {})) {
+      expect(key, "接口返回的表单不应包含授权密码").not.toMatch(/(^|\.)authPwd$/i);
+    }
+    const submitted = await app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1, form: answer },
+    });
+    expect(submitted.statusCode).toBe(200);
+    const submittedBody = submitted.json() as { done: boolean; nodeScore: number; pendingQuiz: boolean };
+    expect(submittedBody.pendingQuiz).toBe(true);
+    expect(submittedBody.nodeScore).toBeGreaterThan(0);
+    expect(submittedBody.done).toBe(false);
+
+    // 授权栏由服务端签名与回填，随堂检验通过后节点正常办结。
+    const picks = quizAnswerKeyOf(found!.moduleKey, found!.targetId, 0, 1);
+    const quiz = await app.inject({
+      method: "POST",
+      url: "/api/training/quiz/submit",
+      headers,
+      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1, picks },
+    });
+    expect(quiz.statusCode).toBe(200);
+    expect((quiz.json() as { done: boolean }).done).toBe(true);
+  });
+
+  it("消息分页、精确未读数、定向收件人角色校验与审计", async () => {
+    const teacher = await login("teacher");
+    const student = await loginAs("2023010101");
+    const teacherHeaders = authorization(teacher.token);
+    const studentHeaders = authorization(student.token);
+
+    // 教师账号不能作为定向收件人：收件人必须是本班学生。
+    const teacherTarget = await app.inject({
+      method: "POST",
+      url: "/api/messages",
+      headers: teacherHeaders,
+      payload: { classId: 101, title: "不应发送", body: "教师账号不是学生收件人", targetKey: teacher.user.id },
+    });
+    expect(teacherTarget.statusCode).toBe(400);
+    expect(teacherTarget.json()).toMatchObject({ message: "收件人不属于该班级" });
+
+    // 连发 55 条：第 1 页返回最新 50 条，第 2 页返回剩余 5 条，未读数按全量可见消息精确统计。
+    for (let index = 1; index <= 55; index += 1) {
+      const sent = await app.inject({
+        method: "POST",
+        url: "/api/messages",
+        headers: teacherHeaders,
+        payload: { classId: 101, title: `通知 ${index}`, body: `内容 ${index}` },
+      });
+      expect(sent.statusCode).toBe(201);
+    }
+
+    // 学生给自己发一条提问，不计入教师的未读（教师本人已读自己的消息，学生提问对教师可见）。
+    const question = await app.inject({
+      method: "POST",
+      url: "/api/messages",
+      headers: studentHeaders,
+      payload: { classId: 101, title: "提问", body: "请问这个节点怎么做" },
+    });
+    expect(question.statusCode).toBe(201);
+
+    const firstPage = await app.inject({
+      method: "GET",
+      url: "/api/messages?classId=101&page=1&pageSize=50",
+      headers: studentHeaders,
+    });
+    expect(firstPage.statusCode).toBe(200);
+    const first = firstPage.json() as {
+      messages: Array<{ id: string }>;
+      unread: number;
+      total: number;
+      page: number;
+      pageSize: number;
+      hasMore: boolean;
+    };
+    expect(first.messages).toHaveLength(50);
+    expect(first.total).toBe(56);
+    // 学生自己发的提问发送时即记为本人已读，因此未读为 55 条。
+    expect(first.unread).toBe(55);
+    expect(first.page).toBe(1);
+    expect(first.pageSize).toBe(50);
+    expect(first.hasMore).toBe(true);
+
+    const secondPage = await app.inject({
+      method: "GET",
+      url: "/api/messages?classId=101&page=2&pageSize=50",
+      headers: studentHeaders,
+    });
+    expect(secondPage.statusCode).toBe(200);
+    const second = secondPage.json() as typeof first;
+    expect(second.messages).toHaveLength(6);
+    expect(second.hasMore).toBe(false);
+    expect(second.unread).toBe(55);
+    expect(new Set([...first.messages, ...second.messages].map((item) => item.id)).size).toBe(56);
+
+    const logs = await app.inject({
+      method: "GET",
+      url: "/api/teacher/training/logs?classId=101&pageSize=50",
+      headers: teacherHeaders,
+    });
+    const actions = (logs.json() as { items: Array<{ action: string }> }).items.map((item) => item.action);
+    expect(actions).toEqual(expect.arrayContaining(["发送班级消息", "发送教师提问"]));
   });
 
   it("消息已读、定向收件人与已读人数按班级与发送者口径", async () => {
@@ -3346,7 +3424,6 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     const identityFile = join(tempDir, "identity-proxy-teacher.json");
     await writeFile(identityFile, JSON.stringify(identity), "utf8");
     const scoped = await createApp({
-      simulation: new SimulationRepository(join(tempDir, "simulation-state.json")),
       identity: new IdentityRepository(identityFile),
       training: new TrainingRepository(join(tempDir, "training.db")),
       sessions: new SessionStore(join(tempDir, "sessions.json")),
@@ -3635,5 +3712,151 @@ describe("案例套次开放范围：默认只开教学、累计开放与未开�
     });
     expect(blocked.statusCode).toBe(403);
     expect(blocked.json()).toMatchObject({ code: "case-not-open" });
+  });
+});
+
+describe("验收阻断项回归：成绩口径、会话与考核防伪造", () => {
+  it("默认只开放教学案例时权重归一化为 100%，完成首个节点即有正常得分", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const spec = publicSpec("counter", 1, 0, 1);
+    const picked = await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers,
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, role: spec?.role },
+    });
+    expect(picked.statusCode).toBe(200);
+    const { submit } = await completeNode(headers, "counter", 1, 0, 1);
+    expect(submit.statusCode).toBe(200);
+
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    const counter = scores.modules.find((item) => item.moduleKey === "counter");
+    expect(counter?.caseScores?.map((item) => item.weight)).toEqual([100, 0, 0]);
+    expect(counter?.score).toBe(0.9);
+    expect(scores.overall).toBe(0.9);
+
+    const catalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers })).json() as TrainingCatalog;
+    expect(catalog.modules.find((item) => item.key === "counter")?.caseWeights).toEqual([100, 0, 0]);
+
+    // 教师开放练习案例后：默认 30/30/40 按开放套次折算为 50/50/0。
+    const teacher = await login("teacher");
+    const teacherHeaders = authorization(teacher.token);
+    const current = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
+    const settings = structuredClone((current.json() as { settings: Record<string, unknown> & { openCases: number[] } }).settings);
+    settings.openCases = [1, 2];
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings },
+    });
+    expect(saved.statusCode).toBe(200);
+    const updatedCatalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers })).json() as TrainingCatalog;
+    expect(updatedCatalog.modules.find((item) => item.key === "counter")?.caseWeights).toEqual([50, 50, 0]);
+  });
+
+  it("账号被删除后旧会话立即失效，教师班级授权 fail-closed", async () => {
+    const identity = new IdentityRepository(join(tempDir, "identity-reval.json"));
+    const training = new TrainingRepository(join(tempDir, "training-reval.db"));
+    const scoped = await createApp({
+      identity,
+      training,
+      sessions: new SessionStore(join(tempDir, "sessions-reval.json")),
+    });
+    scoped.log.level = "silent";
+    await scoped.ready();
+    try {
+      const loginResponse = await scoped.inject({ method: "POST", url: "/api/auth/login", payload: demoAccounts.teacher });
+      expect(loginResponse.statusCode).toBe(200);
+      const token = (loginResponse.json() as { token: string }).token;
+      const headers = authorization(token);
+      expect((await scoped.inject({ method: "GET", url: "/api/auth/me", headers })).statusCode).toBe(200);
+
+      await identity.mutate((state) => {
+        state.users.T2023001.isDeleted = true;
+      });
+
+      const revoked = await scoped.inject({ method: "GET", url: "/api/auth/me", headers });
+      expect(revoked.statusCode).toBe(401);
+      const classes = await scoped.inject({ method: "GET", url: "/api/teacher/training/classes", headers });
+      expect(classes.statusCode).toBe(401);
+      // 直接调用授权计算也必须 fail-closed，不能因账号缺失放开全校班级。
+      expect(identity.managedClassIds({ id: "ghost-teacher", role: "teacher" })).toEqual([]);
+      expect(identity.managedClassIds({ id: "missing", role: "teacher" })).toEqual([]);
+    } finally {
+      await scoped.close();
+    }
+  });
+
+  it("仿真考核成绩由服务端重算并限幅，伪造总分无效", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "debrief",
+        mode: "exam",
+        clock: 480,
+        scene: {},
+        metrics: {
+          ...createEmptyMetrics(),
+          served: 4,
+          rejects: 1,
+          satisfaction: 100,
+          unverified: 2,
+          result: 999,
+          compliance: 999,
+          experience: 999,
+          collaboration: 999,
+          total: 999,
+        },
+        finish: true,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const metrics = (response.json() as { run: { metrics: Record<string, number> } }).run.metrics;
+    expect(metrics.total).toBe(82);
+    expect(metrics.result).toBe(80);
+    expect(metrics.compliance).toBe(60);
+    expect(metrics.experience).toBe(100);
+    expect(metrics.collaboration).toBe(100);
+
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    expect(scores.composition?.simulation).toBe(82);
+    expect(scores.overall).toBeLessThanOrEqual(100);
+  });
+
+  it("考核日模式锁定：不可降级为练习日删除重开，也不可中途改模式或回退", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const first = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "exam", clock: 120, scene: {}, metrics: {} },
+    });
+    expect(first.statusCode).toBe(200);
+
+    const downgrade = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "practice", clock: 120, scene: {}, metrics: {} },
+    });
+    expect(downgrade.statusCode).toBe(409);
+    const abandon = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
+    expect(abandon.statusCode).toBe(409);
+    const rollback = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "exam", clock: 60, scene: {}, metrics: {} },
+    });
+    expect(rollback.statusCode).toBe(409);
+    const current = await app.inject({ method: "GET", url: "/api/training/simulation", headers });
+    expect((current.json() as { run: { mode: string; clock: number } }).run).toMatchObject({ mode: "exam", clock: 120 });
   });
 });

@@ -37,7 +37,7 @@ import { modeHome, readTwinMode } from "../twin/mode";
 import { roleDutyList, roleProfile } from "../twin/roles";
 import { useDialogA11y } from "../twin/use-dialog-a11y";
 import { ackInjection } from "./lesson-api";
-import { trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
+import { TRAINING_OVERVIEW_SYNC_MS, trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
 import { caseClosedText, caseFallbackText, isCaseOpen, showCaseToast } from "./case-open";
 import { fieldGuidesFor, termCardsFor } from "./knowledge";
 import { RolePickerDialog } from "./RolePickerDialog";
@@ -1033,7 +1033,7 @@ const FieldRow = memo(function FieldRow({
             <button
               className="cp-hintbtn"
               onClick={() => onAskCoach(field)}
-              title="申请字段提示（提示不扣分，只记录使用次数）"
+              title="申请字段提示（用过提示的字段按 0.4 系数计分）"
             >
               <Lightbulb size={11} />
               提示
@@ -1371,7 +1371,7 @@ const CasePanel = memo(function CasePanel({
 
           <div className="cp-scorenote">
             <b>计分规则</b>
-            字段首次提交正确计 1.0 分，第二次 0.8 分，第三次起 0.6 分；使用提示不扣分，只记录使用次数；随堂检验按第几次答对计 1.0 / 0.8 / 0.6。
+            字段首次提交正确计 1.0 分，第二次 0.8 分，第三次起 0.6 分；用过提示的字段再按 0.4 系数计分；随堂检验按第几次答对计 1.0 / 0.8 / 0.6。
           </div>
         </div>
       </section>
@@ -1428,6 +1428,17 @@ const LabSkeleton = memo(function LabSkeleton() {
   );
 });
 
+const AUTH_PASSWORD_KEY = /(^|\.)authPwd$/i;
+
+/** 授权密码只随授权请求发送一次：不进入组件表单状态、本地草稿或回填值。 */
+function stripAuthPassword(value: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!AUTH_PASSWORD_KEY.test(key)) next[key] = item;
+  }
+  return next;
+}
+
 export function TrainingLabPage() {
   const params = useParams<{ moduleKey: TrainingModuleKey; projectId: string }>();
   const moduleKey = (params.moduleKey ?? "counter") as TrainingModuleKey;
@@ -1459,9 +1470,9 @@ export function TrainingLabPage() {
   const [hints, setHints] = useState<string[]>([]);
   const [quizPicks, setQuizPicks] = useState<Record<string, number>>({});
   const [hintField, setHintField] = useState<TrainingFieldSpec | null>(null);
+  const [hintErr, setHintErr] = useState("");
   // AI助教蒙层：点字段右侧的「提示」后弹出，黑板给出该字段的填写要点。
   const [coachOpen, setCoachOpen] = useState(false);
-  const coachCloseRef = useRef<HTMLButtonElement>(null);
   // 反馈条：tone 决定配色，head 是与事实一致的标题——warn 不再借用「尚未提交」的错误标题。
   const [message, setMessage] = useState<{
     tone: "ok" | "err" | "warn";
@@ -1487,6 +1498,14 @@ export function TrainingLabPage() {
   const [authNo, setAuthNo] = useState("");
   const [authPwd, setAuthPwd] = useState("");
   const [authErr, setAuthErr] = useState("");
+  // 两类弹层统一接入焦点陷阱/Esc/焦点还原；关闭授权弹层时立即清空已录入的授权密码。
+  const coachPanelRef = useDialogA11y(coachOpen, () => setCoachOpen(false));
+  const closeAuth = useCallback(() => {
+    setAuthOpen(false);
+    setAuthPwd("");
+    setAuthErr("");
+  }, []);
+  const authPanelRef = useDialogA11y(authOpen, closeAuth);
   // 字段容器：驳回明细点击后据此滚动定位到对应字段。
   const fieldRefs = useRef(new Map<string, HTMLDivElement>());
   const [flashField, setFlashField] = useState("");
@@ -1552,7 +1571,7 @@ export function TrainingLabPage() {
 
   // 课堂冻结：服务端只在提交时 403，这里先关掉办理入口，学生不必白填一场（教师不受冻结限制）。
   // 与外壳、实训中心共用同一份首屏聚合数据，不再单独拉课堂接口。
-  const overviewQuery = useTrainingOverview(true, 15_000);
+  const overviewQuery = useTrainingOverview(true, TRAINING_OVERVIEW_SYNC_MS);
   const classroom = overviewQuery.data?.classroom ?? null;
   const frozen = isStudent && classroom?.frozen === true;
   // 本节课状态：上课中给一条可关的轻提示，已下课提示可自主练习；冻结沿用上面的横幅。
@@ -1602,7 +1621,11 @@ export function TrainingLabPage() {
       const parsed: unknown = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
       const entries = Object.entries(parsed as Record<string, unknown>).filter(([, value]) => typeof value === "string");
-      return Object.fromEntries(entries) as Record<string, string>;
+      // 兼容旧草稿：即使历史版本把授权密码写进过 localStorage，读取时也直接丢弃并立刻回写清理。
+      const cleaned = stripAuthPassword(Object.fromEntries(entries) as Record<string, string>);
+      const serialized = JSON.stringify(cleaned);
+      if (serialized !== raw) window.localStorage.setItem(draftKeyOf(target), serialized);
+      return cleaned;
     } catch {
       return null;
     }
@@ -1610,7 +1633,7 @@ export function TrainingLabPage() {
 
   const writeDraft = (target: TrainingProjectSpec, value: Record<string, string>) => {
     try {
-      window.localStorage.setItem(draftKeyOf(target), JSON.stringify(value));
+      window.localStorage.setItem(draftKeyOf(target), JSON.stringify(stripAuthPassword(value)));
     } catch {
       // 隐私模式或配额已满：本次会话内仍按内存里的表单工作。
     }
@@ -1631,6 +1654,7 @@ export function TrainingLabPage() {
     setHints(spec.hints ?? []);
     setQuizPicks(spec.quizState.picks ?? {});
     setHintField(null);
+    setHintErr("");
     setCoachOpen(false);
     setMessage(null);
     setQuizMessage(null);
@@ -1655,19 +1679,13 @@ export function TrainingLabPage() {
     setClampNote(`地址里的节点序号超出本项目范围，已为你打开最后一个节点「${spec.node.name}」。`);
   }, [spec, nodeIndex, searchParams, setQuery]);
 
-  // AI助教蒙层：Esc 关闭，打开时锁住底层滚动并把焦点交给「关闭」，键盘用户可直接退出。
+  // AI助教蒙层：打开时锁住底层滚动；Esc 关闭、Tab 焦点陷阱与焦点还原由 useDialogA11y 处理。
   useEffect(() => {
     if (!coachOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCoachOpen(false);
-    };
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKey);
-    coachCloseRef.current?.focus({ preventScroll: true });
     return () => {
       document.body.style.overflow = previous;
-      window.removeEventListener("keydown", onKey);
     };
   }, [coachOpen]);
 
@@ -1759,8 +1777,9 @@ export function TrainingLabPage() {
         },
       ),
     onSuccess: (result, payload) => {
-      setForm(payload.form);
-      if (spec) writeDraft(spec, payload.form);
+      const safeForm = stripAuthPassword(payload.form);
+      setForm(safeForm);
+      if (spec) writeDraft(spec, safeForm);
       setAuthOpen(false);
       setAuthNo("");
       setAuthPwd("");
@@ -1790,6 +1809,16 @@ export function TrainingLabPage() {
       }),
     onSuccess: (result) => {
       setHints(result.hints);
+      setHintErr("");
+    },
+    onError: (mutationError) => {
+      const text = studentErrorText(mutationError, fieldLabels);
+      setHintErr(text);
+      setMessage({
+        tone: "err",
+        head: "提示获取失败",
+        text: `${text}（提示未记录成功，本次不计入）`,
+      });
     },
   });
 
@@ -1797,6 +1826,7 @@ export function TrainingLabPage() {
   const askCoach = useCallback(
     (field: TrainingFieldSpec) => {
       setHintField(field);
+      setHintErr("");
       setCoachOpen(true);
       requestHint.mutate(field);
     },
@@ -1823,6 +1853,13 @@ export function TrainingLabPage() {
         text: "可重新作答；尝试次数与提示记录保留，不会把首次通过率洗白。",
       });
       refresh();
+    },
+    onError: (mutationError) => {
+      setMessage({
+        tone: "err",
+        head: "重置失败",
+        text: studentErrorText(mutationError, fieldLabels),
+      });
     },
   });
 
@@ -2221,7 +2258,7 @@ export function TrainingLabPage() {
       : examMode
         ? "考试案例：字段提示与重置均已关闭。请对照客户资料独立完成表单，并完成随堂检验。"
         : failedRecords.length
-          ? `本次有 ${failedRecords.length} 项未通过核对。请对照客户资料逐字核对后再次提交；提示不扣分，同一字段第 2 次仍错时才会给出应有值。`
+          ? `本次有 ${failedRecords.length} 项未通过核对。请对照客户资料逐字核对后再次提交；同一字段第 2 次仍错时才会给出应有值（用过提示的字段按 0.4 系数计分）。`
           : `当前办理节点：${spec?.node.name ?? ""}。请先对照右侧「案例情景」中的客户资料与凭证信息，再逐项录入业务要素。`;
 
   // ── 外壳：导航 / 底部三药丸（数据全部取自本页真实 spec） ──
@@ -2581,6 +2618,7 @@ export function TrainingLabPage() {
                   disabled={frozen}
                   onClick={() => {
                     setAuthErr("");
+                    setAuthPwd("");
                     setAuthOpen(true);
                   }}
                 >
@@ -2696,6 +2734,7 @@ export function TrainingLabPage() {
                           text: `${authState.status === "stale" ? authState.staleReason ?? "" : authRequirement.reason}请点「申请授权」，由网点授权员录入柜员号与密码后再提交。`,
                         });
                         setAuthErr("");
+                        setAuthPwd("");
                         setAuthOpen(true);
                         return;
                       }
@@ -2848,6 +2887,8 @@ export function TrainingLabPage() {
         <div className="cp-coach-layer" onClick={() => setCoachOpen(false)}>
           <div
             className="cp-coach-scene"
+            ref={coachPanelRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="AI助教提示"
@@ -2862,7 +2903,6 @@ export function TrainingLabPage() {
               <div className="cp-board-head">
                 <span>字段提示</span>
                 <button
-                  ref={coachCloseRef}
                   className="cp-board-close"
                   onClick={() => setCoachOpen(false)}
                   aria-label="关闭"
@@ -2872,10 +2912,14 @@ export function TrainingLabPage() {
               </div>
               {/* 换字段时整块板书重写一次：key 变化触发粉笔入场动效。 */}
               <div className="cp-board-body" key={hintField?.key ?? "empty"}>
-                {hintField ? (
+                {hintErr ? (
+                  <p className="cp-autherr" role="alert">
+                    提示未获取成功：{hintErr}。请稍后重试；本次不展示提示，也不记录使用次数。
+                  </p>
+                ) : hintField ? (
                   <>
                     <h4>{hintField.label}</h4>
-                    <p>{hintField.tip || "请对照客户资料逐字核对；提示不扣分，但会记录使用次数。"}</p>
+                    <p>{hintField.tip || "请对照客户资料逐字核对；用过提示的字段按 0.4 系数计分。"}</p>
                   </>
                 ) : (
                   <p>点击字段右侧的「提示」，AI助教会在黑板上给出填写要点。</p>
@@ -2889,6 +2933,7 @@ export function TrainingLabPage() {
                       <button
                         key={field.key}
                         className={field.key === hintField?.key ? "is-active" : ""}
+                        disabled={requestHint.isPending}
                         onClick={() => askCoach(field)}
                       >
                         {field.label}
@@ -2896,7 +2941,13 @@ export function TrainingLabPage() {
                     ))}
                   </div>
                 ) : null}
-                <small>提示不扣分，只记录使用次数</small>
+                <small>
+                  {hintErr
+                    ? "提示获取失败，未记录使用次数"
+                    : requestHint.isPending
+                      ? "正在获取提示…"
+                      : "用过提示的字段按 0.4 系数计分，并记录使用次数"}
+                </small>
               </div>
               <div className="cp-board-tray" aria-hidden>
                 <i />
@@ -2910,8 +2961,15 @@ export function TrainingLabPage() {
       ) : null}
 
       {authOpen ? (
-        <div className="cp-authmask" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAuthOpen(false)}>
-          <div className="cp-authbox" role="dialog" aria-modal="true" aria-labelledby="cp-auth-title">
+        <div className="cp-authmask" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeAuth()}>
+          <div
+            className="cp-authbox"
+            ref={authPanelRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cp-auth-title"
+          >
             <header>
               <ShieldAlert size={16} />
               <div>
@@ -2950,11 +3008,11 @@ export function TrainingLabPage() {
             <label className="cp-authfield">
               <span>授权密码</span>
               <input
-                type="text"
+                type="password"
                 className={clsx("cp-authpwd", authErr && "is-error")}
                 aria-invalid={Boolean(authErr) || undefined}
                 value={authPwd}
-                autoComplete="off"
+                autoComplete="new-password"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -2971,7 +3029,7 @@ export function TrainingLabPage() {
               </p>
             ) : null}
             <footer>
-              <button type="button" className="v9-btn" onClick={() => setAuthOpen(false)}>
+              <button type="button" className="v9-btn" onClick={closeAuth}>
                 取消
               </button>
               <button
@@ -2983,11 +3041,9 @@ export function TrainingLabPage() {
                     setAuthErr("请先录入授权柜员号与授权密码。");
                     return;
                   }
-                  // 授权与单据同时落库：授权栏随授权结果回填，保证签名与提交时的表单一致。
-                  const nextForm = { ...form };
-                  if (authFieldKeys.user) nextForm[authFieldKeys.user] = authNo.trim();
-                  if (authFieldKeys.pwd) nextForm[authFieldKeys.pwd] = authPwd;
-                  authorize.mutate({ form: nextForm, tellerNo: authNo.trim(), password: authPwd });
+                  // 授权密码只在本次请求体里提交一次，由服务端写入授权栏并签名；
+                  // 前端表单、本地草稿与接口返回都不保留密码，避免明文落盘。
+                  authorize.mutate({ form: stripAuthPassword(form), tellerNo: authNo.trim(), password: authPwd });
                 }}
               >
                 {authorize.isPending ? "校验中..." : "确认授权"}
