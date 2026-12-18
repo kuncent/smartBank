@@ -459,7 +459,7 @@ export interface TrainingCaseScore {
   caseNo: 1 | 2 | 3;
   /** 教师设定的三次案例权重（合计 100）。 */
   weight: number;
-  /** 该次案例的模块分：已办结节点得分合计 ÷ 模块去重节点数。 */
+  /** 该次案例的模块分：模块下所有节点得分之和 ÷ 模块节点总数（未办结按 0 分计）。 */
   score: number;
   completion: number;
   ability: number;
@@ -479,7 +479,7 @@ export interface TrainingModuleScore {
   ability: number;
   /** 知识分（0—100）：已提交随堂检验的平均正确率。 */
   knowledge: number;
-  /** 当前（默认）套次的布置节点数与已办结数（去重后）。 */
+  /** 当前（默认）套次的布置节点数与已办结数（不去重，按全部节点计）。 */
   nodeCount: number;
   doneNodes: number;
   projectCount: number;

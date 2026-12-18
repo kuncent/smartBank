@@ -788,10 +788,10 @@ describe("training business flow and scoring", () => {
     expect(scoresResponse.statusCode).toBe(200);
     const scores = scoresResponse.json() as TrainingProgressView;
     const counterScore = scores.modules.find((module) => module.moduleKey === "counter");
-    // 布置范围按「模块 + 节点名称 + 单据类型」去重：办结 1 个节点即计入，能力分取已办结节点的平均分。
+    // 布置范围按模块下全部节点计，不去重：办结 1 个节点即计入，能力分取已办结节点的平均分。
     expect(counterScore?.doneNodes).toBe(1);
     expect(counterScore?.ability).toBe(100);
-    // 成绩字段保留 1 位小数：不再逐层取整，1/107 的完成度与得分均为 0.9。
+    // 成绩字段保留 1 位小数：不再逐层取整，1/150 的完成度与得分均为 0.7。
     const round1 = (value: number) => Math.round(value * 10) / 10;
     expect(counterScore?.completion).toBe(round1((1 / (counterScore?.nodeCount ?? 1)) * 100));
     expect(counterScore?.score).toBe(round1(((counterScore?.ability ?? 0) * (counterScore?.completion ?? 0)) / 100));
@@ -870,7 +870,7 @@ describe("training business flow and scoring", () => {
       payload: { classId: 101, settings },
     });
 
-    // 第 1 套完成前 3 个节点：案例分 2.8（300/107 保留 1 位小数），按 50% 权重贡献 1.4 分。
+    // 第 1 套完成前 3 个节点：案例分 2（300/150 保留 1 位小数），按 50% 权重贡献 1 分。
     const pickRoleFor = async (nodeIndex: number, caseNo: number) => {
       const spec = await app.inject({
         method: "GET",
@@ -893,14 +893,14 @@ describe("training business flow and scoring", () => {
     let scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     let counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.caseScores?.map((item) => [item.caseNo, item.score, item.weight])).toEqual([
-      [1, 2.8, 50],
+      [1, 2, 50],
       [2, 0, 50],
       [3, 0, 0],
     ]);
-    expect(counter?.score).toBe(1.4);
+    expect(counter?.score).toBe(1);
     expect(counter?.mixed).toBe(false);
 
-    // 第 2 套同样完成前 3 个节点：两套各贡献 2.8×50%，模块分回到 2.8。
+    // 第 2 套同样完成前 3 个节点：两套各贡献 2×50%，模块分回到 2。
     for (const nodeIndex of [0, 1, 2]) {
       await pickRoleFor(nodeIndex, 2);
       const step = await completeNode(headers, "counter", 1, nodeIndex, 2);
@@ -908,8 +908,8 @@ describe("training business flow and scoring", () => {
     }
     scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     counter = scores.modules.find((item) => item.moduleKey === "counter");
-    expect(counter?.caseScores?.map((item) => item.score)).toEqual([2.8, 2.8, 0]);
-    expect(counter?.score).toBe(2.8);
+    expect(counter?.caseScores?.map((item) => item.score)).toEqual([2, 2, 0]);
+    expect(counter?.score).toBe(2);
 
     // 项目单独指定套次 → 混合态，三次权重不参与，按实际套次（第 2 套）汇总。
     settings.modules.counter.projects["1"] = { visible: true, operable: true, caseNo: 2 };
@@ -923,7 +923,7 @@ describe("training business flow and scoring", () => {
     counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.mixed).toBe(true);
     expect(counter?.caseScores).toBeUndefined();
-    expect(counter?.score).toBe(2.8);
+    expect(counter?.score).toBe(2);
   });
 
   it("混合态按各项目实际套次汇总：项目锁定套次后，默认套次的进度不再计入模块分", async () => {
@@ -3418,7 +3418,7 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     expect(counter?.knowledge).toBe(100);
   });
 
-  it("目录节点总数与成绩口径一致（按名称 + 单据类型去重）", async () => {
+  it("目录节点总数与成绩口径一致（按全部节点计）", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     const catalog = await app.inject({ method: "GET", url: "/api/training/catalog", headers });
@@ -3428,8 +3428,8 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
 
     const counted = scoreBody.modules.filter((item) => item.counted !== false);
     expect(catalogBody.totals.nodes).toBe(counted.reduce((sum, item) => sum + item.nodeCount, 0));
-    // 模块目录里的 nodeCount 是未去重的原始合计，去重后的总数必然更小。
-    expect(catalogBody.totals.nodes).toBeLessThan(catalogBody.modules.reduce((sum, item) => sum + item.nodeCount, 0));
+    // 模块目录里的 nodeCount 与成绩分母同口径，都是全部节点的原始合计。
+    expect(catalogBody.totals.nodes).toBe(catalogBody.modules.reduce((sum, item) => sum + item.nodeCount, 0));
   });
 
   it("教师反馈与辅导任务正文限 500 字", async () => {
@@ -3975,8 +3975,8 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
     const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     const counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.caseScores?.map((item) => item.weight)).toEqual([100, 0, 0]);
-    expect(counter?.score).toBe(0.9);
-    expect(scores.overall).toBe(0.9);
+    expect(counter?.score).toBe(0.7);
+    expect(scores.overall).toBe(0.7);
 
     const catalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers })).json() as TrainingCatalog;
     expect(catalog.modules.find((item) => item.key === "counter")?.caseWeights).toEqual([100, 0, 0]);

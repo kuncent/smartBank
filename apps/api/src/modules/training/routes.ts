@@ -956,12 +956,12 @@ function composeCatalog(
       : preview?.openCases ?? previewScope(repository, identity, user).openCases);
   const summaries = summaryMap(repository, userKey, settings.effectiveScoreMode);
   const doneIndexes = doneIndexMap(repository, userKey, settings.effectiveScoreMode);
-  // 去重节点数与成绩同口径：模块内按「名称 + 单据类型」去重，同名同类型的节点只算一次。
-  const dedupNodes = new Map<string, number>();
+  // 目录节点总数与成绩同口径：模块内所有可见项目的节点都计入，不再按名称 + 单据类型去重。
+  const countedNodes = new Map<string, number>();
   const modules: TrainingModuleCatalog[] = MODULES.map((meta) => {
     const projects = listProjects(meta.key);
     const visibleProjects = projects.filter((project) => settings.modules[meta.key].projects[String(project.id)]?.visible !== false);
-    dedupNodes.set(meta.key, new Set(visibleProjects.flatMap((project) => project.nodes.map(nodeKeyOf))).size);
+    countedNodes.set(meta.key, visibleProjects.reduce((total, project) => total + project.nodes.length, 0));
     return {
       ...meta,
       enabled: !gated || settings.modules[meta.key].enabled,
@@ -1005,7 +1005,7 @@ function composeCatalog(
       projects: modules
         .filter((module) => module.enabled)
         .reduce((total, module) => total + module.projects.filter((project) => project.visible !== false).length, 0),
-      nodes: modules.filter((module) => module.enabled).reduce((total, module) => total + (dedupNodes.get(module.key) ?? 0), 0),
+      nodes: modules.filter((module) => module.enabled).reduce((total, module) => total + (countedNodes.get(module.key) ?? 0), 0),
     },
     // 学生端与教师预览统一按当前账号可用套次输出；未开放的套次入口置灰、只给提示。
     openCases: visibleCases,
@@ -1044,16 +1044,17 @@ interface ModuleSnapshot {
 }
 
 /**
- * 节点去重键：名称 + 单据类型（不是只按名称去重）。
- * 同名但业务不同的节点（个人 / 公司担保、汇出 / 汇入审核）单据与字段都不同，不能当成同一个节点合并；
- * 成绩与目录的节点分母都按这个键去重，纯名称去重会少算这类节点。
+ * 节点匹配键：名称 + 单据类型（不是只按名称匹配）。
+ * 同名但业务不同的节点（个人 / 公司担保、汇出 / 汇入审核）单据与字段都不同，不能当成同一个节点沿用成绩；
+ * 该键只用于同名节点成绩沿用，模块成绩的节点分母不再去重。
  */
 function nodeKeyOf(node: [string, string]) {
   return `${node[0]}|${node[1]}`;
 }
 
 /**
- * 某套次下的模块快照：同名同类型的节点只算一次、取最高分。
+ * 某套次下的模块快照：所有项目的全部节点都计入，办结节点按有效得分累加，未办结按 0 分计。
+ * 模块分 = 节点分之和 ÷ 节点总数；完成度 = 已办结节点 ÷ 节点总数；能力分 = 已办结节点平均分。
  * 知识分统计所有已提交随堂检验的平均正确率，节点是否办结不影响（与类型文档一致）。
  * caseOf 用来决定每个项目取哪一套案例（统一套次或混合态的实际套次）。
  */
@@ -1063,35 +1064,32 @@ function moduleSnapshotOf(
   caseOf: (project: ReturnType<typeof listProjects>[number]) => number,
   nodes: Map<string, NodeAggregate>,
 ): ModuleSnapshot {
-  const byNode = new Map<string, { done: boolean; score: number }>();
+  let nodeCount = 0;
+  let doneNodes = 0;
+  let scoreSum = 0;
   let quizRight = 0;
   let quizTotal = 0;
   for (const project of projects) {
     const caseNo = caseOf(project);
-    project.nodes.forEach((node, index) => {
+    project.nodes.forEach((_, index) => {
       const state = nodes.get(`${moduleKey}:${project.id}@${caseNo}:${index}`);
-      const key = nodeKeyOf(node);
-      const entry = byNode.get(key) ?? { done: false, score: 0 };
+      nodeCount += 1;
       if (state?.done) {
-        entry.done = true;
-        entry.score = Math.max(entry.score, state.score);
+        doneNodes += 1;
+        scoreSum += state.score;
       }
       // 已提交检验（quizTotal > 0）即计入知识分：字段未全对、节点未办结时也不漏。
       if (state?.quizTotal) {
         quizRight += state.quizRight;
         quizTotal += state.quizTotal;
       }
-      byNode.set(key, entry);
     });
   }
-  const nodeCount = byNode.size;
-  const doneNodes = [...byNode.values()].filter((item) => item.done).length;
-  const scoreSum = [...byNode.values()].reduce((sum, item) => sum + (item.done ? item.score : 0), 0);
   return {
     doneNodes,
     nodeCount,
     scoreSum,
-    // 中间量保留精度，只在最终输出时取一位小数：逐层四舍五入会把 1/107 的完成度在乘上案例/模块权重后抹成 0。
+    // 中间量保留精度，只在最终输出时取一位小数：逐层四舍五入会把小比例得分在乘上案例/模块权重后抹成 0。
     score: nodeCount ? scoreSum / nodeCount : 0,
     completion: nodeCount ? (doneNodes / nodeCount) * 100 : 0,
     ability: doneNodes ? scoreSum / doneNodes : 0,
@@ -1151,9 +1149,8 @@ function fieldLabelsOf(moduleKey: TrainingModuleKey, projectId: number, nodeInde
 
 /**
  * 成绩口径（总评可达）：
- * - 分母只算「本班已启用模块 × 可见项目 × 实际套次」里的节点；
- * - 同一模块内同名同类型的节点只算一次：办结任一实例即计入，取最高分；
- * - 模块分 = 能力分（已办结节点平均分）× 完成度（已办结去重节点 ÷ 布置去重节点）；
+ * - 分母只算「本班已启用模块 × 可见项目 × 实际套次」里的节点，模块内所有节点都计入、不去重；
+ * - 模块分 = 节点分之和 ÷ 模块节点总数；完成度 = 已办结节点 ÷ 节点总数；能力分 = 已办结节点平均分；
  * - 仿真得分只取考核日结算的最高分；没有证据的分量不计入，按有效占比归一化。
  */
 export function buildScores(
