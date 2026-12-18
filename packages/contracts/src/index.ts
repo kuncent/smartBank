@@ -176,7 +176,7 @@ export const trainingSettingsSchema = z
       credit: z.number().min(0).max(100),
       itl: z.number().min(0).max(100),
     }),
-    handoffMode: trainingHandoffModeSchema.default("teacher"),
+    handoffMode: trainingHandoffModeSchema.default("switch"),
     /** 学生有效成绩口径：同一节点多次办结时取首次 / 平均 / 最高。 */
     effectiveScoreMode: z.enum(["first", "average", "best"]).default("first"),
     allowMaterialCopy: z.boolean().default(true),
