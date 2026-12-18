@@ -98,9 +98,16 @@ export interface TrainingNodeSpec {
   skills?: string[];
 }
 
+export interface TrainingMaterialItem {
+  label: string;
+  value: string;
+  /** 值含「原值 → 变更后」时为 true，页面上在取值后加「变更」徽标（原型口径）。 */
+  changed?: boolean;
+}
+
 export interface TrainingMaterialGroup {
   source: string;
-  items: Array<{ label: string; value: string }>;
+  items: TrainingMaterialItem[];
 }
 
 /**
@@ -138,10 +145,15 @@ export interface TrainingSettings {
   scoreWeights: { teaching: number; simulation: number };
   /**
    * 岗位接力模式：
-   * switch=学生本人换岗后确认接手（单人即可完成全流程，默认）；
-   * peer=同班同学接力；teacher=仅教师/管理员审批。
+   * teacher=仅教师/管理员审批（默认，避免学生自己批准自己的接力单）；
+   * peer=同班同学接力；switch=学生本人换岗后确认接手（单人即可完成全流程，需教师显式选择）。
    */
   handoffMode: TrainingHandoffMode;
+  /**
+   * 仅服务端写入的内部标记：表示教师显式选择过「单人换岗(switch)」。
+   * 历史数据里缺少该标记的 switch 视为旧默认值，读取时收敛为 teacher，防止默认态自批接力单。
+   */
+  handoffModeExplicit?: boolean;
   /** 是否允许学生复制右侧案例资料（客户资料、凭证要素等）。 */
   allowMaterialCopy: boolean;
   /**
@@ -191,7 +203,7 @@ export function createTrainingSettings(): TrainingSettings {
     modules: { counter: module(), pay: module(), credit: module(), itl: module() },
     moduleWeights: { counter: 25, pay: 25, credit: 25, itl: 25 },
     scoreWeights: { teaching: 70, simulation: 30 },
-    handoffMode: "switch",
+    handoffMode: "teacher",
     allowMaterialCopy: true,
     openCases: [1],
     updatedAt: new Date().toISOString(),
@@ -514,7 +526,7 @@ export interface TrainingScoreSnapshot {
   updatedAt: string;
 }
 
-/** 教学状态变更日志，保留最近 500 条。 */
+/** 教学状态变更日志：全量保留，不再按条数裁剪（历史版本曾按上限丢弃最旧记录）。 */
 export interface TrainingAuditLog {
   id: string;
   at: string;

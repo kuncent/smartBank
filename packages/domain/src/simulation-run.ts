@@ -29,8 +29,51 @@ export type SimulationRunSpeed = "slow" | "normal" | "fast";
 export type SimulationRunMode = "practice" | "exam";
 
 /**
- * 一次仿真营业日。
- * 现场（客户、事件、单据、待稽核项）由前端维护，服务端只负责存档、断点续做与结算入档；
+ * 仿真营业日的原子业务动作：前端在动作发生时生成并上报，服务端按序号累计为结算依据。
+ * 结算四维与总评只由服务端累计的动作计数算出，不信任客户端提交的 metrics。
+ */
+export type SimulationActionKind =
+  | "serve"
+  | "reject"
+  | "reject_unverified"
+  | "soothe"
+  | "lost"
+  | "complaint"
+  | "audit"
+  | "unreported";
+
+export interface SimulationAction {
+  /** 本场营业内单调递增的动作序号，从 1 起。 */
+  seq: number;
+  /** 动作发生时的模拟时钟（分钟）。 */
+  at: number;
+  kind: SimulationActionKind;
+  /** serve：办结时客户情绪（0–100），参与满意度计算。 */
+  mood?: number;
+  /** serve：办结时客户已等待分钟数，参与平均等待计算。 */
+  waited?: number;
+  /** 选填的客户票号，仅作留痕。 */
+  ticket?: string;
+}
+
+/** 服务端累计的原始过程计数：考核日结算的唯一依据。 */
+export interface SimulationServerTally {
+  served: number;
+  rejects: number;
+  complaints: number;
+  lost: number;
+  unverified: number;
+  unreported: number;
+  audits: number;
+  soothed: number;
+  moodSum: number;
+  waitSum: number;
+  lastServeAt: number | null;
+  lastActionAt: number | null;
+}
+
+/** 一次仿真营业日。
+ * 现场（客户、事件、单据、待稽核项）由前端维护；结算用的过程计数由服务端按动作流累计，
  * 节点判分证据仍走实训提交接口，两种模式共用同一套进度与证据。
  */
 export interface SimulationRun {
@@ -53,6 +96,10 @@ export interface SimulationRun {
   updatedAt: string;
   /** 进入日终 / 夕会后写入，代表这一日已结算。 */
   finishedAt?: string;
+  /** 服务端已处理的最后一个动作序号（仅考核日维护）：客户端据此重发未确认动作，重复上报不重复计分。 */
+  ackSeq?: number;
+  /** 服务端按动作流累计的原始计数（仅考核日维护），结算时据此重算四维。 */
+  serverTally?: SimulationServerTally;
 }
 
 export function createEmptyMetrics(): SimulationMetrics {

@@ -2,6 +2,7 @@ import {
   createTrainingState,
   type ClassroomState,
   type SimulationRun,
+  type SimulationRunMode,
   type StoredTrainingNode,
   type StoredTrainingProject,
   type TrainingAttempt,
@@ -25,10 +26,16 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 // 运行时按需加载，类型仍走 @types/node。
 const { DatabaseSync: openDatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-/** 提交证据与审计日志的保留条数：覆盖一学期的关键操作，又不至于把库撑得过大。 */
-export const ATTEMPT_LIMIT = 4000;
-export const AUDIT_LOG_LIMIT = 5000;
-/** 仿真营业日：每人保留最近 20 次，全局保留最近 400 次。 */
+/**
+ * 提交证据与审计日志不设全局裁剪上限：它们是过程性评价、错题强化、学情与验收核查的唯一依据，
+ * 一个学期的真实教学量（多班级 × 多套次 × 每次提交/检验/登录）很快会超过几千条，
+ * 过去按全局条数裁剪会静默删掉早期证据，导致掌握度与学情随时间倒退、审计轨迹断档。
+ */
+/**
+ * 练习日快照保留条数：每人最近 20 条、全局最近 400 条。
+ * 只裁剪「已结算的练习日」；考核日存档是成绩凭证，永不按条数裁剪。
+ * 仿真成绩与考核次数另存 simulation_summary 摘要表，不随存档裁剪变化。
+ */
 export const RUNS_PER_USER = 20;
 export const RUNS_TOTAL = 400;
 /** WAL 定时检查点间隔：5 分钟一次，把 WAL 文件截回 0 字节。 */
@@ -113,11 +120,19 @@ CREATE TABLE IF NOT EXISTS simulation_runs (
   id TEXT PRIMARY KEY,
   user_key TEXT NOT NULL,
   class_id INTEGER,
+  mode TEXT,
   finished_at TEXT,
   updated_at TEXT NOT NULL,
   payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_user ON simulation_runs (user_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS simulation_summary (
+  user_key TEXT PRIMARY KEY,
+  runs INTEGER NOT NULL DEFAULT 0,
+  exam_attempts INTEGER NOT NULL DEFAULT 0,
+  best_exam_total INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messages (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL,
@@ -273,8 +288,63 @@ export class TrainingRepository {
     this.ensureColumn("nodes", "auth", "TEXT");
     // 消息的跳转目标同样是后加的：旧库补列，既有消息保持 NULL（不可点）。
     this.ensureColumn("messages", "target", "TEXT");
+    // 仿真营业日的模式列（practice / exam）：裁剪练习日存档时据此保护考核日，旧库补列后由迁移回填。
+    this.ensureColumn("simulation_runs", "mode", "TEXT");
     this.importLegacy();
+    this.migrateSimulationSummary();
     this.checkpointTimer = setInterval(() => this.checkpoint(), CHECKPOINT_INTERVAL_MS).unref();
+  }
+
+  /**
+   * 仿真成绩摘要迁移：
+   * - 回填旧库 simulation_runs.mode 列（后续裁剪练习日存档时据此识别考核日）；
+   * - 从历史已结算营业日汇总 simulation_summary（已结算次数、考核次数、最佳考核总分），
+   *   让成绩与考核次数不再依赖 simulation_runs 明细是否仍被保留；只执行一次。
+   */
+  private migrateSimulationSummary() {
+    if (this.statement("SELECT value FROM meta WHERE key = 'simulation_summary_v1'").get()) return;
+    const rows = this.statement("SELECT id, user_key, payload, mode, finished_at FROM simulation_runs").all() as unknown as Array<{
+      id: string;
+      user_key: string;
+      payload: string;
+      mode: string | null;
+      finished_at: string | null;
+    }>;
+    const aggregates = new Map<string, { runs: number; examAttempts: number; bestExamTotal: number }>();
+    this.transaction(() => {
+      for (const row of rows) {
+        let run: SimulationRun;
+        try {
+          run = JSON.parse(row.payload) as SimulationRun;
+        } catch {
+          continue;
+        }
+        const mode = run.mode === "exam" ? "exam" : "practice";
+        if (row.mode === null) {
+          this.statement("UPDATE simulation_runs SET mode = ? WHERE id = ?").run(mode, row.id);
+        }
+        if (!row.finished_at) continue;
+        const entry = aggregates.get(row.user_key) ?? { runs: 0, examAttempts: 0, bestExamTotal: 0 };
+        entry.runs += 1;
+        if (mode === "exam") {
+          entry.examAttempts += 1;
+          const total = Number(run.metrics?.total);
+          if (Number.isFinite(total)) {
+            entry.bestExamTotal = Math.max(entry.bestExamTotal, Math.min(100, Math.max(0, Math.round(total))));
+          }
+        }
+        aggregates.set(row.user_key, entry);
+      }
+      for (const [userKey, entry] of aggregates) {
+        this.statement(
+          `INSERT INTO simulation_summary (user_key, runs, exam_attempts, best_exam_total, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_key) DO UPDATE SET runs = excluded.runs, exam_attempts = excluded.exam_attempts,
+             best_exam_total = excluded.best_exam_total, updated_at = excluded.updated_at`,
+        ).run(userKey, entry.runs, entry.examAttempts, entry.bestExamTotal, new Date().toISOString());
+      }
+      this.statement("INSERT INTO meta (key, value) VALUES ('simulation_summary_v1', '1') ON CONFLICT(key) DO NOTHING").run();
+    });
   }
 
   private ensureColumn(table: string, column: string, definition: string) {
@@ -594,9 +664,6 @@ export class TrainingRepository {
       attempt.classId ?? null,
       JSON.stringify(attempt),
     );
-    this.statement("DELETE FROM attempts WHERE seq < (SELECT seq FROM attempts ORDER BY seq DESC LIMIT 1 OFFSET ?)").run(
-      ATTEMPT_LIMIT - 1,
-    );
   }
 
   /** 证据日志按时间倒序（最新在前）。 */
@@ -630,9 +697,6 @@ export class TrainingRepository {
       log.classId ?? null,
       log.action,
       JSON.stringify(log),
-    );
-    this.statement("DELETE FROM audit_logs WHERE seq < (SELECT seq FROM audit_logs ORDER BY seq DESC LIMIT 1 OFFSET ?)").run(
-      AUDIT_LOG_LIMIT - 1,
     );
   }
 
@@ -680,12 +744,11 @@ export class TrainingRepository {
   }
 
   /**
-   * 日志保留口径：seq 自增且不回收，最小 seq > 1 说明更早的记录已被上限裁掉。
-   * 页面据此提示「仅保留最近 N 条」，不再静默丢数据。
+   * 日志保留口径：审计日志全量保留，不再按条数裁剪。
+   * 字段保留是为了与既有前端/接口契约兼容：trimmed 恒为 false，页面不会出现「已清理」提示。
    */
   auditLogRetention(): { limit: number; trimmed: boolean } {
-    const row = this.statement("SELECT MIN(seq) AS first FROM audit_logs").get() as { first: number | null } | undefined;
-    return { limit: AUDIT_LOG_LIMIT, trimmed: Number(row?.first ?? 0) > 1 };
+    return { limit: 0, trimmed: false };
   }
 
   /* ---------------- 教师反馈与辅导任务 ---------------- */
@@ -736,17 +799,62 @@ export class TrainingRepository {
 
   saveRun(run: SimulationRun) {
     this.bump();
+    const mode: SimulationRunMode = run.mode === "exam" ? "exam" : "practice";
     this.statement(
-      `INSERT INTO simulation_runs (id, user_key, class_id, finished_at, updated_at, payload) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET user_key = excluded.user_key, class_id = excluded.class_id,
+      `INSERT INTO simulation_runs (id, user_key, class_id, mode, finished_at, updated_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET user_key = excluded.user_key, class_id = excluded.class_id, mode = excluded.mode,
          finished_at = excluded.finished_at, updated_at = excluded.updated_at, payload = excluded.payload`,
-    ).run(run.id, run.userKey, run.classId ?? null, run.finishedAt ?? null, run.updatedAt, JSON.stringify(run));
+    ).run(run.id, run.userKey, run.classId ?? null, mode, run.finishedAt ?? null, run.updatedAt, JSON.stringify(run));
+    // 只裁剪已结算的练习日快照：考核日存档是成绩凭证，永不按条数裁剪；进行中的营业日也不裁剪。
     this.statement(
-      "DELETE FROM simulation_runs WHERE user_key = ? AND id NOT IN (SELECT id FROM simulation_runs WHERE user_key = ? ORDER BY updated_at DESC LIMIT ?)",
+      `DELETE FROM simulation_runs
+       WHERE mode <> 'exam' AND finished_at IS NOT NULL AND user_key = ?
+         AND id NOT IN (
+           SELECT id FROM simulation_runs
+           WHERE user_key = ? AND mode <> 'exam' AND finished_at IS NOT NULL
+           ORDER BY updated_at DESC LIMIT ?
+         )`,
     ).run(run.userKey, run.userKey, RUNS_PER_USER);
-    this.statement("DELETE FROM simulation_runs WHERE id NOT IN (SELECT id FROM simulation_runs ORDER BY updated_at DESC LIMIT ?)").run(
-      RUNS_TOTAL,
-    );
+    this.statement(
+      `DELETE FROM simulation_runs
+       WHERE mode <> 'exam' AND finished_at IS NOT NULL
+         AND id NOT IN (
+           SELECT id FROM simulation_runs
+           WHERE mode <> 'exam' AND finished_at IS NOT NULL
+           ORDER BY updated_at DESC LIMIT ?
+         )`,
+    ).run(RUNS_TOTAL);
+  }
+
+  /** 仿真成绩摘要：已结算营业日次数、考核日次数、考核日最佳总分（独立于存档裁剪持久保存）。 */
+  simulationSummary(userKey: string): { runs: number; examAttempts: number; bestExamTotal: number } {
+    const row = this.statement(
+      "SELECT runs, exam_attempts, best_exam_total FROM simulation_summary WHERE user_key = ?",
+    ).get(userKey) as { runs?: number; exam_attempts?: number; best_exam_total?: number } | undefined;
+    return {
+      runs: Number(row?.runs ?? 0),
+      examAttempts: Number(row?.exam_attempts ?? 0),
+      bestExamTotal: Number(row?.best_exam_total ?? 0),
+    };
+  }
+
+  /**
+   * 记录一次营业日结算：已结算次数 +1；考核日另记考核次数 +1 并刷新最佳总分。
+   * 由结算事务在「首次写入 finishedAt」时调用，同一场营业日只累计一次。
+   */
+  recordSimulationSettlement(userKey: string, mode: SimulationRunMode, total: number) {
+    this.bump();
+    const safeTotal = Number.isFinite(total) ? Math.min(100, Math.max(0, Math.round(total))) : 0;
+    const current = this.simulationSummary(userKey);
+    const nextRuns = current.runs + 1;
+    const nextExamAttempts = current.examAttempts + (mode === "exam" ? 1 : 0);
+    const nextBest = mode === "exam" ? Math.max(current.bestExamTotal, safeTotal) : current.bestExamTotal;
+    this.statement(
+      `INSERT INTO simulation_summary (user_key, runs, exam_attempts, best_exam_total, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_key) DO UPDATE SET runs = excluded.runs, exam_attempts = excluded.exam_attempts,
+         best_exam_total = excluded.best_exam_total, updated_at = excluded.updated_at`,
+    ).run(userKey, nextRuns, nextExamAttempts, nextBest, new Date().toISOString());
   }
 
   deleteOpenRun(userKey: string) {

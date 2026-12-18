@@ -182,6 +182,11 @@ const trainingModulesSchema = z.object({
   itl: trainingModuleSettingSchema,
 });
 
+/** 开放套次归一化（累计规则）：教学恒开；开放考试即三套全开；开放练习即教学 + 练习；其余只有教学。 */
+function selectedOpenCases(openCases: readonly number[]): Array<1 | 2 | 3> {
+  return (openCases.includes(3) ? [1, 2, 3] : openCases.includes(2) ? [1, 2] : [1]) as Array<1 | 2 | 3>;
+}
+
 export const trainingSettingsSchema = z
   .object({
     modules: trainingModulesSchema,
@@ -191,7 +196,7 @@ export const trainingSettingsSchema = z
       credit: z.number().min(0).max(100),
       itl: z.number().min(0).max(100),
     }),
-    handoffMode: trainingHandoffModeSchema.default("switch"),
+    handoffMode: trainingHandoffModeSchema.default("teacher"),
     allowMaterialCopy: z.boolean().default(true),
     // 开放套次：教学恒开，练习 / 考试按累计规则归一化（见下方 transform），历史数据缺失时默认只有教学。
     openCases: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1]),
@@ -216,6 +221,20 @@ export const trainingSettingsSchema = z
         });
       }
     }
+    // 开放套次按累计规则归一化后再校验：项目锁定的套次必须落在已开放套次里，
+    // 否则学生读得到（整份考试案例内容）却写不进（提交 403），既是考题泄露也是流程死结。
+    const openCases = selectedOpenCases(value.openCases);
+    for (const [moduleKey, module] of Object.entries(value.modules)) {
+      for (const [projectId, project] of Object.entries(module.projects)) {
+        if (project.caseNo !== undefined && !openCases.includes(project.caseNo)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `项目 ${projectId} 锁定了第 ${project.caseNo} 套案例，但该套次尚未对班级开放；请先开放该套次，或把项目改为跟随默认`,
+            path: ["modules", moduleKey, "projects", projectId, "caseNo"],
+          });
+        }
+      }
+    }
     const moduleTotal = Object.values(value.moduleWeights).reduce((sum, weight) => sum + weight, 0);
     if (moduleTotal !== 100) {
       ctx.addIssue({
@@ -236,7 +255,7 @@ export const trainingSettingsSchema = z
   .transform((value) => ({
     ...value,
     // 累计规则：教学恒开；开放考试即三套全开；开放练习即教学 + 练习；其余只有教学。
-    openCases: (value.openCases.includes(3) ? [1, 2, 3] : value.openCases.includes(2) ? [1, 2] : [1]) as Array<1 | 2 | 3>,
+    openCases: selectedOpenCases(value.openCases),
   }));
 
 export const teacherTrainingSettingsSchema = z.object({

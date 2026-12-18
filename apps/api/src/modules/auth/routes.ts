@@ -1,4 +1,4 @@
-﻿import { loginSchema } from "@smartbank/contracts";
+import { loginSchema } from "@smartbank/contracts";
 import type { FastifyInstance } from "fastify";
 import { randomBytes } from "node:crypto";
 import { roleFromId, type Session, type User } from "@smartbank/domain";
@@ -8,54 +8,6 @@ import type { TrainingRepository } from "../training/repository";
 import { SessionStore } from "./sessions";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-
-/** 登录失败限流：同一账号 + IP 在窗口内最多试几次。 */
-const LOGIN_WINDOW_MS = 5 * 60 * 1000;
-const LOGIN_MAX_ATTEMPTS = 8;
-
-/** 限流状态按应用实例隔离，避免多进程/多实例之间互相影响。 */
-function createRateLimiter() {
-  const attempts = new Map<string, { count: number; resetAt: number }>();
-  const MAX_ENTRIES = 5000;
-  let lastPrune = 0;
-  /** 清理过期窗口；条目过多时按最早过期顺序淘汰，防止大量随机账号把内存撑大。 */
-  const prune = (now: number) => {
-    if (now - lastPrune < 60_000 && attempts.size <= MAX_ENTRIES) return;
-    lastPrune = now;
-    for (const [key, entry] of attempts) {
-      if (entry.resetAt <= now) attempts.delete(key);
-    }
-    if (attempts.size > MAX_ENTRIES) {
-      const oldest = [...attempts.entries()].sort((a, b) => a[1].resetAt - b[1].resetAt);
-      for (const [key] of oldest.slice(0, attempts.size - MAX_ENTRIES)) attempts.delete(key);
-    }
-  };
-  return {
-    key(request: { ip?: string }, username: string) {
-      return `${request.ip ?? "unknown"}:${username}`;
-    },
-    allow(key: string) {
-      const now = Date.now();
-      prune(now);
-      const entry = attempts.get(key);
-      if (!entry || entry.resetAt < now) return true;
-      return entry.count < LOGIN_MAX_ATTEMPTS;
-    },
-    fail(key: string) {
-      const now = Date.now();
-      prune(now);
-      const entry = attempts.get(key);
-      if (!entry || entry.resetAt < now) {
-        attempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-        return;
-      }
-      entry.count += 1;
-    },
-    clear(key: string) {
-      attempts.delete(key);
-    },
-  };
-}
 
 export function toUser(account: {
   userId: string;
@@ -178,8 +130,6 @@ export async function authRoutes(
   sessions: SessionStore,
   training: TrainingRepository,
 ) {
-  const limiter = createRateLimiter();
-
   /** 登录审计写训练状态库；写失败不能影响登录本身。 */
   function audit(input: Parameters<typeof appendAudit>[1]) {
     try {
@@ -195,27 +145,14 @@ export async function authRoutes(
       return reply.code(400).send({ message: "请填写有效的登录信息", issues: parsed.error.issues });
     }
     const input = parsed.data;
-    const key = limiter.key(request, input.username ?? "token");
-    if (!limiter.allow(key)) {
-      await audit({
-        actorId: "",
-        actorName: input.username ?? "Token 用户",
-        actorRole: "anonymous",
-        action: "登录失败",
-        detail: "登录尝试过于频繁（已限流）",
-      });
-      return reply.code(429).send({ message: "登录尝试过于频繁，请几分钟后重试" });
-    }
     let user: User;
-    let accessToken: string | undefined;
     try {
       // 唯一登录渠道：账号密码或 SSO Token 都必须经智云登录接口核验，没有本地密码校验与回退。
+      // 智云返回的 accessToken 只用于本次校验，不写入会话、不落盘，也不返回浏览器。
       const profile = await callExternalLogin(input);
-      accessToken = profile.accessToken;
       const account = await identity.upsertExternalProfile(profile);
       user = toUser(account);
     } catch (error) {
-      limiter.fail(key);
       app.log.warn({ err: error }, "智云登录校验失败");
       const rejected = error instanceof ExternalAuthError && error.reachable;
       await audit({
@@ -233,7 +170,6 @@ export async function authRoutes(
       });
     }
 
-    limiter.clear(key);
     const token = randomBytes(24).toString("hex");
     const session: Session = {
       token,
@@ -242,8 +178,8 @@ export async function authRoutes(
       source: "external",
     };
     await sessions.prune();
-    // 智云 accessToken 仅保存在服务端会话记录中，绝不随登录响应下发浏览器。
-    await sessions.save(token, { session, externalToken: accessToken, expiresAt: Date.now() + SESSION_TTL_MS });
+    // 会话记录只保存本地随机会话令牌与用户快照，不保存智云 accessToken。
+    await sessions.save(token, { session, expiresAt: Date.now() + SESSION_TTL_MS });
     await audit({
       actorId: user.id,
       actorName: user.name,

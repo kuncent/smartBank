@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { TrainingCatalog, TrainingHandoff, TrainingProjectSpec } from "@smartbank/domain";
+import type {
+  SimulationAction,
+  SimulationActionKind,
+  TrainingCatalog,
+  TrainingHandoff,
+  TrainingProjectSpec,
+} from "@smartbank/domain";
 import { stationOf, type TwinModuleKey } from "../twin-assets";
 import {
   documentVerified,
@@ -149,12 +155,37 @@ export interface AuditItem {
 
 const emptyStats: SimStats = { served: 0, rejects: 0, complaints: 0, lost: 0, unverified: 0, unreported: 0, audits: 0, soothed: 0 };
 
-interface PoolProject {
+export interface PoolProject {
   moduleKey: TwinModuleKey;
   id: number;
   name: string;
   nodeCount: number;
   doneNodes: number;
+}
+
+/**
+ * 仿真客户池：
+ * 1) 优先取当前岗位覆盖模块里「可见、可操作且未办结」的项目；
+ * 2) 若这些项目已全部办结（没有未办结节点可派客户），回退到同一批已完成项目做复训——
+ *    已完成节点的项目同样能走完叫号→递单→终端→办结，只是不再产生节点成绩；
+ * 3) 这样考核日/练习日不会开出 0 位客户的空场（空场考核日既无法结算也不能放弃）。
+ */
+export function simulationPoolOf(forRole: SimRole, source: TrainingCatalog | undefined): PoolProject[] {
+  const candidates = (source?.modules ?? [])
+    .filter((module) => forRole.modules.includes(module.key) && module.enabled !== false)
+    .flatMap((module) =>
+      module.projects
+        .filter((project) => project.nodeCount > 0 && project.visible !== false && project.operable !== false)
+        .map((project) => ({
+          moduleKey: module.key as TwinModuleKey,
+          id: project.id,
+          name: project.name,
+          nodeCount: project.nodeCount,
+          doneNodes: project.doneNodes,
+        })),
+    );
+  const unfinished = candidates.filter((project) => project.doneNodes < project.nodeCount);
+  return unfinished.length ? unfinished : candidates;
 }
 
 export interface SimSnapshot {
@@ -239,6 +270,8 @@ export interface SimPersist {
   mode: SimMode;
   scene: SimPersistScene;
   metrics: ReturnType<typeof computeMetrics>;
+  /** 尚未被服务端确认的考核日动作（练习日恒为空数组）：结算依据由服务端按动作流累计。 */
+  actions?: SimulationAction[];
 }
 
 /** 当前节点的单据资料：客户到柜时才取，避免与「目标项目」互相依赖。 */
@@ -260,7 +293,7 @@ function isNodeDone(source: TrainingCatalog | undefined, customer: SimCustomer |
 }
 
 /** 恢复现场不需要指标：结算指标由现场重新计算。 */
-export type SimRestore = Omit<SimPersist, "metrics"> & { metrics?: unknown };
+export type SimRestore = Omit<SimPersist, "metrics"> & { metrics?: unknown; ackSeq?: number };
 
 export function useSimulation({
   enabled,
@@ -293,8 +326,11 @@ export function useSimulation({
   onEnterTerminal: (moduleKey: TwinModuleKey) => void;
   onTrayArrived: (handoff: TrainingHandoff) => void;
   onRefresh: () => void;
-  /** 现场存档：关键时刻与定时自动保存都走这里，finished 表示这一日已结算。 */
-  onPersist?: (payload: SimPersist, finished: boolean) => void;
+  /**
+   * 现场存档：关键时刻与定时自动保存都走这里，finished 表示这一日已结算。
+   * 返回服务端已确认的动作序号（ackSeq）时，本地清理对应待确认动作，避免重复上报。
+   */
+  onPersist?: (payload: SimPersist, finished: boolean) => void | Promise<{ ackSeq?: number } | void>;
 }) {
   const [phase, setPhase] = useState<SimPhase>("briefing");
   const [clock, setClock] = useState(OPEN_MIN);
@@ -344,6 +380,9 @@ export function useSimulation({
   const syncCatalogRef = useRef(syncCatalog);
   const catalogRef = useRef(catalog);
   const finishingRef = useRef(false);
+  /** 考核日动作序号与待确认队列：动作随存档上报，收到 ackSeq 后只保留未确认部分。 */
+  const actionSeqRef = useRef(0);
+  const pendingActionsRef = useRef<SimulationAction[]>([]);
 
   // 岗位列表来自引擎岗位体系：切换后要把当前角色对齐到新列表。
   useEffect(() => {
@@ -424,6 +463,29 @@ export function useSimulation({
     setStats(statsRef.current);
   }, []);
 
+  /**
+   * 记录一条原子业务动作：动作是服务端核算考核日成绩的唯一依据，
+   * 所以每个会改变过程计数的业务节点都要在发生时调用（不能只在结算时汇总上报）。
+   */
+  const pushAction = useCallback(
+    (kind: SimulationActionKind, extra: Partial<Pick<SimulationAction, "mood" | "waited" | "ticket">> = {}) => {
+      actionSeqRef.current += 1;
+      pendingActionsRef.current.push({
+        seq: actionSeqRef.current,
+        at: Math.round(clockRef.current * 100) / 100,
+        kind,
+        ...extra,
+      });
+    },
+    [],
+  );
+
+  /** 服务端确认到 ackSeq：清掉已计分的动作，保留尚未送达的部分等待重发。 */
+  const acknowledgeActions = useCallback((ackSeq: number) => {
+    if (!Number.isFinite(ackSeq)) return;
+    pendingActionsRef.current = pendingActionsRef.current.filter((action) => action.seq > ackSeq);
+  }, []);
+
   const setPhaseBoth = useCallback((next: SimPhase) => {
     phaseRef.current = next;
     setPhase(next);
@@ -435,31 +497,12 @@ export function useSimulation({
   }, []);
 
   /**
-   * 案例池：只取当前岗位可见、可操作且未办结的项目。
+   * 案例池：当前岗位可见、可操作的项目——未办结优先，全部办结后回退到已完成项目复训（见 simulationPoolOf）。
    * 排班、二次到店与教师注入都从这里取，续做恢复的现场也按当前目录重建，规则与首次进入一致。
    */
   const collectPool = useCallback((forRole: SimRole, source: TrainingCatalog | undefined) => {
-    const pool = (source?.modules ?? [])
-      .filter((module) => forRole.modules.includes(module.key) && module.enabled !== false)
-      .flatMap((module) =>
-        module.projects
-          .filter(
-            (project) =>
-              project.nodeCount > 0 &&
-              project.visible !== false &&
-              project.operable !== false &&
-              project.doneNodes < project.nodeCount,
-          )
-          .map((project) => ({
-            moduleKey: module.key,
-            id: project.id,
-            name: project.name,
-            nodeCount: project.nodeCount,
-            doneNodes: project.doneNodes,
-          })),
-      );
-    poolRef.current = pool;
-    return pool;
+    poolRef.current = simulationPoolOf(forRole, source);
+    return poolRef.current;
   }, []);
 
   /** 二次到店与教师注入要用的案例池：现场还没有池（续做恢复时目录未到）就按当前目录重建。 */
@@ -540,14 +583,22 @@ export function useSimulation({
         statsRef.current,
         customers.filter((customer) => customer.status === "waiting" && customer.announced).length,
       ),
+      // 只有考核日才上报动作：练习日不计成绩，也避免回退快照产生的动作与服务端累计不一致。
+      ...(modeRef.current === "exam" ? { actions: [...pendingActionsRef.current] } : {}),
     };
   }, []);
 
   const persist = useCallback(
     (finished = false) => {
-      onPersistRef.current?.(serialize(), finished);
+      const result = onPersistRef.current?.(serialize(), finished);
+      if (!result || typeof result.then !== "function") return;
+      void result
+        .then((saved) => {
+          if (typeof saved?.ackSeq === "number") acknowledgeActions(saved.ackSeq);
+        })
+        .catch(() => undefined);
     },
-    [serialize],
+    [serialize, acknowledgeActions],
   );
 
   /** 客户到柜：把当前节点的资料做成单据递到柜台。资料与在办客户不一致时返回 false，等资料到位再递。 */
@@ -630,6 +681,9 @@ export function useSimulation({
       clearTimers();
       const scene = (saved.scene ?? {}) as Partial<SimPersistScene>;
       const customers = Array.isArray(scene.customers) ? scene.customers : [];
+      // 动作序号接着服务端已确认的位置继续；上次未确认的动作随旧现场一并作废（不计入成绩）。
+      actionSeqRef.current = typeof saved.ackSeq === "number" && Number.isFinite(saved.ackSeq) ? saved.ackSeq : 0;
+      pendingActionsRef.current = [];
       const nextRole = roles.find((item) => item.key === saved.roleKey) ?? roles[0] ?? simRoles[0];
       clockRef.current = saved.clock;
       setClock(saved.clock);
@@ -791,12 +845,17 @@ export function useSimulation({
     setDocsReadyBoth(false);
     setActiveKey("");
     if (customersRef.current.length === 0) commit(buildCustomers());
+    // 当前岗位没有任何可办理/可复训的项目时不能开场：空场营业日无法结算，考核日还会卡死。
+    if (customersRef.current.length === 0) {
+      onNotice("当前岗位没有可办理的实训项目，无法开场；请切换岗位或联系指导教师");
+      return;
+    }
     setPhaseBoth("open");
     setRunningBoth(true);
     pushEvent("info", "开门营业", `${role.name} · 今日 ${customersRef.current.length} 位客户`);
     takeSnapshot("开门营业");
     persist();
-  }, [buildCustomers, clearTimers, commit, persist, pushEvent, role, setActiveKey, setDocs, setDocsReadyBoth, setPhaseBoth, setRunningBoth, setServingBoth, takeSnapshot]);
+  }, [buildCustomers, clearTimers, commit, onNotice, persist, pushEvent, role, setActiveKey, setDocs, setDocsReadyBoth, setPhaseBoth, setRunningBoth, setServingBoth, takeSnapshot]);
 
   // 营业时钟：到店、等待衰减、投诉、离场、二次到店与事后稽核都在这里结算。
   useEffect(() => {
@@ -899,6 +958,8 @@ export function useSimulation({
       if (changed || returns.length) commit(returns.length ? [...next, ...returns] : next);
       if (lost || complaints) {
         patchStats({ lost: statsRef.current.lost + lost, complaints: statsRef.current.complaints + complaints });
+        for (let index = 0; index < lost; index += 1) pushAction("lost");
+        for (let index = 0; index < complaints; index += 1) pushAction("complaint");
       }
       pending.forEach((event) => pushEvent(event.tone, event.title, event.detail, event.ticket, event.cause));
 
@@ -907,6 +968,7 @@ export function useSimulation({
       if (due.length) {
         auditsRef.current = auditsRef.current.filter((item) => item.at > now);
         patchStats({ audits: statsRef.current.audits + due.length });
+        due.forEach(() => pushAction("audit"));
         due.forEach((item) =>
           pushEvent("bad", "事后稽核", `${item.name} 的「${item.title}」未上报，被稽核查实`, item.ticket, "异常未上报"),
         );
@@ -922,7 +984,7 @@ export function useSimulation({
       }
     }, TICK_MS);
     return () => window.clearInterval(timer);
-  }, [enabled, running, phase, speed, commit, ensurePool, pushEvent, patchStats, makeCustomer, setPhaseBoth, setRunningBoth, takeSnapshot]);
+  }, [enabled, running, phase, speed, commit, ensurePool, pushEvent, patchStats, pushAction, makeCustomer, setPhaseBoth, setRunningBoth, takeSnapshot]);
 
   const queue = useMemo(
     () => customers.filter((customer) => customer.status === "waiting" && customer.announced),
@@ -995,6 +1057,7 @@ export function useSimulation({
       rejects: statsRef.current.rejects + 1,
       unverified: statsRef.current.unverified + (reason === "unverified" ? 1 : 0),
     });
+    pushAction(reason === "unverified" ? "reject_unverified" : "reject", { ticket: current.ticket });
     pushEvent(
       "bad",
       "复核退单",
@@ -1009,6 +1072,7 @@ export function useSimulation({
     commit(customersRef.current.map((customer) => (customer.ticket === current.ticket ? updated : customer)));
     if (leaving) {
       patchStats({ lost: statsRef.current.lost + 1 });
+      pushAction("lost", { ticket: current.ticket });
       pushEvent("bad", "客户离场", `${current.name} 因反复退单放弃办理`, current.ticket, "连续退单");
       if (current.canReturn) {
         const pool = ensurePool();
@@ -1062,6 +1126,7 @@ export function useSimulation({
           { at: Math.min(CLOSE_MIN, clockRef.current + AUDIT_DELAY), ticket: current.ticket, name: current.name, title: current.trap.title },
         ];
         patchStats({ unreported: statsRef.current.unreported + 1 });
+        pushAction("unreported", { ticket: current.ticket });
         pushEvent(
           "warn",
           "异常未上报",
@@ -1072,6 +1137,11 @@ export function useSimulation({
         );
       }
       patchStats({ served: statsRef.current.served + 1 });
+      pushAction("serve", {
+        mood: Math.min(100, current.mood + 10),
+        waited: Math.max(0, current.waited),
+        ticket: current.ticket,
+      });
       const done: SimCustomer = { ...current, status: "done", mood: Math.min(100, current.mood + 10) };
       commit(customersRef.current.map((customer) => (customer.ticket === current.ticket ? done : customer)));
       pushEvent(
@@ -1106,6 +1176,7 @@ export function useSimulation({
     clockRef.current = Math.min(CLOSE_MIN, clockRef.current + SOOTHE_COST);
     setClock(clockRef.current);
     patchStats({ soothed: statsRef.current.soothed + 1 });
+    pushAction("soothe", { ticket: current.ticket });
     pushEvent("info", "安抚客户", `${current.name} 情绪缓和（占用 ${SOOTHE_COST} 分钟）`, current.ticket);
   };
 
@@ -1116,6 +1187,7 @@ export function useSimulation({
     const done: SimCustomer = { ...current, reported: true, status: "done" };
     commit(customersRef.current.map((customer) => (customer.ticket === current.ticket ? done : customer)));
     patchStats({ served: statsRef.current.served + 1 });
+    pushAction("serve", { mood: current.mood, waited: Math.max(0, current.waited), ticket: current.ticket });
     pushEvent("good", "异常上报", `${current.name} 的「${current.trap.title}」已按合规处置`, current.ticket, "核验发现异常");
     setServingBoth(null);
     setDocs([]);
@@ -1180,6 +1252,7 @@ export function useSimulation({
           const due = auditsRef.current;
           auditsRef.current = [];
           patchStats({ audits: statsRef.current.audits + due.length });
+          due.forEach(() => pushAction("audit"));
           due.forEach((item) => pushEvent("bad", "监管抽查发现异常", `${item.name} 的「${item.title}」未上报`, item.ticket, "监管抽查"));
         } else {
           pushEvent("info", "监管抽查", "抽查近期凭证，未发现异常", undefined, "教师注入事件");
@@ -1187,7 +1260,7 @@ export function useSimulation({
       }
       persist();
     },
-    [commit, ensurePool, makeCustomer, patchStats, persist, pushEvent, setServingBoth],
+    [commit, ensurePool, makeCustomer, patchStats, pushAction, persist, pushEvent, setServingBoth],
   );
 
   /** 回到某个快照，从那一刻重新分支。考核日禁止回退。 */
@@ -1346,6 +1419,9 @@ export function useSimulation({
       snapshotsRef.current = [];
       setSnapshots([]);
       downRef.current = 0;
+      // 新的一天从 1 号动作重新编号：新的考核日服务端从 ackSeq=0 开始累计。
+      actionSeqRef.current = 0;
+      pendingActionsRef.current = [];
       clockRef.current = OPEN_MIN;
       setClock(OPEN_MIN);
     },

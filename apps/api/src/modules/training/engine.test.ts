@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TrainingModuleKey } from "@smartbank/domain";
 import {
   answerKeyOf,
+  caseCardsOf,
   customerOf,
   evaluateNode,
   initialRuntime,
@@ -369,5 +370,168 @@ describe("实训内容引擎契约", () => {
         }
       }
     }
+  });
+});
+
+describe("案例情景资料卡（原型口径）", () => {
+  /** 资料卡不承载、按原型由规则推算 / 手工书写 / 一致性复核 / 节点语义决定来源的字段类型。 */
+  const DERIVED_SOURCE = /系统推算|规则计算|本节点手工书写|一致性复核|节点业务类型|案例资料·凭证号段/;
+
+  /** 原型四套 viewCase 的卡名白名单（含「征信数据 · xxx」这类带子类的卡）。 */
+  const ALLOWED_TITLES: Record<TrainingModuleKey, RegExp> = {
+    counter: /^(个人客户档案|单位客户档案|客户档案|账户与产品要素|本笔业务要素|凭证 · 柜员与授权|本笔记账数据（系统生成，可直接抄录）)$/,
+    pay: /^(个人客户档案|付款人（出票人）单位档案|收款人单位档案|个人账户要素|付款人账户要素|收款人账户要素|票据要素|本笔业务要素|审核 \/ 处理要素|柜员与授权|本笔记账数据（系统生成，可直接抄录）)$/,
+    credit: /^(个人客户档案|单位客户档案|财务报表（会计年月份 2026-06）|贷前信息调查要素（26 项）|征信数据 · .+|个人账户与产品要素|公司账户与产品要素|本笔业务要素（贷款 · 合同 · 担保）|调查 · 审核 · 分类要素|柜员与授权|本笔记账数据（系统生成，可直接抄录）)$/,
+    itl: /^(客户信息（个人 \/ 公司）|委托单位档案|境外对手方档案|人民币账户要素|外币账户要素|销售合同要素|票据要素|商业单据要素|信用证要素|本笔业务要素|审核 \/ 处理要素|柜员与授权|本笔记账数据（系统生成，可直接抄录）)$/,
+  };
+
+  /** 右侧资料卡里能否找到这个取值（原值 / 变更后各取一侧，号段等复合值按包含判断）。 */
+  const cardHas = (cards: Array<{ source: string; items: Array<{ label: string; value: string }> }>, want: string) => {
+    const target = want.trim();
+    if (!target) return false;
+    return cards.some((card) =>
+      card.items.some((item) => {
+        const value = item.value.trim();
+        if (value === target) return true;
+        if (value.includes("→")) {
+          const sides = value.split("→").map((side) => side.trim());
+          if (sides.some((side) => side === target)) return true;
+        }
+        return target.length >= 2 && value.includes(target);
+      }),
+    );
+  };
+
+  it("按原型固定卡片输出：卡名、卡序与柜员授权行都对齐原型，空值不占行", () => {
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        const cards = caseCardsOf(moduleKey, project.id, initialRuntime(moduleKey, project.id, 1), 1);
+        for (const card of cards) {
+          expect(card.source, `${moduleKey}/${project.id} 资料卡名`).toMatch(ALLOWED_TITLES[moduleKey]);
+          expect(card.items.length, `${moduleKey}/${project.id} ${card.source} 不应为空卡`).toBeGreaterThan(0);
+          const labels = card.items.map((item) => item.label.trim());
+          expect(new Set(labels).size, `${moduleKey}/${project.id} ${card.source} 卡内行名不应重复`).toBe(labels.length);
+          for (const item of card.items) {
+            expect(item.label.trim(), `${moduleKey}/${project.id} ${card.source} 行名`).toBeTruthy();
+            expect(item.value.trim(), `${moduleKey}/${project.id} ${card.source} ${item.label} 不应为空值`).toBeTruthy();
+            // 资料卡不出现内部键名或未翻译的英文键（柜员/授权等中文名除外）。
+            expect(item.label, `${moduleKey}/${project.id} ${card.source} 行名未翻译`).not.toMatch(/^[A-Za-z_][A-Za-z0-9_.]*$/);
+            if (item.changed) expect(item.value).toContain("→");
+          }
+        }
+        const teller = cards.find((card) => /柜员与授权/.test(card.source));
+        expect(teller, `${moduleKey}/${project.id} 缺少柜员与授权卡`).toBeTruthy();
+        expect(teller?.items.map((item) => item.label)).toEqual(
+          expect.arrayContaining(["柜员号", "登录密码", "授权柜员号", "授权密码"]),
+        );
+      }
+    }
+  });
+
+  it("柜面资料卡：客户档案按 PK / CK 顺序，账户要素与业务要素分卡，凭证号段挂在柜员与授权卡，值含箭头标「变更」", () => {
+    const first = caseCardsOf("counter", 1, initialRuntime("counter", 1, 1), 1);
+    expect(first.map((card) => card.source)).toEqual(["个人客户档案", "单位客户档案", "凭证 · 柜员与授权"]);
+    expect(first[0].items).toHaveLength(15);
+    expect(first[1].items).toHaveLength(18);
+
+    const third = caseCardsOf("counter", 3, initialRuntime("counter", 3, 1), 1);
+    expect(third.map((card) => card.source)).toEqual([
+      "个人客户档案",
+      "账户与产品要素",
+      "本笔业务要素",
+      "凭证 · 柜员与授权",
+    ]);
+    const teller = third.find((card) => card.source === "凭证 · 柜员与授权");
+    expect(teller?.items.find((item) => item.label === "凭证号段")?.value).toBe("902 一卡通(IC卡)：00002001 – 00002030");
+    const changed = third[0].items.find((item) => item.label === "联系电话");
+    expect(changed?.value).toContain("→");
+    expect(changed?.changed).toBe(true);
+  });
+
+  it("原型兜底与同名行：无客户柜面项目输出说明卡；支付 #12 两枚凭证号不同名", () => {
+    for (const projectId of [2, 15]) {
+      const cards = caseCardsOf("counter", projectId, initialRuntime("counter", projectId, 1), 1);
+      expect(cards[0], `counter/${projectId} 首卡`).toEqual({
+        source: "客户档案",
+        items: [{ label: "提示", value: "本项目无客户，仅柜员钱箱业务。" }],
+      });
+    }
+    const corpOnly = caseCardsOf("counter", 11, initialRuntime("counter", 11, 1), 1);
+    expect(corpOnly[0]?.source).toBe("单位客户档案");
+    expect(corpOnly.some((card) => card.source === "个人客户档案" || card.source === "客户档案")).toBe(false);
+    expect(corpOnly[corpOnly.length - 1]?.source).toBe("凭证 · 柜员与授权");
+
+    const pay12 = caseCardsOf("pay", 12, initialRuntime("pay", 12, 1), 1);
+    const biz = pay12.find((card) => card.source === "本笔业务要素");
+    expect(biz?.items.find((item) => item.label === "凭证号码")?.value).toBe("01028888");
+    expect(biz?.items.find((item) => item.label === "来账凭证号码")?.value).toBe("45880102");
+    expect(new Set(biz?.items.map((item) => item.label)).size).toBe(biz?.items.length);
+  });
+
+  it("本笔记账数据只显示当前运行态已生成的值：初始只列预置项，办结后带出生成项", () => {
+    const rt = initialRuntime("counter", 3, 1);
+    const before = caseCardsOf("counter", 3, rt, 1).find((card) => card.source.startsWith("本笔记账数据"));
+    expect(before).toBeUndefined();
+    rt.customerNo = "1001234853";
+    rt.account = "200000123272000";
+    const after = caseCardsOf("counter", 3, rt, 1).find((card) => card.source.startsWith("本笔记账数据"));
+    expect(after?.items.map((item) => item.label)).toEqual(["客户号", "活期账号"]);
+    expect(after?.items.map((item) => item.value)).toEqual(["1001234853", "200000123272000"]);
+  });
+
+  it("60 项实训 607 个节点按标准答案逐节点办结，全部通过", () => {
+    let projects = 0;
+    let nodes = 0;
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        projects += 1;
+        const rt = initialRuntime(moduleKey, project.id, 1);
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          nodes += 1;
+          const probe = evaluateNode({
+            moduleKey, projectId: project.id, nodeIndex: index, form: {}, attempts: {}, hints: {}, rt, caseNo: 1,
+          });
+          expect(probe, `${moduleKey}/${project.id}/${index}`).not.toBeNull();
+          const form: Record<string, string> = {};
+          for (const field of probe!.spec.fields) {
+            const want = probe!.fields.find((item) => item.key === field.key)?.want ?? "";
+            form[field.key] = field.type === "pwd2" ? (form[field.key.slice(0, -1)] ?? want) : want;
+          }
+          const graded = evaluateNode({
+            moduleKey, projectId: project.id, nodeIndex: index, form, attempts: {}, hints: {}, rt, caseNo: 1,
+          });
+          expect(graded?.done, `${moduleKey}/${project.id}/${index} ${project.nodes[index][0]}`).toBe(true);
+          runCompletion(moduleKey, project.id, index, rt, form, 1);
+        }
+      }
+    }
+    expect(projects).toBe(60);
+    expect(nodes).toBe(607);
+  });
+
+  it("右侧资料卡不缺表单信息：全部字段的答案都能在卡片中找到（系统推算 / 手工书写类除外）", () => {
+    const missing: string[] = [];
+    for (const moduleKey of MODULES) {
+      for (const project of listProjects(moduleKey)) {
+        const rt = initialRuntime(moduleKey, project.id, 1);
+        for (let index = 0; index < project.nodes.length; index += 1) {
+          const probe = evaluateNode({
+            moduleKey, projectId: project.id, nodeIndex: index, form: {}, attempts: {}, hints: {}, rt, caseNo: 1,
+          })!;
+          const cards = caseCardsOf(moduleKey, project.id, rt, 1);
+          const form: Record<string, string> = {};
+          for (const field of probe.spec.fields) {
+            const want = probe.fields.find((item) => item.key === field.key)?.want ?? "";
+            form[field.key] = field.type === "pwd2" ? (form[field.key.slice(0, -1)] ?? want) : want;
+            if (field.type === "pwd2") continue;
+            if (DERIVED_SOURCE.test(field.src ?? "")) continue;
+            if (!want.trim() || cardHas(cards, want)) continue;
+            missing.push(`${moduleKey}/${project.id}/${index} ${field.label} want=${want} src=${field.src}`);
+          }
+          runCompletion(moduleKey, project.id, index, rt, form, 1);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });

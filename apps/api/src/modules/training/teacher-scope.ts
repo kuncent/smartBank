@@ -26,7 +26,10 @@ type MaybeUser = FastifyRequest["user"] | null;
 export function actsAsClassStudent(user: MaybeUser): user is NonNullable<MaybeUser> & { classId: number } {
   if (!user) return false;
   if (user.role !== "student" && user.role !== "teacher") return false;
-  return user.classId !== undefined && user.classId !== null;
+  // classId=0 表示未绑定班级：未绑定班级的教师按教师口径读内容（不按「0 班学生」脱敏、不受 0 班设置约束）；
+  // 未分班学生在 app.ts 的鉴权钩子里就被拦下，不会走到这里。
+  const classId = Number(user.classId);
+  return Number.isInteger(classId) && classId > 0;
 }
 
 /**

@@ -107,7 +107,8 @@ export class JsonStore<T> {
     await mkdir(dirname(this.filePath), { recursive: true });
     // 每次写入用独立临时文件，避免多个实例/进程共用同一个 .tmp 时互相截断。
     const tempPath = `${this.filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-    await writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
+    // 数据文件含用户资料与会话凭据：按 0600 写入（POSIX 生效），同机其他账号不可读。
+    await writeFile(tempPath, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
     // Windows 上目标文件被其他进程短暂占用（备份、杀毒扫描、只读查看）时 rename 会抛 EPERM，
     // 重试几次再失败，避免一次偶发占用把整笔提交变成 500。
     for (let attempt = 1; ; attempt += 1) {

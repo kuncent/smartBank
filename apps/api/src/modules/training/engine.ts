@@ -75,6 +75,14 @@ interface LegacyContext {
   supervisor?: { u: string; p: string } | null;
   /** 经办柜员账号（旧引擎数据层里的 TELLER 常量）。 */
   operator?: { no: string; pwd: string } | null;
+  /** 资料字段的显示名（旧引擎数据层里的 LBL 常量）。 */
+  labels?: Record<string, string>;
+  /** 国际结算补充的显示名（旧引擎 i_engine 里的 EXTRA_LBL 常量）。 */
+  extraLabels?: Record<string, string>;
+  /** 重要空白凭证号段（counter 数据层里的 STOCK 常量，只柜面模块有）。 */
+  stock?: Record<string, { name: string; start: string; end: string }>;
+  /** 业务日期（旧引擎数据层里的 BIZDAY 常量）。 */
+  bizDay?: string;
 }
 
 const VENDOR: Record<TrainingModuleKey, { dir: string; files: string[] }> = {
@@ -132,7 +140,7 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
 
-  const epilogue = `globalThis.__BANK__ = { PROJECTS, specOf, pick, checkField, initRT, DOCS: typeof DOCS !== 'undefined' ? DOCS : null, QUIZ: typeof QUIZ !== 'undefined' ? QUIZ : null, EXAM: typeof EXAM !== 'undefined' ? EXAM : null, AUTH: typeof AUTH !== 'undefined' ? AUTH : null, TELLER: typeof TELLER !== 'undefined' ? TELLER : null };`;
+  const epilogue = `globalThis.__BANK__ = { PROJECTS, specOf, pick, checkField, initRT, DOCS: typeof DOCS !== 'undefined' ? DOCS : null, QUIZ: typeof QUIZ !== 'undefined' ? QUIZ : null, EXAM: typeof EXAM !== 'undefined' ? EXAM : null, AUTH: typeof AUTH !== 'undefined' ? AUTH : null, TELLER: typeof TELLER !== 'undefined' ? TELLER : null, LBL: typeof LBL !== 'undefined' ? LBL : null, EXTRA_LBL: typeof EXTRA_LBL !== 'undefined' ? EXTRA_LBL : null, STOCK: typeof STOCK !== 'undefined' ? STOCK : null, BIZDAY: typeof BIZDAY !== 'undefined' ? BIZDAY : null };`;
   const context = vm.createContext(sandbox);
   vm.runInContext(`${source}\n${epilogue}`, context, {
     filename: `vendor/${moduleKey}.js`,
@@ -146,6 +154,10 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
       EXAM?: Record<string, LegacyQuizQuestion[]>;
       AUTH?: { u: string; p: string } | null;
       TELLER?: { no: string; pwd: string } | null;
+      LBL?: Record<string, string> | null;
+      EXTRA_LBL?: Record<string, string> | null;
+      STOCK?: Record<string, { name: string; start: string; end: string }> | null;
+      BIZDAY?: string | null;
     };
   }).__BANK__;
   if (!bank || !Array.isArray(bank.PROJECTS)) {
@@ -163,6 +175,10 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
     exam: bank.EXAM ?? undefined,
     supervisor: bank.AUTH ?? null,
     operator: bank.TELLER ?? null,
+    labels: bank.LBL ?? undefined,
+    extraLabels: bank.EXTRA_LBL ?? undefined,
+    stock: bank.STOCK ?? undefined,
+    bizDay: bank.BIZDAY ?? undefined,
   };
   contextCache.set(moduleKey, loaded);
   return loaded;
@@ -412,49 +428,366 @@ export function materialsOf(
   );
 }
 
-/**
- * 案例情景里的全套资料：把同一案例（项目 + 套次）下所有节点的客户资料、凭证、要素等合并展示，
- * 学生从完整信息里自行查找本节点需要的内容；只有标签与取值都相同的行才去重，避免把不同客户的信息并掉。
+/* ══════════════════ 案例情景资料卡（原型口径） ══════════════════
+ * 四套遗留系统原型的右侧「案例情景」是固定的资料卡：客户档案 → 账户 / 业务要素 → 凭证 · 柜员与授权
+ * → 本笔记账数据。数据直接取自项目级 case（cust / corp / corp2 / acct / acctC / biz / ...），
+ * 不按字段来源 src 分组；栏位顺序与卡名按各模块原型的 PK / CK / ORD 常量，空值不占行，
+ * 值含「原值 → 变更后」时标「变更」。字段与资料的关系仍由字段 path 决定（cust.* / acct.* / biz.* / rt.*）。
  */
-export function caseMaterialsOf(
+
+const TELLER_KEYS = new Set(["teller", "tellerPwd", "authUser", "authPwd"]);
+
+/** 柜面原型「个人客户档案」固定栏位（PK）。 */
+const COUNTER_CUST_KEYS = [
+  "cn", "en", "sex", "nation", "idType", "idNo", "birth", "issue", "vFrom", "vTo",
+  "resident", "risk", "addrH", "addrC", "phone",
+];
+/** 柜面原型「单位客户档案」固定栏位（CK）。 */
+const COUNTER_CORP_KEYS = [
+  "name", "custType", "idType", "idNo", "issue", "vFrom", "vTo", "econ", "industry", "regCcy",
+  "capital", "country", "address", "legalFlag", "legal", "legalIdType", "legalId", "phone",
+];
+
+/** 支付结算原型的栏位顺序（ORD）：柜面之外三模块的 caseTable 按它排序，再接对象上多出来的键。 */
+const PAY_ORDS: Record<string, string[]> = {
+  cust: ["name", "sex", "nation", "idType", "idNo", "birth", "issueOrg", "validFrom", "validTo", "addrH", "addrC", "phone", "resident", "riskLevel"],
+  corp: ["name", "custType", "certType", "certNo", "issueOrg", "validFrom", "validTo", "econNature", "industry", "regCurrency", "capital", "regCountry", "regAddr", "legalFlag", "legal", "legalIdType", "legalIdNo", "bank", "exchNo", "bankNo"],
+  acct: ["account", "bank", "currency", "acctNature", "acctType", "voucherType", "voucherKind", "voucherNo", "pwd", "depAmt", "regNo", "exchNo", "bankNo"],
+  bill: ["type", "no", "issueDate", "dueDate", "currency", "amount", "transferable", "margin", "appIdType", "appIdNo",
+    "drawer", "drawee", "payee", "drawName", "drawBank", "payeeName", "payeeBank", "issueAddr", "bankNo", "exchNo", "exchArea",
+    "serial", "origSeq", "lossNo", "lossReason", "lossDate", "unlossDate"],
+  biz: ["amount", "currency", "appIdType", "margin", "transferable", "recvDate", "payDate", "auditResult", "feeMode", "feeAcct",
+    "collAmt", "collType", "wireDate", "inAmt", "outAmt", "area", "batchNo", "msgNo", "msgType", "msgDate"],
+  proc: ["auditRole", "auditResult", "auditNote", "checkItem", "conclusion", "writeOffDate"],
+};
+
+/** 信贷业务原型的栏位顺序（ORD）。 */
+const CREDIT_ORDS: Record<string, string[]> = {
+  cust: ["name", "sex", "nation", "marriage", "idType", "idNo", "birth", "addrH", "addrC", "phone",
+    "employer", "unitAddr", "unitZip", "job", "post", "workYears", "salary", "witnessUnit", "witness", "witnessPhone",
+    "houseType", "houseProp", "houseCert", "landCert", "houseAddr", "houseUnit", "houseArea", "houseOwner"],
+  corp: ["name", "custType", "idNo", "regType", "legal", "legalId", "orgCode", "capital", "scope", "industry",
+    "staff", "foundYear", "licenseEnd", "borrowerType", "borrowerFeature", "finMode", "finType",
+    "regAddr", "addr", "zip", "phone", "fax", "website", "email"],
+  fin: ["assets", "liab", "equity", "revenue", "profit", "ratio",
+    "inventory", "receivable", "payable", "invDays", "recvDays", "payDays",
+    "cash", "shortLoan", "otherFund", "growth"],
+  sv: ["svCulture", "svReform", "svProfile", "svOperate", "svMarket", "svCost", "svRival", "svChannel",
+    "svTradeFin", "svCurrent", "svMistake", "svRecvQuality", "svBadDebt", "svSpareFund", "svLoanRisk",
+    "svGuarImpact", "svLeader", "svMgmt", "svProject", "svSysReform", "svLawsuit", "svStaff",
+    "svAccident", "svProblem", "svFuture", "svOther"],
+  acct: ["customerNo", "account", "currency", "cashFlag", "acctNature", "acctType", "voucherType", "voucherNo",
+    "drawType", "pwd", "rate", "subject", "regNo", "openBal"],
+  biz: ["product", "corpLoanType", "amount", "purpose", "interestMode", "rate", "floatMode", "repayMode", "sourceFund",
+    "guarType", "guarAttr", "guarValue", "guarStart", "guarEnd",
+    "propertyType", "structure", "propertyAddr", "propertyArea", "propertyUse", "propertyOwner", "registry", "registered",
+    "depositBank", "depositNo", "depositFace", "depositStart", "depositEnd",
+    "creditTerm", "creditAmt", "creditStart", "creditEnd",
+    "contractAmt", "contractStart", "contractBegin", "contractEnd",
+    "repayAmt", "repayDate", "extStart", "extEnd", "extAmt", "extInterest", "extRate", "extRepay", "mortgagorView",
+    "nplAmt", "interestDue", "collectAmt", "collectDate", "badDate", "badReason"],
+  proc: ["auditRole", "auditResult", "auditNote", "moduleCount", "cardBlack", "loanBlack", "blackType", "blackStatus",
+    "surveyDate", "surveyNote", "checkMode", "repayMonitor", "attitude", "purposeMatch", "performOther",
+    "riskChange", "guarChange", "otherNote", "checkNote", "classify", "classifyResult",
+    "creditScore", "creditGrade", "finalGrade", "creditBasis", "riskMeasures",
+    "nf11", "nf21", "nf22", "nf23", "nf24", "nf25", "nf31", "nf32", "nf41", "nf42", "nf43", "nf44",
+    "nfScore", "totalScore", "turnover", "workingCap", "newDemand", "creditSuggest",
+    "useReason", "corpStatus", "surveyorView",
+    "corpHistory", "subjectRole", "repayHistory", "bizAnalysis", "innerManage", "solvency",
+    "creditStatus", "majorEvent", "conclusion"],
+};
+
+/** 国际结算原型的栏位顺序（ORD）。 */
+const ITL_ORDS: Record<string, string[]> = {
+  cust: ["custType", "idType", "idNo", "issueOrg", "idStart", "idEnd", "name", "ecoNature", "industry", "capital",
+    "regAddr", "legalFlag", "legal", "legalIdNo", "legalIssue", "legalIdStart", "legalIdEnd"],
+  corp: ["name", "en", "addr", "bank", "bankEn", "bankAddr", "swift", "acctRmb", "acctFx", "acct"],
+  acct: ["account", "currency", "cashFlag", "acctType", "acctNature", "interestMode", "subjectAcct", "drawType",
+    "regNo", "fxCertNo", "fxStart", "fxEnd", "openAmt"],
+  cont: ["contNo", "seller", "sellerAddr", "buyer", "buyerAddr", "commodity", "qty", "unitPrice", "totalValue",
+    "priceTerms", "packing", "ports", "shipTime", "payTerms", "confirmedBy", "buyerSign"],
+  bill: ["items", "billType", "originalNo", "draftCount", "billAmt", "draftAmt", "draftCurrency", "drawer", "drawnOn",
+    "payee", "dateIssue", "placeIssue", "tenorDays", "amountFigure", "amountWords", "exchangeFor", "collCode"],
+  doc: ["invoiceNo", "blNo", "shipper", "consignee", "notifyParty", "placeReceipt", "portLoading", "portDischarge",
+    "marks", "goodsDesc", "gw", "meas", "placeIssueDate", "docCount", "docNames", "insured", "insuranceGoods",
+    "insuredAmt", "totalInsured", "premium", "conveyance", "commenceDate", "fromPort", "toPort"],
+  lc: ["no", "issueDate", "type", "payMode", "currency", "amount", "expiryDate", "presentExpiry", "latestShip",
+    "payDueDate", "partialShip", "tranship", "loadingPort", "destPort", "applicant", "applicantAddr", "beneficiary",
+    "beneficiaryAddr", "goodsDesc", "priceClause", "addTerms", "marginAcct", "marginRatio", "issuingBank",
+    "issuingBankAddr", "advisingBank", "advisingBankAddr", "issueMode", "benePlace", "expiryPlace", "sightUsance"],
+  biz: ["currency", "amount", "remitKind", "remitCurrency", "remitAmount", "debitAcct", "feeAcct", "destAmount",
+    "origCurrency", "fxDealMode", "ourBankSwift", "payeeCountry", "payeeBankCode", "cableFeeType", "feeMode", "isDeclare",
+    "instr1", "instr2", "instr3", "remitterSign", "remitWayIn", "remitBank", "remitInCurrency", "remitInAmount",
+    "payeeNameAddr", "customerSign", "corpFlag", "handleMode", "creditAcct", "creditCurrency", "creditAmount",
+    "creditMode", "valueDate", "collWay", "collType", "deliverMode", "draftAmount", "mailWay", "tenorDays",
+    "paymentInstr", "feeAcctNo", "feeCurrency", "collCurrency", "collAmount", "collCode", "payerNameAddr",
+    "receivedDate", "sentDate", "collectBankCode", "remitBankCode2", "countyMail", "agencyAmt", "agencyCurrency",
+    "docReceiveDate", "payCustName", "payCustAddr", "payAcct", "payAmt", "deliverTo", "deliverDate", "debitAcctNo",
+    "creditAcctNo", "debitAmt", "creditAmt", "dishonorDate", "dishonorAmt", "docCount", "docNames", "fileNo",
+    "closeDate", "refundTo", "applyDate", "refundMode", "marginRatio", "guaranteeMode", "finCurrency", "finAmt",
+    "finDays", "finAcct", "borrowerAcct", "packCurrency", "packAmt", "packDays", "isCreditLoan", "negCurrency",
+    "negAmt", "negDays", "negDate", "negAcct", "claimAmt", "claimCurrency", "claimBank", "presentDate", "presentBank",
+    "pressCheck", "payAcceptCurrency", "payAcceptAmt", "payerAcct", "payerName", "returnPrincipal", "returnDate",
+    "replyType", "lcNature", "billAmt", "billCurrency", "feeAmount"],
+  proc: ["auditResult", "auditNote", "handleMode", "replyType", "dishonorReason", "refundReason", "stopDetail",
+    "discrepancy", "pressCheckNote", "fileNo"],
+};
+
+/** 征信数据各分表的卡名（原型 CREDIT_T；对公征信为现行数据补充）。 */
+const CREDIT_REPORT_TITLES: Record<string, string> = {
+  card1: "信用卡①", card2: "信用卡②", mortgage: "购房贷款", other: "其他贷款", guar: "担保情况",
+  tax: "欠税记录", judg: "民事判决", penalty: "行政处罚", telecom: "电信欠费", corp: "企业征信",
+};
+
+/**
+ * 原型 LBL 未收录、但现行数据里确实存在的键：资料卡补中文名，避免直接露出英文键。
+ * 仅补显示名，取值与过滤规则不变。
+ */
+const CARD_EXTRA_LABELS: Partial<Record<TrainingModuleKey, Record<string, string>>> = {
+  counter: {
+    closeType: "余额支取方式",
+    changeReason: "变更原因",
+    authFlag: "授权标志",
+    chequeType: "取款凭证种类",
+    chequeType2: "转账凭证种类",
+    depVoucherType: "存款凭证种类",
+    billNo: "进账单号码",
+    backStart: "缴回起始号",
+    backEnd: "缴回结束号",
+    chequeNo: "凭证号码",
+    termVoucherType: "凭证类型",
+    termChequeNo: "凭证号码",
+    opRole: "角色",
+    cashAdvance: "取现金额",
+    repayType: "还款类别",
+    newCardPwd: "新卡密码",
+    bizType: "业务类型",
+  },
+  pay: {
+    type: "票据类型",
+    no: "票据号码",
+    lossReason: "挂失原因",
+    unlossReason: "解挂原因",
+    // 支付 #12 来账节点另有 biz.voucherNo（凭证号码），此键是收款行收到的来报报文号，避免同卡两行同名。
+    inVoucherNo: "来账凭证号码",
+  },
+  credit: {
+    legalId: "法人身份证号",
+    termYears: "贷款期限（年）",
+    blockReason: "阻断原因",
+    propertyType: "物品名称",
+    corpLoanType: "授信品种",
+    subjectRole: "主体资格",
+  },
+  itl: {
+    billType: "票据种类",
+    no: "信用证号",
+    type: "信用证类型",
+    payMode: "付款方式",
+    beneficiaryAddr: "受益人地址",
+    docReq: "单据要求",
+  },
+};
+
+function labelOf(context: LegacyContext, moduleKey: TrainingModuleKey, key: string): string {
+  return context.labels?.[key] ?? context.extraLabels?.[key] ?? CARD_EXTRA_LABELS[moduleKey]?.[key] ?? key;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * 单张资料卡的取值行（原型 caseTable）：
+ * order 给出时按 order 排序（appendRest 决定是否把对象上多出的键接在后面），否则按对象自身键序；
+ * 剔除柜员 / 授权内部键与空值；值含「→」标 changed。
+ */
+function cardItemsOf(
+  context: LegacyContext,
+  moduleKey: TrainingModuleKey,
+  section: Record<string, unknown>,
+  order?: readonly string[],
+  appendRest = true,
+): TrainingMaterialGroup["items"] {
+  const keys: string[] = [];
+  if (order) {
+    for (const key of order) {
+      if (section[key] != null && !keys.includes(key)) keys.push(key);
+    }
+    if (appendRest) {
+      for (const key of Object.keys(section)) {
+        if (!keys.includes(key)) keys.push(key);
+      }
+    }
+  } else {
+    keys.push(...Object.keys(section));
+  }
+  const items: TrainingMaterialGroup["items"] = [];
+  for (const key of keys) {
+    if (TELLER_KEYS.has(key)) continue;
+    const raw = section[key];
+    if (raw == null || typeof raw === "object") continue;
+    const value = String(raw).trim();
+    if (!value) continue;
+    const item: TrainingMaterialGroup["items"][number] = { label: labelOf(context, moduleKey, key), value };
+    if (value.includes("→")) item.changed = true;
+    items.push(item);
+  }
+  return items;
+}
+
+/** 柜员与授权的四行：柜员号 / 登录密码 / 授权柜员号 / 授权密码（原型固定四行）。 */
+function tellerAuthItems(context: LegacyContext): TrainingMaterialGroup["items"] {
+  const items: TrainingMaterialGroup["items"] = [];
+  if (context.operator) {
+    items.push({ label: "柜员号", value: context.operator.no });
+    items.push({ label: "登录密码", value: context.operator.pwd });
+  }
+  if (context.supervisor) {
+    items.push({ label: "授权柜员号", value: context.supervisor.u });
+    items.push({ label: "授权密码", value: context.supervisor.p });
+  }
+  return items;
+}
+
+/** 凭证号段：从凭证类型里取 3 位种类码，查 STOCK 的起止号码（原型 stockOf）。 */
+function stockOfValue(context: LegacyContext, value: unknown) {
+  const match = String(value ?? "").match(/(\d{3})/);
+  return match ? context.stock?.[match[1]] ?? null : null;
+}
+
+/** 本笔记账数据：只取当前运行态 rt 中已生成的值（原型 rtKeys 过滤口径）。 */
+function runtimeItemsOf(
+  context: LegacyContext,
+  moduleKey: TrainingModuleKey,
+  rt: Record<string, unknown>,
+): TrainingMaterialGroup["items"] {
+  const items: TrainingMaterialGroup["items"] = [];
+  for (const [key, raw] of Object.entries(rt ?? {})) {
+    if (key.startsWith("__") || key === "preset") continue;
+    if (raw == null || raw === "") continue;
+    const value = String(raw);
+    if (value === "0" || value === "undefined") continue;
+    // 原型 counter / pay / credit 只展示 LBL 能叫出名字的字段；国际结算对未收录键回退原键名。
+    if (moduleKey !== "itl" && !context.labels?.[key]) continue;
+    const item: TrainingMaterialGroup["items"][number] = { label: labelOf(context, moduleKey, key), value };
+    if (value.includes("→")) item.changed = true;
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * 案例情景资料卡：按原型 viewCase 的固定卡片顺序输出，右侧「案例情景」直接渲染。
+ * 与字段来源 src 无关：字段用 path 指向这些资料（cust.* / corp.* / acct.* / biz.* / rt.*），
+ * 学生按当前节点在对应卡片里找到同名字段后抄录。
+ */
+export function caseCardsOf(
   moduleKey: TrainingModuleKey,
   projectId: number,
   rt: Record<string, unknown>,
-  forms: Array<Record<string, string>> = [],
   caseNo = 1,
 ): TrainingMaterialGroup[] {
   const context = loadContext(moduleKey);
   const baseProject = context.projects.find((item) => item.id === projectId);
   if (!baseProject) return [];
-  const groups = new Map<string, TrainingMaterialGroup>();
-  for (let index = 0; index < baseProject.nodes.length; index += 1) {
-    let nodeMaterials: TrainingMaterialGroup[] = [];
-    try {
-      nodeMaterials = materialsOf(moduleKey, projectId, index, rt, forms[index] ?? {}, caseNo);
-    } catch {
-      nodeMaterials = [];
+  const project = projectForCase(moduleKey, baseProject, caseNo);
+  const caseData = asRecord(project.case) ?? {};
+  const cards: TrainingMaterialGroup[] = [];
+  const addCard = (source: string, items: TrainingMaterialGroup["items"]) => {
+    if (items.length) cards.push({ source, items });
+  };
+  const addSection = (title: string, value: unknown, order?: readonly string[], appendRest = true) => {
+    const section = asRecord(value);
+    if (!section || !Object.keys(section).length) return;
+    addCard(title, cardItemsOf(context, moduleKey, section, order, appendRest));
+  };
+
+  if (moduleKey === "counter") {
+    const cust = asRecord(caseData.cust);
+    const corp = asRecord(caseData.corp);
+    const hasCust = Boolean(cust && Object.keys(cust).length);
+    const hasCorp = Boolean(corp && Object.keys(corp).length);
+    if (hasCust) addCard("个人客户档案", cardItemsOf(context, moduleKey, cust!, COUNTER_CUST_KEYS, false));
+    if (hasCorp) addCard("单位客户档案", cardItemsOf(context, moduleKey, corp!, COUNTER_CORP_KEYS, false));
+    // 原型：cust / corp 都为空时不输出客户档案表，改为「本项目无客户，仅柜员钱箱业务。」说明行。
+    if (!hasCust && !hasCorp) {
+      cards.push({ source: "客户档案", items: [{ label: "提示", value: "本项目无客户，仅柜员钱箱业务。" }] });
     }
-    for (const group of nodeMaterials) {
-      const target = groups.get(group.source) ?? { source: group.source, items: [] };
-      for (const item of group.items) {
-        const same = target.items.find((entry) => entry.label === item.label && entry.value === item.value);
-        if (same) continue;
-        const blank = target.items.find((entry) => entry.label === item.label && !entry.value);
-        if (blank) {
-          blank.value = item.value;
-          continue;
-        }
-        // 同名不同值（多客户项目里常见）：保留两行并紧挨着排，学生结合本节点主体判断该用哪一条。
-        const lastSame = target.items.map((entry) => entry.label).lastIndexOf(item.label);
-        if (lastSame >= 0) target.items.splice(lastSame + 1, 0, { ...item });
-        else target.items.push({ ...item });
+    const acct = asRecord(caseData.acct) ?? {};
+    const biz = asRecord(caseData.biz) ?? {};
+    if (Object.keys(acct).some((key) => !TELLER_KEYS.has(key))) addCard("账户与产品要素", cardItemsOf(context, moduleKey, acct));
+    if (Object.keys(biz).length) addCard("本笔业务要素", cardItemsOf(context, moduleKey, biz));
+    // 凭证 · 柜员与授权：四行固定信息，凭证类要素存在时追加「凭证号段」一行。
+    const tellerRows = tellerAuthItems(context);
+    if ([...Object.keys(acct), ...Object.keys(biz)].some((key) => /voucherType|chequeType/.test(key))) {
+      const stock =
+        stockOfValue(context, context.pick(caseData, rt, "acct.voucherType")) ??
+        stockOfValue(context, context.pick(caseData, rt, "acct.chequeType")) ??
+        context.stock?.["902"];
+      if (stock) tellerRows.push({ label: "凭证号段", value: `${stock.name}：${stock.start} – ${stock.end}` });
+    }
+    addCard("凭证 · 柜员与授权", tellerRows);
+  } else if (moduleKey === "pay") {
+    addSection("个人客户档案", caseData.cust, PAY_ORDS.cust);
+    addSection("付款人（出票人）单位档案", caseData.corp, PAY_ORDS.corp);
+    addSection("收款人单位档案", caseData.corp2, PAY_ORDS.corp);
+    addSection("个人账户要素", caseData.acct, PAY_ORDS.acct);
+    addSection("付款人账户要素", caseData.acctC, PAY_ORDS.acct);
+    addSection("收款人账户要素", caseData.acctC2, PAY_ORDS.acct);
+    addSection("票据要素", caseData.bill, PAY_ORDS.bill);
+    addSection("本笔业务要素", caseData.biz, PAY_ORDS.biz);
+    addSection("审核 / 处理要素", caseData.proc, PAY_ORDS.proc);
+    addCard("柜员与授权", [
+      ...tellerAuthItems(context),
+      ...(context.bizDay ? [{ label: "业务日期", value: context.bizDay }] : []),
+      { label: "机构号", value: "0001" },
+    ]);
+  } else if (moduleKey === "credit") {
+    addSection("个人客户档案", caseData.cust, CREDIT_ORDS.cust);
+    addSection("单位客户档案", caseData.corp, CREDIT_ORDS.corp);
+    addSection("财务报表（会计年月份 2026-06）", caseData.fin, CREDIT_ORDS.fin);
+    addSection("贷前信息调查要素（26 项）", caseData.sv, CREDIT_ORDS.sv);
+    const reports = asRecord(caseData.credit);
+    if (reports) {
+      for (const [key, report] of Object.entries(reports)) {
+        const section = asRecord(report);
+        if (!section) continue;
+        addCard(`征信数据 · ${CREDIT_REPORT_TITLES[key] ?? key}`, cardItemsOf(context, moduleKey, section));
       }
-      groups.set(group.source, target);
     }
+    const personalAcct = asRecord(caseData.acct);
+    if (personalAcct && Object.keys(personalAcct).some((key) => !TELLER_KEYS.has(key))) {
+      addCard("个人账户与产品要素", cardItemsOf(context, moduleKey, personalAcct, CREDIT_ORDS.acct));
+    }
+    const companyAcct = asRecord(caseData.acctC);
+    if (companyAcct && Object.keys(companyAcct).some((key) => !TELLER_KEYS.has(key))) {
+      addCard("公司账户与产品要素", cardItemsOf(context, moduleKey, companyAcct, CREDIT_ORDS.acct));
+    }
+    addSection("本笔业务要素（贷款 · 合同 · 担保）", caseData.biz, CREDIT_ORDS.biz);
+    addSection("调查 · 审核 · 分类要素", caseData.proc, CREDIT_ORDS.proc);
+    addCard("柜员与授权", tellerAuthItems(context));
+  } else {
+    addSection("客户信息（个人 / 公司）", caseData.cust, ITL_ORDS.cust);
+    addSection("委托单位档案", caseData.corp, ITL_ORDS.corp);
+    addSection("境外对手方档案", caseData.corp2, ITL_ORDS.corp);
+    addSection("人民币账户要素", caseData.acct, ITL_ORDS.acct);
+    addSection("外币账户要素", caseData.acctC, ITL_ORDS.acct);
+    addSection("销售合同要素", caseData.cont, ITL_ORDS.cont);
+    addSection("票据要素", caseData.bill, ITL_ORDS.bill);
+    addSection("商业单据要素", caseData.doc, ITL_ORDS.doc);
+    addSection("信用证要素", caseData.lc, ITL_ORDS.lc);
+    addSection("本笔业务要素", caseData.biz, ITL_ORDS.biz);
+    addSection("审核 / 处理要素", caseData.proc, ITL_ORDS.proc);
+    addCard("柜员与授权", [
+      ...tellerAuthItems(context),
+      ...(context.bizDay ? [{ label: "业务日期", value: context.bizDay }] : []),
+      { label: "机构号", value: "2100" },
+    ]);
   }
-  // 客户档案类分组在前，其余分组按节点顺序首次出现排列（对方当事人分组已在单节点内排到客户资料之后）。
-  const isCustomerFile = (source: string) => CUSTOMER_FILE_GROUP.test(source);
-  return [...groups.values()].sort((left, right) => Number(isCustomerFile(right.source)) - Number(isCustomerFile(left.source)));
+
+  addCard("本笔记账数据（系统生成，可直接抄录）", runtimeItemsOf(context, moduleKey, rt));
+  return cards;
 }
 
 /** 资料里明确写明「这位客户」的栏位。 */

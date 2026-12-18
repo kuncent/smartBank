@@ -1,25 +1,38 @@
 ﻿import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { join } from "node:path";
+
+// node:sqlite 是 Node 22 内置模块，vite/vitest 的静态解析不认识裸模块名，按运行时方式加载（同 repository.ts）。
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
   TrainingCatalog,
   TrainingProgressView,
   TrainingProjectSpec,
+  TrainingSettings,
   User,
 } from "@smartbank/domain";
-import { createIdentityState, createEmptyMetrics, authRequirementOf } from "@smartbank/domain";
+import {
+  createIdentityState,
+  createEmptyMetrics,
+  authRequirementOf,
+  type SimulationAction,
+  type TrainingAttempt,
+} from "@smartbank/domain";
 import { createApp } from "./app";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
 import { JsonStore } from "./infrastructure/store/json-store";
 import { SessionStore } from "./modules/auth/sessions";
 import { answerKeyOf, listProjects, quizAnswerKeyOf, authAccountsOf, publicSpec } from "./modules/training/engine";
 import { TrainingRepository } from "./modules/training/repository";
+import { SIM_DAY_START } from "./modules/training/simulation-routes";
 
 let app: FastifyInstance;
 let tempDir: string;
+let trainingRepo: TrainingRepository;
 
 /**
  * 登录唯一渠道是智云接口：测试用本地假智云服务承接 /api/user/encrypt 与 /api/user/login，
@@ -70,6 +83,25 @@ const zhiyunProfiles: Record<
     userId: "f0b5a6c7-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
     name: "系统管理员",
     roleId: 1,
+    classId: 0,
+    className: "",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  /** 智云没返回班级的账号（classId=0）：学生应被拦在教学数据之外，未绑定班级的教师按教师口径读内容。 */
+  "noclass-student": {
+    userId: "noclass-student-id",
+    name: "无班同学",
+    roleId: 4,
+    classId: 0,
+    className: "",
+    collegeId: 10,
+    majorId: 1001,
+  },
+  "noclass-teacher": {
+    userId: "noclass-teacher-id",
+    name: "无班教师",
+    roleId: 3,
     classId: 0,
     className: "",
     collegeId: 10,
@@ -142,9 +174,10 @@ afterAll(async () => {
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), "smartbank-api-test-"));
+  trainingRepo = new TrainingRepository(join(tempDir, "training.db"));
   app = await createApp({
     identity: new IdentityRepository(join(tempDir, "identity-state.json")),
-    training: new TrainingRepository(join(tempDir, "training.db")),
+    training: trainingRepo,
     sessions: new SessionStore(join(tempDir, "sessions.json")),
   });
   app.log.level = "silent";
@@ -153,6 +186,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (app) await app.close();
+  try {
+    trainingRepo?.close();
+  } catch {
+    // app.close() 已关过库：重复关闭忽略。
+  }
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
 });
 
@@ -240,6 +278,98 @@ async function completeNode(
     });
   }
   return { submit, quiz };
+}
+
+/* ---------- 仿真营业日测试助手：按真实用时上限与动作流结算考核日 ---------- */
+
+/** 把当前未结算的营业日开始时间往前推：模拟这一场营业已经真实进行了若干秒（服务端时钟推进上限据此放宽）。 */
+function ageOpenSimulation(userId: string, seconds: number) {
+  const run = trainingRepo.openRun(userId);
+  if (!run) throw new Error("没有未结算的营业日");
+  run.startedAt = new Date(Date.now() - seconds * 1000).toISOString();
+  trainingRepo.saveRun(run);
+  return run;
+}
+
+type PlannedAction = { kind: SimulationAction["kind"]; at: number; mood?: number; waited?: number };
+
+/** 默认考核日动作：4 笔办结（情绪 100、等待 10 分钟）+ 1 次未核验退单 → 结果 80 / 合规 80 / 体验 100 / 协同 100 = 87 分。 */
+async function pickRoleForNode(
+  headers: Record<string, string>,
+  moduleKey: "counter" | "pay" | "credit" | "itl",
+  projectId: number,
+  nodeIndex: number,
+  caseNo = 1,
+) {
+  const spec = await app.inject({
+    method: "GET",
+    url: `/api/training/projects/${projectId}/spec?module=${moduleKey}&node=${nodeIndex}&case=${caseNo}`,
+    headers,
+  });
+  const role = (spec.json() as TrainingProjectSpec).nodes[nodeIndex].role;
+  const picked = await app.inject({
+    method: "POST",
+    url: "/api/training/role",
+    headers,
+    payload: { module: moduleKey, projectId, nodeIndex, caseNo, role },
+  });
+  expect(picked.statusCode, picked.body).toBe(200);
+  return role;
+}
+
+function examActionPlan(): PlannedAction[] {
+  return [
+    { kind: "serve", at: 600, mood: 100, waited: 10 },
+    { kind: "reject_unverified", at: 610 },
+    { kind: "serve", at: 620, mood: 100, waited: 10 },
+    { kind: "serve", at: 640, mood: 100, waited: 10 },
+    { kind: "serve", at: 660, mood: 100, waited: 10 },
+  ];
+}
+
+function actionsFromPlan(plan: readonly PlannedAction[], startSeq = 1): SimulationAction[] {
+  return plan.map((item, index) => ({ seq: startSeq + index, ...item }));
+}
+
+/** 开场一场考核日（09:00 开门，clock 为营业时钟）。 */
+async function openExamDay(headers: Record<string, string>) {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/training/simulation",
+    headers,
+    payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: {} },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json() as { run: { id: string; ackSeq?: number } };
+}
+
+/** 开场并结算一场考核日：回拨真实用时到已营业 20 分钟，再按动作流结算。 */
+async function settleExamDay(
+  userId: string,
+  headers: Record<string, string>,
+  plan: readonly PlannedAction[] = examActionPlan(),
+  clock = 700,
+) {
+  await openExamDay(headers);
+  ageOpenSimulation(userId, 1200);
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/training/simulation",
+    headers,
+    payload: {
+      phase: "debrief",
+      mode: "exam",
+      roleKey: "teller",
+      roleName: "临柜柜员",
+      clock,
+      scene: {},
+      metrics: createEmptyMetrics(),
+      actions: actionsFromPlan(plan),
+      finish: true,
+    },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json() as { run: { id: string; metrics: Record<string, number> } };
 }
 
 describe("health and authentication", () => {
@@ -451,6 +581,46 @@ describe("training state storage", () => {
   });
 });
 
+describe("evidence and audit retention", () => {
+  it("keeps every attempt and audit log after exceeding the old global caps (4000 / 5000)", () => {
+    const repo = new TrainingRepository(join(tempDir, "retention.db"));
+    repo.load();
+    const makeAttempt = (index: number): TrainingAttempt => ({
+      id: `attempt-${index}`,
+      userKey: "u1",
+      studentName: "测试",
+      moduleKey: "counter",
+      projectId: 1,
+      projectName: "P",
+      caseNo: 1,
+      nodeIndex: 0,
+      nodeName: "N",
+      at: new Date().toISOString(),
+      kind: "node",
+      score: 1,
+      effectiveScore: 1,
+      done: false,
+      tries: 1,
+      resets: 0,
+      hintsUsed: 0,
+      failedFields: [],
+      skills: [],
+    });
+    repo.transaction(() => {
+      for (let index = 0; index < 4100; index += 1) repo.appendAttempt(makeAttempt(index));
+      for (let index = 0; index < 5100; index += 1) {
+        repo.appendAudit({ actorId: "u1", actorName: "测试", actorRole: "student", action: "测试动作" });
+      }
+    });
+    // 旧版会在 4000 / 5000 条时静默裁掉最旧记录；现在全部保留，审计口径标明未裁剪。
+    expect(repo.attemptsOfUser("u1")).toHaveLength(4100);
+    expect(repo.attemptsOfUser("u1")[0].id).toBe("attempt-4099");
+    expect(repo.auditLogs({})).toHaveLength(5100);
+    expect(repo.auditLogRetention()).toEqual({ limit: 0, trimmed: false });
+    repo.close();
+  });
+});
+
 describe("login hardening", () => {
   it("returns the same message for an unknown account and a wrong password", async () => {
     const unknown = await app.inject({
@@ -478,17 +648,47 @@ describe("login hardening", () => {
     expect("accessToken" in student).toBe(false);
   });
 
-  it("rate limits repeated failed logins", async () => {
-    let last = 0;
-    for (let attempt = 0; attempt < 9; attempt += 1) {
+  it("does not rate limit failed logins by shared class IP: repeated failures stay 401 and a correct password still logs in", async () => {
+    // 一个班共用一个出口 IP：连续输错同一账号也不应触发 429 把整班挡在门外。
+    for (let attempt = 0; attempt < 12; attempt += 1) {
       const response = await app.inject({
         method: "POST",
         url: "/api/auth/login",
         payload: { username: "2023010101", password: "bad-password" },
       });
-      last = response.statusCode;
+      expect(response.statusCode).toBe(401);
     }
-    expect(last).toBe(429);
+    const ok = await app.inject({ method: "POST", url: "/api/auth/login", payload: demoAccounts.student });
+    expect(ok.statusCode).toBe(200);
+  });
+
+  it("treats prototype-chain bearer tokens as missing sessions (401, never 500)", async () => {
+    for (const token of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/auth/me",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode, token).toBe(401);
+    }
+  });
+
+  it("never persists the upstream access token and scrubs legacy externalToken on load", async () => {
+    const session = await login("student");
+    const sessionFile = join(tempDir, "sessions.json");
+    const afterLogin = await readFile(sessionFile, "utf8");
+    expect(afterLogin).not.toContain("externalToken");
+    expect(afterLogin).not.toContain("mock-access-");
+
+    // 模拟旧版本文件：记录里带明文 externalToken → 加载时抹掉并回写，有效会话仍可用。
+    const legacy = JSON.parse(afterLogin) as { version: number; records: Record<string, Record<string, unknown>> };
+    for (const record of Object.values(legacy.records)) record.externalToken = "legacy-upstream-jwt";
+    await writeFile(sessionFile, JSON.stringify(legacy), "utf8");
+    const store = new SessionStore(sessionFile);
+    await store.load();
+    expect(await readFile(sessionFile, "utf8")).not.toContain("externalToken");
+    expect(await readFile(sessionFile, "utf8")).not.toContain("legacy-upstream-jwt");
+    expect(store.find(session.token)).toBeTruthy();
   });
 });
 
@@ -670,6 +870,8 @@ describe("training business flow and scoring", () => {
     settings.modules.counter.caseWeights = [50, 50, 0];
     // 本用例要在第 2 套上作答：先把练习案例对班级开放（默认只有教学案例开放）。
     settings.openCases = [1, 2];
+    // 本用例要连续办结跨岗位的多个节点：显式选择「单人换岗」模式（默认是教师审批接力）。
+    settings.handoffMode = "switch";
     await app.inject({
       method: "PUT",
       url: "/api/teacher/training/settings",
@@ -1172,6 +1374,19 @@ describe("evidence and classroom control", () => {
       app.inject({ method: "POST", url: "/api/teacher/classroom", headers: teacherHeaders, payload: { classId: 101, action } });
     type SessionView = { frozen: boolean; session: { state: string; startedAt?: string; endedAt?: string } };
     const fieldKey = Object.keys(answerKeyOf("counter", 1, 0, 1))[0];
+    // 提示与提交共用流程门禁：先切到本节点要求的岗位角色，否则提示会被岗位校验 403 拦下。
+    const outline = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=0&case=1",
+      headers: studentHeaders,
+    });
+    const role = (outline.json() as TrainingProjectSpec).nodes[0].role;
+    await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers: studentHeaders,
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, role },
+    });
     const hint = () =>
       app.inject({
         method: "POST",
@@ -1223,9 +1438,11 @@ describe("evidence and classroom control", () => {
 });
 
 describe("training role handoff", () => {
-  it("requires the student to switch to the node role before submitting", async () => {
+  it("requires the student to switch to the node role before submitting and defaults to teacher-approved handoff", async () => {
     const student = await login("student");
+    const teacher = await login("teacher");
     const headers = authorization(student.token);
+    const teacherHeaders = authorization(teacher.token);
 
     const firstSpec = await app.inject({
       method: "GET",
@@ -1279,7 +1496,7 @@ describe("training role handoff", () => {
     expect(pickRole.statusCode).toBe(200);
     expect((pickRole.json() as { currentRole: string }).currentRole).toBe(firstRole);
 
-    // 以信贷员身份办结前 3 个节点（字段提交 + 随堂检验）。
+    // 以当前岗位身份办结前 3 个节点（字段提交 + 随堂检验）。
     for (const nodeIndex of [0, 1, 2]) {
       const step = await completeNode(headers, "credit", 1, nodeIndex);
       expect(step.submit.statusCode).toBe(200);
@@ -1295,7 +1512,8 @@ describe("training role handoff", () => {
       headers,
     });
     const body = spec.json() as TrainingProjectSpec;
-    expect(body.handoffMode).toBe("switch");
+    // 默认改为教师审批：不再允许学生换岗即自批。
+    expect(body.handoffMode).toBe("teacher");
     expect(body.nodes[3].gate).toBe("handoff");
     expect(body.nodes[3].role).toContain("审核");
     expect(body.nodes[3].handoff?.status).toBe("pending");
@@ -1309,7 +1527,34 @@ describe("training role handoff", () => {
     });
     expect(blocked.statusCode).toBe(403);
 
-    // 单人换岗：选定审核员角色即完成接力确认。
+    // 默认（教师审批）模式下学生不能自己确认接手：切到目标岗位被拒，接力单仍待确认。
+    const selfSwitch = await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers,
+      payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, role: body.nodes[3].role },
+    });
+    expect(selfSwitch.statusCode).toBe(403);
+    expect(selfSwitch.json()).toMatchObject({ message: expect.stringContaining("接力确认") });
+
+    const selfApprove = await app.inject({
+      method: "POST",
+      url: "/api/training/handoff",
+      headers,
+      payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, action: "approve" },
+    });
+    expect(selfApprove.statusCode).toBe(403);
+
+    // 由教师确认接手后，学生再切换到目标岗位即可办理。
+    const approved = await app.inject({
+      method: "POST",
+      url: "/api/training/handoff",
+      headers: teacherHeaders,
+      payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, action: "approve", ownerKey: student.user.id },
+    });
+    expect(approved.statusCode).toBe(200);
+    expect((approved.json() as { handoff: { status: string } }).handoff.status).toBe("approved");
+
     const switchRole = await app.inject({
       method: "POST",
       url: "/api/training/role",
@@ -1317,8 +1562,7 @@ describe("training role handoff", () => {
       payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, role: body.nodes[3].role },
     });
     expect(switchRole.statusCode).toBe(200);
-    expect((switchRole.json() as { currentRole: string; handoff: { status: string } | null }).currentRole).toContain("审核");
-    expect((switchRole.json() as { handoff: { status: string } | null }).handoff?.status).toBe("approved");
+    expect((switchRole.json() as { currentRole: string }).currentRole).toContain("审核");
 
     const reopened = await app.inject({
       method: "GET",
@@ -1336,6 +1580,47 @@ describe("training role handoff", () => {
       : (second.submit.json() as { done: boolean }).done;
     expect(secondDone).toBe(true);
   });
+
+  it("keeps self-approval available only when the class explicitly selects switch mode", async () => {
+    const teacher = await login("teacher");
+    const student = await login("student");
+    const teacherHeaders = authorization(teacher.token);
+    const headers = authorization(student.token);
+
+    const current = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
+    const settings = (current.json() as { settings: Record<string, unknown> }).settings;
+    expect(settings.handoffMode).toBe("teacher");
+    settings.handoffMode = "switch";
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect((saved.json() as { settings: { handoffMode: string } }).settings.handoffMode).toBe("switch");
+
+    // 重新读取仍保留显式选择的 switch（不会被归一化回 teacher）。
+    const reread = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
+    expect((reread.json() as { settings: { handoffMode: string } }).settings.handoffMode).toBe("switch");
+
+    // 单人换岗模式下：学生选到目标岗位即接手。
+    await pickRoleForNode(headers, "credit", 1, 0);
+    for (const nodeIndex of [0, 1, 2]) {
+      const step = await completeNode(headers, "credit", 1, nodeIndex);
+      expect(step.submit.statusCode).toBe(200);
+    }
+    const spec = (await app.inject({ method: "GET", url: "/api/training/projects/1/spec?module=credit&node=3&case=1", headers })).json() as TrainingProjectSpec;
+    const switchRole = await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers,
+      payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, role: spec.nodes[3].role },
+    });
+    expect(switchRole.statusCode).toBe(200);
+    expect((switchRole.json() as { handoff: { status: string } | null }).handoff?.status).toBe("approved");
+  });
+
   it("blocks nodes whose previous step is not finished yet", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
@@ -1604,11 +1889,14 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     expect(firstRecord.want).toBeUndefined();
     expect(firstRecord.reason.length).toBeGreaterThan(0);
 
+    // 同一份错误内容重复提交会被幂等去重（不累计次数、不给新信息）；换一个错误值才算第二次作答。
+    const secondWrong = { [fieldKey]: "换一个错误值" };
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, secondWrong);
     const second = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrongForm },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: secondWrong },
     });
     const secondRecord = (second.json() as { records: Array<{ key: string; want?: string }> }).records.find(
       (item) => item.key === fieldKey,
@@ -1786,46 +2074,27 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
   it("limits exam days and only counts exam settlements in the simulation score", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
-    // 服务端按过程计数重算：served=4/rejects=1 → 结果 80；unverified=2 → 合规 60；满意度 100 → 体验 100；协同 100 → 总评 82。
-    const metrics = { ...createEmptyMetrics(), served: 4, rejects: 1, satisfaction: 100, unverified: 2, total: 82 };
 
+    // 练习日照常存档但不计成绩（四维归零）。
     const practice = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "debrief", mode: "practice", roleKey: "teller", roleName: "临柜柜员", clock: 480, scene: {}, metrics: { ...metrics, total: 99 }, finish: true },
+      payload: { phase: "debrief", mode: "practice", roleKey: "teller", roleName: "临柜柜员", clock: 480, scene: {}, metrics: { ...createEmptyMetrics(), served: 9, total: 99 }, finish: true },
     });
     expect(practice.statusCode).toBe(200);
+    expect((practice.json() as { run: { metrics: { total: number } } }).run.metrics.total).toBe(0);
 
-    const open = await app.inject({
-      method: "POST",
-      url: "/api/training/simulation",
-      headers,
-      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 120, scene: {}, metrics },
-    });
-    expect(open.statusCode).toBe(200);
-    const rollback = await app.inject({
-      method: "POST",
-      url: "/api/training/simulation",
-      headers,
-      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 60, scene: {}, metrics },
-    });
-    expect(rollback.statusCode).toBe(409);
-
-    for (let index = 0; index < 3; index += 1) {
-      const finished = await app.inject({
-        method: "POST",
-        url: "/api/training/simulation",
-        headers,
-        payload: { phase: "debrief", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 480, scene: {}, metrics, finish: true },
-      });
-      expect(finished.statusCode).toBe(200);
+    // 考核日动作：4 笔办结（情绪 100、等待 10 分钟）+ 1 次未核验退单 → 结果 80 / 合规 80 / 体验 100 / 协同 100 = 87 分。
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const settled = await settleExamDay(student.user.id, headers, examActionPlan(), 700);
+      expect(settled.run.metrics.total).toBe(87);
     }
     const overflow = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 10, scene: {}, metrics },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: {} },
     });
     expect(overflow.statusCode).toBe(409);
 
@@ -1833,8 +2102,8 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     const body = scores.json() as TrainingProgressView;
     expect(body.composition?.examRuns).toBe(3);
     expect(body.composition?.simulationRuns).toBe(4);
-    // 练习日的 99 分不计入仿真得分。
-    expect(body.composition?.simulation).toBe(82);
+    // 练习日的 99 分不计入仿真得分：只取三次考核日结算的最高分。
+    expect(body.composition?.simulation).toBe(87);
   });
 });
 
@@ -2340,59 +2609,66 @@ describe("上线前多账号验收", () => {
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", clock: 120, scene: {}, metrics: examMetrics },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: examMetrics },
     });
     expect(opened.statusCode).toBe(200);
     const rollback = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", clock: 60, scene: {}, metrics: examMetrics },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START - 30, scene: {}, metrics: examMetrics },
     });
     expect(rollback.statusCode).toBe(409);
     const abandon = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
     expect(abandon.statusCode).toBe(409);
     const resumed = await app.inject({ method: "GET", url: "/api/training/simulation", headers });
-    expect((resumed.json() as { run: { mode: string; clock: number } }).run).toMatchObject({ mode: "exam", clock: 120 });
+    expect((resumed.json() as { run: { mode: string; clock: number } }).run).toMatchObject({ mode: "exam", clock: SIM_DAY_START });
 
+    // 第 1 场就是上面已开场的这一场；用完 3 次后第 4 次被拒。
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const finished = await app.inject({
-        method: "POST",
-        url: "/api/training/simulation",
-        headers,
-        payload: { phase: "debrief", mode: "exam", clock: 480 + attempt, scene: {}, metrics: examMetrics, finish: true },
-      });
-      expect(finished.statusCode).toBe(200);
+      const settled = await settleExamDay(student.user.id, headers, examActionPlan(), 700);
+      expect(settled.run.metrics.total).toBe(87);
     }
     const overflow = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", clock: 10, scene: {}, metrics: examMetrics },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: examMetrics },
     });
     expect(overflow.statusCode).toBe(409);
 
     const scores = await app.inject({ method: "GET", url: "/api/training/scores", headers });
     const composition = (scores.json() as TrainingProgressView).composition;
     expect(composition?.examRuns).toBe(3);
-    expect(composition?.simulation).toBe(82);
+    expect(composition?.simulation).toBe(87);
   });
 
   it("结算后的收尾存档续写同一条，不新增记录也不多扣考核次数", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
-    const metrics = examMetrics;
 
+    await openExamDay(headers);
+    ageOpenSimulation(student.user.id, 1200);
     const settled = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "closing", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 480, scene: {}, metrics, finish: true },
+      payload: {
+        phase: "closing",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 700,
+        scene: {},
+        metrics: createEmptyMetrics(),
+        actions: actionsFromPlan(examActionPlan()),
+        finish: true,
+      },
     });
-    expect(settled.statusCode).toBe(200);
+    expect(settled.statusCode, settled.body).toBe(200);
     const runId = (settled.json() as { run: { id: string } }).run.id;
 
-    // 进入夕会再存一次：续写同一条，结算那一刻的四维不被改写。
+    // 进入夕会再存一次：续写同一条，结算那一刻的分数不被改写，也不再接收新动作。
     const debrief = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
@@ -2402,27 +2678,42 @@ describe("上线前多账号验收", () => {
         mode: "exam",
         roleKey: "teller",
         roleName: "临柜柜员",
-        clock: 480,
+        clock: 700,
         scene: { tail: true },
-        metrics: { ...metrics, total: 5 },
+        metrics: { ...examMetrics, total: 5 },
+        actions: [{ seq: 1, at: 600, kind: "serve", mood: 100, waited: 1 }],
         finish: true,
         runId,
       },
     });
-    expect(debrief.statusCode).toBe(200);
-    const debriefRun = (debrief.json() as { run: { id: string; metrics: { total: number } } }).run;
+    expect(debrief.statusCode, debrief.body).toBe(200);
+    const debriefRun = (debrief.json() as { run: { id: string; metrics: { total: number; served: number } } }).run;
     expect(debriefRun.id).toBe(runId);
-    expect(debriefRun.metrics.total).toBe(82);
+    expect(debriefRun.metrics.total).toBe(87);
+    expect(debriefRun.metrics.served).toBe(4);
 
-    // 别的账号拿不到别人的存档：按新存档落库。
+    // 别的账号拿不到别人的存档：带着别人的 runId 存档只会落到自己的营业日。
     const classmate = await loginAs("2023010102");
+    await openExamDay(authorization(classmate.token));
+    ageOpenSimulation(classmate.user.id, 1200);
     const stolen = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
       headers: authorization(classmate.token),
-      payload: { phase: "debrief", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 480, scene: {}, metrics, finish: true, runId },
+      payload: {
+        phase: "debrief",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 700,
+        scene: {},
+        metrics: examMetrics,
+        actions: actionsFromPlan([{ kind: "serve", at: 600, mood: 100, waited: 5 }]),
+        finish: true,
+        runId,
+      },
     });
-    expect(stolen.statusCode).toBe(200);
+    expect(stolen.statusCode, stolen.body).toBe(200);
     expect((stolen.json() as { run: { id: string } }).run.id).not.toBe(runId);
 
     // 新的一天不能续写已结算的存档：必须另起一条。
@@ -2430,9 +2721,9 @@ describe("上线前多账号验收", () => {
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 10, scene: {}, metrics, runId },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: examMetrics, runId },
     });
-    expect(next.statusCode).toBe(200);
+    expect(next.statusCode, next.body).toBe(200);
     expect((next.json() as { run: { id: string } }).run.id).not.toBe(runId);
 
     const scores = await app.inject({ method: "GET", url: "/api/training/scores", headers });
@@ -2440,7 +2731,7 @@ describe("上线前多账号验收", () => {
     // 同一天只落一条结算记录：一次考核日只扣一次次数。
     expect(composition?.examRuns).toBe(1);
     expect(composition?.simulationRuns).toBe(1);
-    expect(composition?.simulation).toBe(82);
+    expect(composition?.simulation).toBe(87);
   });
 
   it("成绩构成可调，合计必须为 100", async () => {
@@ -2680,7 +2971,7 @@ describe("上线前多账号验收", () => {
     expect((removed.json() as { items: unknown[] }).items).toEqual([]);
   });
 
-  it("同节点并发提交各记一次尝试，无丢失更新", async () => {
+  it("同节点并发提交：不同学生各记一次，同一学生重复提交同一内容只记一次（幂等、无丢失更新）", async () => {
     const a = await loginAs("2023010101");
     const b = await loginAs("2023010102");
     await pickRole(authorization(a.token), "pay", 1, 0);
@@ -2695,18 +2986,25 @@ describe("上线前多账号验收", () => {
     ]);
     expect(parallel.map((response) => response.statusCode)).toEqual([200, 200]);
 
+    // 同一学生并发双击同一份答案：两次都回执成功，但内容没变，不累计作答次数、不重复落提交证据。
     const twice = await Promise.all([
       app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
       app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
     ]);
     expect(twice.map((response) => response.statusCode)).toEqual([200, 200]);
+    for (const response of twice) {
+      expect((response.json() as { attempts: number }).attempts).toBe(1);
+    }
 
     const spec = await app.inject({
       method: "GET",
       url: "/api/training/projects/1/spec?module=pay&node=0&case=1",
       headers: authorization(a.token),
     });
-    expect((spec.json() as TrainingProjectSpec).nodeState?.tries).toBe(3);
+    expect((spec.json() as TrainingProjectSpec).nodeState?.tries).toBe(1);
+    // 提交证据（attempts 表）也只落一条，不因重复提交复制。
+    const nodeAttempts = trainingRepo.attemptsOfUser(a.user.id).filter((item) => item.kind === "node");
+    expect(nodeAttempts).toHaveLength(1);
     const other = await app.inject({
       method: "GET",
       url: "/api/training/projects/1/spec?module=pay&node=0&case=1",
@@ -3488,26 +3786,12 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     const before = await app.inject({ method: "GET", url: "/api/training/rank", headers });
     expect((before.json() as { rank: number | null }).rank).toBeNull();
 
-    const run = await app.inject({
-      method: "POST",
-      url: "/api/training/simulation",
-      headers,
-      payload: {
-        phase: "debrief",
-        mode: "exam",
-        roleKey: "teller",
-        roleName: "临柜柜员",
-        clock: 480,
-        scene: {},
-        metrics: createEmptyMetrics(),
-        finish: true,
-      },
-    });
-    expect(run.statusCode).toBe(200);
+    // 只有一场考核日结算（没有任何教学节点）：按有效占比归一化，仿真成绩参与总评与排名。
+    const settled = await settleExamDay(student.user.id, headers, [{ kind: "serve", at: 600, mood: 100, waited: 5 }], 700);
+    expect(settled.run.metrics.total).toBe(100);
 
-    // 总评仍为 0，但已有考核日结算证据：与成绩单的 scored 判定一致，参与排名。
-    const scores = await app.inject({ method: "GET", url: "/api/training/scores", headers });
-    expect((scores.json() as TrainingProgressView).overall).toBe(0);
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    expect(scores.overall).toBe(100);
     const after = await app.inject({ method: "GET", url: "/api/training/rank", headers });
     expect((after.json() as { rank: number | null; classSize: number }).rank).toBe(1);
   });
@@ -3789,9 +4073,11 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
     }
   });
 
-  it("仿真考核成绩由服务端重算并限幅，伪造总分无效", async () => {
+  it("仿真考核成绩由服务端按动作流重算并限幅，伪造总分无效", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
+    await openExamDay(headers);
+    ageOpenSimulation(student.user.id, 1200);
     const response = await app.inject({
       method: "POST",
       url: "/api/training/simulation",
@@ -3799,34 +4085,174 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
       payload: {
         phase: "debrief",
         mode: "exam",
-        clock: 480,
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 700,
         scene: {},
         metrics: {
           ...createEmptyMetrics(),
-          served: 4,
-          rejects: 1,
+          served: 99,
+          rejects: 0,
           satisfaction: 100,
-          unverified: 2,
           result: 999,
           compliance: 999,
           experience: 999,
           collaboration: 999,
           total: 999,
         },
+        actions: actionsFromPlan(examActionPlan()),
         finish: true,
       },
     });
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode, response.body).toBe(200);
     const metrics = (response.json() as { run: { metrics: Record<string, number> } }).run.metrics;
-    expect(metrics.total).toBe(82);
+    // 请求体里的 served=99 / total=999 被忽略：只认服务端累计的 4 次办结 + 1 次未核验退单。
+    expect(metrics.served).toBe(4);
+    expect(metrics.rejects).toBe(1);
+    expect(metrics.total).toBe(87);
     expect(metrics.result).toBe(80);
-    expect(metrics.compliance).toBe(60);
+    expect(metrics.compliance).toBe(80);
     expect(metrics.experience).toBe(100);
     expect(metrics.collaboration).toBe(100);
+    expect(metrics.satisfaction).toBe(100);
+    expect(metrics.avgWait).toBe(10);
 
     const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
-    expect(scores.composition?.simulation).toBe(82);
+    expect(scores.composition?.simulation).toBe(87);
     expect(scores.overall).toBeLessThanOrEqual(100);
+  });
+
+  it("考核日不能一次请求刷满分：瞬间结算、空动作与失真节奏均被拒", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const forged = { ...createEmptyMetrics(), served: 100, total: 100 };
+
+    // 1) 开局 0 秒就声称已到日终并结算：时钟越界/推进异常 → 409。
+    await openExamDay(headers);
+    const instant = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "debrief", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 1_030, scene: {}, metrics: forged, finish: true },
+    });
+    expect(instant.statusCode).toBe(409);
+    expect(instant.json()).toMatchObject({ message: expect.stringContaining("营业时钟") });
+
+    // 2) 真实用时已满足，但只有伪造 metrics、没有任何业务动作：结算被拒。
+    ageOpenSimulation(student.user.id, 1200);
+    const empty = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "debrief", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 1_000, scene: {}, metrics: forged, finish: true },
+    });
+    expect(empty.statusCode).toBe(409);
+    expect(empty.json()).toMatchObject({ message: expect.stringContaining("没有产生任何业务记录") });
+
+    // 3) 带动作但节奏违背约束（12 秒内连续办结 2 笔，间隔不足 0.5 模拟分钟）→ 409。
+    const rush = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "debrief",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 1_000,
+        scene: {},
+        metrics: forged,
+        actions: [
+          { seq: 1, at: 900, kind: "serve", mood: 100, waited: 0 },
+          { seq: 2, at: 900.2, kind: "serve", mood: 100, waited: 0 },
+        ],
+        finish: true,
+      },
+    });
+    expect(rush.statusCode).toBe(409);
+    expect(rush.json()).toMatchObject({ message: expect.stringContaining("节奏异常") });
+
+    // 整个过程中没有任何一笔考核日结算入档。
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    expect(scores.composition?.examRuns).toBe(0);
+    expect(scores.composition?.simulation).toBe(0);
+  });
+
+  it("考核日动作按序号累计：重发不重复计分，跳号被拒", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    await openExamDay(headers);
+    ageOpenSimulation(student.user.id, 1200);
+
+    const first = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "open",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 610,
+        scene: {},
+        metrics: {},
+        actions: [{ seq: 1, at: 560, kind: "serve", mood: 100, waited: 5 }],
+      },
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    expect((first.json() as { run: { ackSeq: number; metrics: { served: number } } }).run).toMatchObject({
+      ackSeq: 1,
+      metrics: { served: 1 },
+    });
+
+    // 重发 seq 1（上次响应丢失后的重试）不重复计分；追加 seq 2 正常累计。
+    const retry = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "open",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 640,
+        scene: {},
+        metrics: {},
+        actions: [
+          { seq: 1, at: 560, kind: "serve", mood: 100, waited: 5 },
+          { seq: 2, at: 620, kind: "serve", mood: 80, waited: 15 },
+        ],
+      },
+    });
+    expect(retry.statusCode, retry.body).toBe(200);
+    const run = (retry.json() as { run: { ackSeq: number; metrics: { served: number; satisfaction: number; avgWait: number } } }).run;
+    expect(run.ackSeq).toBe(2);
+    expect(run.metrics.served).toBe(2);
+    expect(run.metrics.satisfaction).toBe(90);
+    expect(run.metrics.avgWait).toBe(10);
+
+    // 跳号（应为 3 却报 4）→ 409，整批不生效。
+    const gap = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "open",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 660,
+        scene: {},
+        metrics: {},
+        actions: [{ seq: 4, at: 655, kind: "reject" }],
+      },
+    });
+    expect(gap.statusCode).toBe(409);
+    const after = await app.inject({ method: "GET", url: "/api/training/simulation", headers });
+    expect((after.json() as { run: { ackSeq: number; metrics: { served: number; rejects: number } } }).run).toMatchObject({
+      ackSeq: 2,
+      metrics: { served: 2, rejects: 0 },
+    });
   });
 
   it("考核日模式锁定：不可降级为练习日删除重开，也不可中途改模式或回退", async () => {
@@ -3836,7 +4262,7 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", clock: 120, scene: {}, metrics: {} },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: {} },
     });
     expect(first.statusCode).toBe(200);
 
@@ -3844,7 +4270,7 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "practice", clock: 120, scene: {}, metrics: {} },
+      payload: { phase: "open", mode: "practice", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: {} },
     });
     expect(downgrade.statusCode).toBe(409);
     const abandon = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
@@ -3853,10 +4279,571 @@ describe("验收阻断项回归：成绩口径、会话与考核防伪造", () =
       method: "POST",
       url: "/api/training/simulation",
       headers,
-      payload: { phase: "open", mode: "exam", clock: 60, scene: {}, metrics: {} },
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START - 30, scene: {}, metrics: {} },
     });
     expect(rollback.statusCode).toBe(409);
     const current = await app.inject({ method: "GET", url: "/api/training/simulation", headers });
-    expect((current.json() as { run: { mode: string; clock: number } }).run).toMatchObject({ mode: "exam", clock: 120 });
+    expect((current.json() as { run: { mode: string; clock: number } }).run).toMatchObject({ mode: "exam", clock: SIM_DAY_START });
+  });
+});
+
+describe("功能验收回归：仿真成绩持久化与空场考核日", () => {
+  it("练习日再多也不改写已出的考核成绩、不返还考核次数，历史考核存档不被裁剪", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const settled = await settleExamDay(student.user.id, headers, examActionPlan(), 700);
+      expect(settled.run.metrics.total).toBe(87);
+    }
+    // 连续结算 24 个练习日：超过旧版「每人 20 条」与全局 400 条的裁剪阈值。
+    for (let day = 0; day < 24; day += 1) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/training/simulation",
+        headers,
+        payload: {
+          phase: "debrief",
+          mode: "practice",
+          roleKey: "teller",
+          roleName: "临柜柜员",
+          clock: 480,
+          scene: {},
+          metrics: { ...createEmptyMetrics(), served: 9, total: 99 },
+          finish: true,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+    // 摘要表独立于存档裁剪：27 次已结算、3 次考核、最佳 87 分。
+    expect(trainingRepo.simulationSummary(student.user.id)).toEqual({ runs: 27, examAttempts: 3, bestExamTotal: 87 });
+    const runs = trainingRepo.runsOfUser(student.user.id);
+    // 已结算练习日快照按人裁剪到 20 条；3 场考核日存档完整保留。
+    expect(runs.filter((run) => run.mode === "practice" && run.finishedAt)).toHaveLength(20);
+    expect(runs.filter((run) => run.mode === "exam" && run.finishedAt)).toHaveLength(3);
+
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    expect(scores.composition?.simulation).toBe(87);
+    expect(scores.composition?.examRuns).toBe(3);
+    expect(scores.composition?.simulationRuns).toBe(27);
+
+    // 第 4 次考核日仍被拒：刷练习日不能返还考核次数。
+    const overflow = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: {}, metrics: {} },
+    });
+    expect(overflow.statusCode).toBe(409);
+    expect(overflow.json()).toMatchObject({ message: expect.stringContaining("考核日已用完") });
+  });
+
+  it("空场考核日（无客户、无业务动作）可放弃且不计考核次数，之后仍能正常开考", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const opened = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: { customers: [] }, metrics: {} },
+    });
+    expect(opened.statusCode).toBe(200);
+
+    // 空场无法结算：没有业务记录 409。
+    ageOpenSimulation(student.user.id, 1200);
+    const settle = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "debrief", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: 1000, scene: { customers: [] }, metrics: {}, finish: true },
+    });
+    expect(settle.statusCode).toBe(409);
+    expect(settle.json()).toMatchObject({ message: expect.stringContaining("没有产生任何业务记录") });
+
+    // 但允许放弃空场：不消耗考核次数，也不留未结算存档。
+    const discard = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
+    expect(discard.statusCode, discard.body).toBe(200);
+    const after = await app.inject({ method: "GET", url: "/api/training/simulation", headers });
+    expect((after.json() as { run: unknown }).run).toBeNull();
+    expect(trainingRepo.simulationSummary(student.user.id)).toEqual({ runs: 0, examAttempts: 0, bestExamTotal: 0 });
+
+    // 之后照常开考并结算。
+    const settled = await settleExamDay(student.user.id, headers, examActionPlan(), 700);
+    expect(settled.run.metrics.total).toBe(87);
+    const scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
+    expect(scores.composition?.examRuns).toBe(1);
+    expect(scores.composition?.simulation).toBe(87);
+  });
+
+  it("有客户或已有业务动作的考核日仍不可放弃", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const opened = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: { phase: "open", mode: "exam", roleKey: "teller", roleName: "临柜柜员", clock: SIM_DAY_START, scene: { customers: [{ ticket: "A101" }] }, metrics: {} },
+    });
+    expect(opened.statusCode).toBe(200);
+    const discard = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
+    expect(discard.statusCode).toBe(409);
+    expect(discard.json()).toMatchObject({ message: "考核日不可放弃重开：请完成本场营业并结算" });
+  });
+
+  it("已产生业务动作的考核日即便场景无客户也不能放弃", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    await openExamDay(headers);
+    ageOpenSimulation(student.user.id, 1200);
+    const progressed = await app.inject({
+      method: "POST",
+      url: "/api/training/simulation",
+      headers,
+      payload: {
+        phase: "open",
+        mode: "exam",
+        roleKey: "teller",
+        roleName: "临柜柜员",
+        clock: 610,
+        scene: { customers: [] },
+        metrics: {},
+        actions: [{ seq: 1, at: 560, kind: "serve", mood: 100, waited: 5 }],
+      },
+    });
+    expect(progressed.statusCode, progressed.body).toBe(200);
+    const discard = await app.inject({ method: "DELETE", url: "/api/training/simulation", headers });
+    expect(discard.statusCode).toBe(409);
+  });
+
+  it("旧库升级时从历史已结算营业日一次性回填成绩摘要并补齐 mode 列", async () => {
+    const dbPath = join(tempDir, "migrate-summary.db");
+    const baseRun = {
+      userKey: "legacy-user",
+      studentName: "旧数据",
+      roleKey: "teller",
+      roleName: "临柜柜员",
+      phase: "debrief" as const,
+      clock: 1000,
+      speed: "normal" as const,
+      scene: {},
+      startedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T01:00:00.000Z",
+      finishedAt: "2026-12-01T01:00:00.000Z",
+    };
+    const first = new TrainingRepository(dbPath);
+    first.load();
+    first.saveRun({ ...baseRun, id: "legacy-exam-1", mode: "exam", metrics: { ...createEmptyMetrics(), total: 76 } });
+    first.saveRun({ ...baseRun, id: "legacy-exam-2", mode: "exam", metrics: { ...createEmptyMetrics(), total: 91 } });
+    first.saveRun({ ...baseRun, id: "legacy-practice", mode: "practice", metrics: createEmptyMetrics() });
+    first.saveRun({
+      ...baseRun,
+      id: "legacy-open",
+      mode: "exam",
+      metrics: createEmptyMetrics(),
+      finishedAt: undefined,
+      updatedAt: "2026-12-01T02:00:00.000Z",
+    });
+    first.close();
+
+    // 模拟升级前的旧库：没有摘要记录、没有迁移标记，simulation_runs 表甚至没有 mode 列。
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("DELETE FROM simulation_summary");
+    raw.exec("DELETE FROM meta WHERE key = 'simulation_summary_v1'");
+    raw.exec("ALTER TABLE simulation_runs DROP COLUMN mode");
+    raw.close();
+
+    const upgraded = new TrainingRepository(dbPath);
+    upgraded.load();
+    expect(upgraded.simulationSummary("legacy-user")).toEqual({ runs: 3, examAttempts: 2, bestExamTotal: 91 });
+    // 迁移只回填一次：之后的新结算继续累加，不会重复计入历史成绩。
+    upgraded.recordSimulationSettlement("legacy-user", "exam", 52);
+    expect(upgraded.simulationSummary("legacy-user")).toEqual({ runs: 4, examAttempts: 3, bestExamTotal: 91 });
+    upgraded.close();
+
+    const verify = new DatabaseSync(dbPath);
+    const modes = verify.prepare("SELECT id, mode FROM simulation_runs ORDER BY id").all() as Array<{ id: string; mode: string | null }>;
+    verify.close();
+    expect(modes.find((row) => row.id === "legacy-exam-2")?.mode).toBe("exam");
+    expect(modes.find((row) => row.id === "legacy-practice")?.mode).toBe("practice");
+    expect(modes.find((row) => row.id === "legacy-open")?.mode).toBe("exam");
+  });
+});
+
+describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未分班账号", () => {
+  type ModuleKey = "counter" | "pay" | "credit" | "itl";
+
+  async function loginAs(username: string) {
+    const response = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password: DEMO_PASSWORD } });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json() as { token: string; user: User };
+  }
+
+  async function specOf(headers: Record<string, string>, moduleKey: ModuleKey, projectId: number, nodeIndex: number, caseNo = 1) {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/training/projects/${projectId}/spec?module=${moduleKey}&node=${nodeIndex}&case=${caseNo}`,
+      headers,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json() as TrainingProjectSpec;
+  }
+
+  async function pickRole(headers: Record<string, string>, moduleKey: ModuleKey, projectId: number, nodeIndex: number) {
+    const spec = await specOf(headers, moduleKey, projectId, nodeIndex);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers,
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo: 1, role: spec.nodes[nodeIndex].role },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  }
+
+  const submitNode = (
+    headers: Record<string, string>,
+    moduleKey: ModuleKey,
+    projectId: number,
+    nodeIndex: number,
+    caseNo: number,
+    form: Record<string, string>,
+  ) =>
+    app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo, form },
+    });
+
+  const hintOf = (
+    headers: Record<string, string>,
+    moduleKey: ModuleKey,
+    projectId: number,
+    nodeIndex: number,
+    caseNo: number,
+    fieldKey: string,
+  ) =>
+    app.inject({
+      method: "POST",
+      url: "/api/training/hint",
+      headers,
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo, fieldKey },
+    });
+
+  const nodeAttemptsOf = (userId: string) => trainingRepo.attemptsOfUser(userId).filter((item) => item.kind === "node");
+
+  it("提示只对当前办理中的节点开放：锁定节点 403、已办结节点 409，且都不落库", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const lockedField = (await specOf(headers, "counter", 1, 2)).node.fields[0].key;
+
+    const locked = await hintOf(headers, "counter", 1, 2, 1, lockedField);
+    expect(locked.statusCode).toBe(403);
+    expect(locked.json()).toMatchObject({ message: expect.stringContaining("请先办结上一节点") });
+    expect((await specOf(headers, "counter", 1, 2)).hints).toEqual([]);
+
+    await pickRole(headers, "counter", 1, 0);
+    const step = await completeNode(headers, "counter", 1, 0);
+    expect(step.submit.statusCode, step.submit.body).toBe(200);
+    expect((await specOf(headers, "counter", 1, 0)).nodeState.done).toBe(true);
+
+    const doneField = Object.keys(answerKeyOf("counter", 1, 0, 1))[0];
+    const onDone = await hintOf(headers, "counter", 1, 0, 1, doneField);
+    expect(onDone.statusCode).toBe(409);
+    expect((await specOf(headers, "counter", 1, 0)).hints).toEqual([]);
+  });
+
+  it("提示的重复请求只回执既有结果，不重复写库", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    await pickRole(headers, "counter", 2, 0);
+    const fieldKey = (await specOf(headers, "counter", 2, 0)).node.fields[0].key;
+    const first = await hintOf(headers, "counter", 2, 0, 1, fieldKey);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toEqual({ hints: [fieldKey] });
+    const again = await hintOf(headers, "counter", 2, 0, 1, fieldKey);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual({ hints: [fieldKey] });
+    expect((await specOf(headers, "counter", 2, 0)).hints).toEqual([fieldKey]);
+  });
+
+  it("提交幂等：同一内容重复/并发提交不加次、不复制证据；换内容或加提示后重新判分", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const userId = student.user.id;
+    await pickRole(headers, "counter", 1, 0);
+    const answer = answerKeyOf("counter", 1, 0, 1);
+    const wrong = Object.fromEntries(Object.keys(answer).map((key) => [key, "错误填写"]));
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, wrong);
+
+    const first = await submitNode(headers, "counter", 1, 0, 1, wrong);
+    expect(first.statusCode, first.body).toBe(200);
+    const second = await submitNode(headers, "counter", 1, 0, 1, wrong);
+    expect(second.statusCode).toBe(200);
+    expect((second.json() as { attempts: number }).attempts).toBe(1);
+    expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(1);
+
+    const concurrent = await Promise.all([
+      submitNode(headers, "counter", 1, 0, 1, wrong),
+      submitNode(headers, "counter", 1, 0, 1, wrong),
+    ]);
+    expect(concurrent.map((item) => item.statusCode)).toEqual([200, 200]);
+    expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(1);
+    expect(nodeAttemptsOf(userId)).toHaveLength(1);
+
+    // 内容变了才算新的一次作答。
+    const changed = { ...wrong, [Object.keys(answer)[0]]: "再错一次" };
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, changed);
+    const third = await submitNode(headers, "counter", 1, 0, 1, changed);
+    expect(third.statusCode, third.body).toBe(200);
+    expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(2);
+    expect(nodeAttemptsOf(userId)).toHaveLength(2);
+
+    // 用完提示后同样的答案重新判分：该字段按 0.4 系数计，节点分下降。
+    const answer2 = answerKeyOf("counter", 2, 0, 1);
+    await pickRole(headers, "counter", 2, 0);
+    await authorizeIfRequired(headers, "counter", 2, 0, 1, answer2);
+    const clean = await submitNode(headers, "counter", 2, 0, 1, answer2);
+    expect(clean.statusCode, clean.body).toBe(200);
+    const cleanScore = (clean.json() as { nodeScore: number }).nodeScore;
+    const hintedKey = Object.keys(answer2)[0];
+    expect((await hintOf(headers, "counter", 2, 0, 1, hintedKey)).statusCode).toBe(200);
+    const hinted = await submitNode(headers, "counter", 2, 0, 1, answer2);
+    expect(hinted.statusCode, hinted.body).toBe(200);
+    expect((hinted.json() as { nodeScore: number }).nodeScore).toBeLessThan(cleanScore);
+    expect((await specOf(headers, "counter", 2, 0)).nodeState.tries).toBe(2);
+  });
+
+  it("项目锁定的套次必须在已开放套次内：保存被拒；历史遗留配置读取回落到教学案例", async () => {
+    const teacher = await login("teacher");
+    const student = await login("student");
+    const teacherHeaders = authorization(teacher.token);
+    const studentHeaders = authorization(student.token);
+    const current = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
+    expect(current.statusCode).toBe(200);
+    const settings = (current.json() as { settings: TrainingSettings }).settings;
+
+    const lockedToExam = structuredClone(settings);
+    lockedToExam.openCases = [1];
+    lockedToExam.modules.counter.projects["1"] = {
+      ...(lockedToExam.modules.counter.projects["1"] ?? {}),
+      visible: true,
+      operable: true,
+      caseNo: 3,
+    };
+    const rejected = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings: lockedToExam },
+    });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.body).toContain("锁定了第 3 套");
+
+    const opened = structuredClone(lockedToExam);
+    opened.openCases = [1, 2, 3];
+    const accepted = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings: opened },
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect((await specOf(studentHeaders, "counter", 1, 0)).caseNo).toBe(3);
+
+    // 模拟旧版本落库的非法配置：项目锁在第 3 套、班级只开放教学案例。
+    const legacy = structuredClone(opened);
+    legacy.openCases = [1];
+    legacy.updatedAt = new Date().toISOString();
+    trainingRepo.saveClassSettings(101, legacy);
+    const fallback = await specOf(studentHeaders, "counter", 1, 0);
+    expect(fallback.caseNo).toBe(1);
+    expect(fallback.caseFallback).toBe(3);
+    expect(fallback.node.name).toBe(publicSpec("counter", 1, 0, 1)?.name);
+    // 写接口仍按锁定套次拒绝，不会因为读接口回落就放任提交。
+    const blocked = await submitNode(studentHeaders, "counter", 1, 0, 1, {});
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json()).toMatchObject({ code: "case-not-open" });
+  });
+
+  it("未分班学生被拦在教学数据之外，不产生孤儿成绩；未绑定班级的教师按教师口径读内容", async () => {
+    const student = await loginAs("noclass-student");
+    const headers = authorization(student.token);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers });
+    expect(me.statusCode).toBe(200);
+    expect((me.json() as { permissions: { classIds: number[] } }).permissions.classIds).toEqual([]);
+
+    const requests: Array<[string, string, Record<string, unknown> | undefined]> = [
+      ["GET", "/api/training/catalog", undefined],
+      ["GET", "/api/training/projects/1/spec?module=counter&node=0&case=1", undefined],
+      ["POST", "/api/training/role", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, role: "柜员" }],
+      ["POST", "/api/training/submit", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {} }],
+      ["POST", "/api/training/hint", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, fieldKey: "cn" }],
+    ];
+    for (const [method, url, payload] of requests) {
+      const response = await app.inject({ method: method as "GET" | "POST", url, headers, payload });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ code: "unassigned-class" });
+    }
+    expect(trainingRepo.attemptsOfUser(student.user.id)).toEqual([]);
+
+    const teacher = await loginAs("noclass-teacher");
+    const teacherHeaders = authorization(teacher.token);
+    const spec = await specOf(teacherHeaders, "counter", 1, 0);
+    expect(spec.feedback).toBe("full");
+    expect(spec.readOnly).toBe(false);
+    // 教师预览也遵守其可管理班级的开放套次：测试账号所辖班级默认只开教学案例。
+    expect(spec.openCases).toEqual([1]);
+  });
+
+  it("国际结算「客户信息建立授权」按单据授权栏触发业务授权，授权后可办结并解锁后续节点", async () => {
+    const student = await loginAs("2023010101");
+    const headers = authorization(student.token);
+    for (const nodeIndex of [0, 1]) {
+      await pickRole(headers, "itl", 1, nodeIndex);
+      const step = await completeNode(headers, "itl", 1, nodeIndex);
+      expect(step.submit.statusCode, step.submit.body).toBe(200);
+      expect(step.quiz?.json()).toMatchObject({ done: true });
+    }
+    await pickRole(headers, "itl", 1, 2);
+    const spec = await specOf(headers, "itl", 1, 2);
+    expect(spec.auth.requirement.required).toBe(true);
+    expect(spec.auth.supervisorNo).toBe("211000");
+
+    const form = answerKeyOf("itl", 1, 2, 1);
+    // 单据含授权栏（authTeller / authPwd）：未授权不能直接记账，也不能靠客户端自带授权密码绕过。
+    const unauth = await submitNode(headers, "itl", 1, 2, 1, form);
+    expect(unauth.statusCode).toBe(409);
+    expect(unauth.json()).toMatchObject({ code: "auth-required" });
+
+    const accounts = authAccountsOf("itl");
+    const authorized = await app.inject({
+      method: "POST",
+      url: "/api/training/authorize",
+      headers,
+      payload: {
+        module: "itl", projectId: 1, nodeIndex: 2, caseNo: 1, form,
+        tellerNo: accounts.supervisor.no, password: accounts.supervisor.pwd,
+      },
+    });
+    expect(authorized.statusCode, authorized.body).toBe(200);
+
+    const submit = await submitNode(headers, "itl", 1, 2, 1, form);
+    expect(submit.statusCode, submit.body).toBe(200);
+    expect(submit.json()).toMatchObject({ pendingQuiz: true, done: false });
+    const done = await app.inject({
+      method: "POST",
+      url: "/api/training/quiz/submit",
+      headers,
+      payload: { module: "itl", projectId: 1, nodeIndex: 2, caseNo: 1, picks: quizAnswerKeyOf("itl", 1, 2, 1) },
+    });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json()).toMatchObject({ done: true, nodeScore: 100 });
+
+    const next = await specOf(headers, "itl", 1, 3);
+    expect(next.nodes[2].done).toBe(true);
+    expect(next.nodes[3].gate).toBe("open");
+  });
+
+  it("三套案例权重与累计开放：默认只开教学，开练习叠加教学+练习，开考试三套全开；未开放案例不可进入（含教师预览）", async () => {
+    const teacher = await loginAs("noclass-teacher");
+    const teacherHeaders = authorization(teacher.token);
+    const student = await loginAs("2023010101");
+    const studentHeaders = authorization(student.token);
+
+    const classSettings = async (classId: number) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/teacher/training/settings?classId=${classId}`,
+        headers: teacherHeaders,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as { settings: Record<string, unknown> }).settings;
+    };
+    const saveClassSettings = async (classId: number, patch: Record<string, unknown>) => {
+      const next = { ...(await classSettings(classId)), ...patch };
+      const response = await app.inject({
+        method: "PUT",
+        url: "/api/teacher/training/settings",
+        headers: teacherHeaders,
+        payload: { classId, settings: next },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as { settings: { openCases: number[] } }).settings;
+    };
+    const counterWeights = (catalog: TrainingCatalog) =>
+      catalog.modules.find((module) => module.key === "counter")?.caseWeights;
+
+    // 默认：只开教学案例；请求未开放的练习案例读回落教学案例、写一律 403。
+    const defaultCatalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
+    expect(defaultCatalog.openCases).toEqual([1]);
+    const fallback = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=0&case=2",
+      headers: studentHeaders,
+    });
+    expect(fallback.statusCode).toBe(200);
+    expect(fallback.json()).toMatchObject({ caseNo: 1, caseFallback: 2 });
+    const blockedSubmit = await submitNode(studentHeaders, "counter", 1, 0, 2, {});
+    expect(blockedSubmit.statusCode).toBe(403);
+    expect(blockedSubmit.json()).toMatchObject({ code: "case-not-open" });
+
+    // 未开放时也能预先把三套案例权重分别设置好（20 / 30 / 50），只开教学时有效权重归一为教学 100%。
+    const saved = await saveClassSettings(101, {
+      openCases: [1],
+      modules: {
+        ...((await classSettings(101)).modules as Record<string, Record<string, unknown>>),
+        counter: {
+          ...(((await classSettings(101)).modules as Record<string, Record<string, unknown>>).counter),
+          caseWeights: [20, 30, 50],
+        },
+      },
+    });
+    expect(saved.openCases).toEqual([1]);
+    const sizedCatalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
+    expect(counterWeights(sizedCatalog)).toEqual([100, 0, 0]);
+
+    // 教师预览遵守所辖班级设置：班级未开练习时，教师端预览同样回落教学案例、不能进入练习。
+    const teacherCatalogClosed = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: teacherHeaders })).json() as TrainingCatalog;
+    expect(teacherCatalogClosed.openCases).toEqual([1]);
+    const teacherFallback = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=0&case=2",
+      headers: teacherHeaders,
+    });
+    expect(teacherFallback.statusCode).toBe(200);
+    expect(teacherFallback.json()).toMatchObject({ caseNo: 1, caseFallback: 2 });
+    const teacherBlocked = await submitNode(teacherHeaders, "counter", 1, 0, 2, {});
+    expect(teacherBlocked.statusCode).toBe(403);
+    expect(teacherBlocked.json()).toMatchObject({ code: "case-not-open" });
+
+    // 开放练习案例：同时开放教学 + 练习；另一班仍只开教学时，教师预览取所辖班级交集仍是 [1]。
+    expect((await saveClassSettings(101, { openCases: [1, 2] })).openCases).toEqual([1, 2]);
+    const practiceCatalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
+    expect(practiceCatalog.openCases).toEqual([1, 2]);
+    // 配置权重 20 / 30 / 50 按已开放的 20 : 30 归一 => 40 / 60 / 0。
+    expect(counterWeights(practiceCatalog)).toEqual([40, 60, 0]);
+    const practiceSpec = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=0&case=2",
+      headers: studentHeaders,
+    });
+    expect(practiceSpec.statusCode).toBe(200);
+    expect(practiceSpec.json()).toMatchObject({ caseNo: 2 });
+    expect((practiceSpec.json() as { caseFallback?: number }).caseFallback).toBeUndefined();
+    const teacherCatalogMixed = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: teacherHeaders })).json() as TrainingCatalog;
+    expect(teacherCatalogMixed.openCases).toEqual([1]);
+
+    // 开放考试案例：三套全开（即使传 [3] 也归一为 [1,2,3]）；关闭练习则练习与考试一并关闭，只剩教学。
+    await saveClassSettings(102, { openCases: [1, 2] });
+    const teacherCatalogOpen = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: teacherHeaders })).json() as TrainingCatalog;
+    expect(teacherCatalogOpen.openCases).toEqual([1, 2]);
+    expect((await saveClassSettings(101, { openCases: [3] })).openCases).toEqual([1, 2, 3]);
+    await saveClassSettings(102, { openCases: [1, 2, 3] });
+    const allCatalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
+    expect(allCatalog.openCases).toEqual([1, 2, 3]);
+    expect(counterWeights(allCatalog)).toEqual([20, 30, 50]);
+    expect((await saveClassSettings(101, { openCases: [1] })).openCases).toEqual([1]);
+    await saveClassSettings(102, { openCases: [1] });
+    const closedAgain = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
+    expect(closedAgain.openCases).toEqual([1]);
   });
 });

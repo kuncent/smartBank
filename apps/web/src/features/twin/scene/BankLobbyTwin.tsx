@@ -8,7 +8,7 @@ import { BankExterior, GateFlight } from "./BankExterior";
 import { TheaterLayer, type TheaterState } from "./theater";
 import { preloadPeople } from "./people";
 import type { Props } from "./lobby/types";
-import { GroundAndPlinth, Architecture, ReceptionZone } from "./lobby/shell";
+import { CONTACT_SHADOW_Y, GroundAndPlinth, Architecture, ReceptionZone } from "./lobby/shell";
 import { TellerZone } from "./lobby/cast";
 import { LoungeZone, AdvisoryZone, BusinessLayer, StationBeacons } from "./lobby/zones";
 import { CounterEntryRig, DebugBridge, CameraBounds, CameraRig, KeyboardRig, StatsReporter, COUNTER_POLAR, LOBBY_POLAR } from "./lobby/camera";
@@ -288,7 +288,7 @@ function TwinInterior({
 
       {/* 接触阴影只烘一次：跟着室内陈设一起挂载，才能把家具与人物的影子一起烘进去。 */}
       <ContactShadows
-        position={[0, 0.02, 0]}
+        position={[0, CONTACT_SHADOW_Y, 0]}
         opacity={0.52}
         scale={28}
         blur={2.6}

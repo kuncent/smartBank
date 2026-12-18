@@ -300,11 +300,6 @@ type FieldRecord = TrainingSubmitResult["records"][number];
 /** 必填口径与提交前的缺项检查一致：抄录「本笔记账数据」的栏位由前置节点生成，尚未生成时提交不拦。 */
 const isRequiredField = (field: TrainingFieldSpec) => field.src !== "本笔记账数据";
 
-// 柜员号与密码单列成「凭证 · 柜员与授权」表，避免在其他资料表里重复出现。
-const TELLER_LABELS = ["柜员号", "登录密码", "授权柜员号", "授权密码"];
-// 客户资料档案分组只作展示：与后端识别客户档案的口径一致，组内要素不给定位链接。
-const CUSTOMER_FILE_GROUP = /客户档案|客户资料|客户信息|申请人资料|开户资料/;
-
 // ── 以下各块与录入无关：拆成 memo 子组件，输入时整块跳过重渲染 ──
 
 /** 项目标题：横贯整页，案例套次条紧跟其下。 */
@@ -1240,7 +1235,11 @@ const RejectPanel = memo(function RejectPanel({
   );
 });
 
-/** 右栏：案例情景 + 客户资料 + 计分规则。 */
+/**
+ * 右栏：案例情景（原型口径的资料卡）。
+ * 卡片顺序与内容由服务端按原型固定给出：个人/单位客户档案、账户与要素、凭证 · 柜员与授权、本笔记账数据。
+ * 资料表只做展示，不与中间表单联动、不提供任何定位提示：学生须按当前节点自行查找所需信息。
+ */
 const CasePanel = memo(function CasePanel({
   spec,
   hasStory,
@@ -1249,10 +1248,6 @@ const CasePanel = memo(function CasePanel({
   storyTask,
   storyReqItems,
   caseGroups,
-  tellerItems,
-  fieldKeyByLabel,
-  materialsRef,
-  onLocateField,
 }: {
   spec: TrainingProjectSpec;
   hasStory: boolean;
@@ -1260,11 +1255,7 @@ const CasePanel = memo(function CasePanel({
   storyNeeds: string;
   storyTask: string;
   storyReqItems: string[];
-  caseGroups: Array<{ source: string; items: Array<{ label: string; value: string }> }>;
-  tellerItems: Array<{ label: string; value: string }>;
-  fieldKeyByLabel: Map<string, string>;
-  materialsRef: { current: HTMLDivElement | null };
-  onLocateField: (key: string) => void;
+  caseGroups: Array<{ source: string; items: Array<{ label: string; value: string; changed?: boolean }> }>;
 }) {
   return (
     <div className="cp-col cp-col-right">
@@ -1275,7 +1266,7 @@ const CasePanel = memo(function CasePanel({
       >
         <div className="v9-hd">
           <b>案例情景</b>
-          <span className="v9-pill is-idle">案例全套资料</span>
+          <span className="v9-pill is-idle">案例资料</span>
         </div>
         {spec.materialCopyAllowed === false ? (
           <div className="cp-nocopy" role="status">
@@ -1312,60 +1303,28 @@ const CasePanel = memo(function CasePanel({
             </div>
           ) : null}
 
-          <div className="cp-mats" ref={materialsRef}>
-            {caseGroups.map((group) => {
-              const displayOnly = CUSTOMER_FILE_GROUP.test(group.source);
-              return (
-                <div key={group.source} className="cp-matgroup">
-                  <h3 className="cp-st">{group.source}</h3>
-                  <table className="cp-tb">
-                    <tbody>
-                      {group.items.map((item, index) => {
-                        const linkedKey = displayOnly ? undefined : fieldKeyByLabel.get(item.label.trim());
-                        return (
-                          <tr key={`${group.source}-${item.label}-${index}`} className={linkedKey ? "is-link" : undefined}>
-                            <th>{item.label}</th>
-                            <td>
-                              {linkedKey ? (
-                                <button
-                                  type="button"
-                                  className="cp-tblink"
-                                  onClick={() => onLocateField(linkedKey)}
-                                  title={`定位到单据字段「${item.label}」`}
-                                >
-                                  {item.value || "—"}
-                                </button>
-                              ) : (
-                                item.value || "—"
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            })}
-
-            {tellerItems.length ? (
-              <div className="cp-matgroup">
-                <h3 className="cp-st">凭证 · 柜员与授权</h3>
+          <div className="cp-mats">
+            {caseGroups.map((group) => (
+              <div key={group.source} className="cp-matgroup">
+                <h3 className="cp-st">{group.source}</h3>
                 <table className="cp-tb">
                   <tbody>
-                    {tellerItems.map((item, index) => (
-                      <tr key={`teller-${item.label}-${index}`}>
+                    {group.items.map((item, index) => (
+                      <tr key={`${group.source}-${item.label}-${index}`}>
                         <th>{item.label}</th>
-                        <td>{item.value || "—"}</td>
+                        <td>
+                          {item.value || "—"}
+                          {item.changed ? <span className="cp-chg">变更</span> : null}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            ) : null}
+            ))}
 
             <div className="cp-casenote">
-              以上为本案例全部节点的客户资料、凭证与业务要素，请按当前节点需要自行查找；标注「变更」的要素含原值与变更后值（箭头左为原值、右为变更后值），按节点性质取用；标注「本笔记账数据」的要素由前序节点记账生成，可直接抄录。
+              标注「变更」的要素含原值与变更后值（箭头左为原值、右为变更后值）；标注「本笔记账数据」的要素由前序节点办结生成，可直接抄录。
             </div>
           </div>
 
@@ -1513,7 +1472,6 @@ export function TrainingLabPage() {
   const quizRef = useRef<HTMLDivElement>(null);
   // 底部状态坞的三个入口：单据 / 案例资料 / 术语卡。
   const voucherRef = useRef<HTMLElement>(null);
-  const materialsRef = useRef<HTMLDivElement>(null);
   // URL 里 node 越界时的回退说明：单独存，避免被随后重新拉取节点数据的重置逻辑清掉。
   const [clampNote, setClampNote] = useState("");
   const clampedTo = useRef<number | null>(null);
@@ -1704,7 +1662,7 @@ export function TrainingLabPage() {
     [spec],
   );
 
-  /** 驳回明细 / 客户档案 → 定位到对应字段：滚动到可见位置、聚焦控件并短暂高亮。 */
+  /** 驳回明细（提交后的错项反馈）→ 定位到对应字段：滚动到可见位置、聚焦控件并短暂高亮；资料表不参与定位。 */
   const locateField = useCallback((key: string) => {
     const node = fieldRefs.current.get(key);
     if (!node) return;
@@ -2178,33 +2136,9 @@ export function TrainingLabPage() {
   );
   const hasStory = Boolean(storyBgText || storyNeeds || storyTask);
 
-  const tellerItems = useMemo(
-    () =>
-      (spec?.materials ?? [])
-        .flatMap((group) => group.items)
-        .filter((item) => TELLER_LABELS.includes(item.label.trim())),
-    [spec?.materials],
-  );
-  const caseGroups = useMemo(
-    () =>
-      (spec?.materials ?? [])
-        .map((group) => ({
-          source: group.source,
-          items: group.items.filter((item) => !TELLER_LABELS.includes(item.label.trim())),
-        }))
-        .filter((group) => group.items.length),
-    [spec?.materials],
-  );
-
-  // 客户档案与单据字段联动：资料表里与字段同名的要素可一键定位到单据上对应的格子。
-  const fieldKeyByLabel = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const field of spec?.node.fields ?? []) {
-      const label = field.label.trim();
-      if (label && !map.has(label)) map.set(label, field.key);
-    }
-    return map;
-  }, [spec?.node.fields]);
+  // 右栏资料卡按原型口径由服务端给出（客户档案 / 账户与业务要素 / 凭证·柜员与授权 / 本笔记账数据），
+  // 不再按字段来源二次分组，也不把柜员行从卡片里挑出来另放一表。
+  const caseGroups = useMemo(() => spec?.materials ?? [], [spec?.materials]);
 
   const chipFields = useMemo(() => {
     if (!spec) return [];
@@ -2804,10 +2738,6 @@ export function TrainingLabPage() {
           storyTask={storyTask}
           storyReqItems={storyReqItems}
           caseGroups={caseGroups}
-          tellerItems={tellerItems}
-          fieldKeyByLabel={fieldKeyByLabel}
-          materialsRef={materialsRef}
-          onLocateField={locateField}
         />
       </div>
 

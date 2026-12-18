@@ -1,6 +1,7 @@
 import type {
   ClassroomState,
   MasteryLevel,
+  SimulationAction,
   SimulationRun,
   SkillCategory,
   TrainingModuleKey,
@@ -136,7 +137,10 @@ export interface SimulationSaveInput {
   mode?: SimulationRun["mode"];
   /** 现场快照：结构由仿真模式定义，服务端原样存取。 */
   scene: object;
+  /** 兼容字段：练习日按展示口径存档；考核日服务端忽略它，只按 actions 累计计分。 */
   metrics: SimulationRun["metrics"] & Record<string, number>;
+  /** 考核日尚未确认的原子业务动作（仅 mode=exam 时携带）。 */
+  actions?: SimulationAction[];
   /** true 表示这一日已结算，入档后计入仿真得分。 */
   finish?: boolean;
   /** 本场营业的存档 id：结算后的收尾存档据此续写同一条，不会另起一条新存档。 */

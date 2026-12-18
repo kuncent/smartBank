@@ -9,6 +9,15 @@ import { AssetModel } from "./asset";
 import { ScenePerson, lobbyManagerLook } from "./cast";
 import { floorRandom } from "./random";
 
+/**
+ * 接触阴影平面的高度。
+ * 两处 ContactShadows 原先都在 y=0.02，与门口地毯 EntranceMat（y=0.02）、门框底槛（y=0.02）
+ * 恰好共面：登录入店运镜从门楣高度掠过地面时，共面平面的深度值随视角细微抖动，地毯区域会
+ * 在「显示/不显示接触阴影」之间频繁闪烁（z-fighting）。抬到所有地面贴饰最高层（地毯最上层
+ * 0.021）之上 7mm，既保留门口的接触阴影，又避免与任何地面贴饰共面。
+ */
+export const CONTACT_SHADOW_Y = 0.028;
+
 export function EntranceMat() {
   return (
     <group position={[0, 0.02, 8.6]}>

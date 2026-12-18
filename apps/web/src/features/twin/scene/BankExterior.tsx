@@ -3,8 +3,18 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
 import { AssetModel } from "./lobby/asset";
-import { createLightFloorTexture, useFacadeSignTexture } from "./lobby/shell";
+import { CONTACT_SHADOW_Y, createLightFloorTexture, useFacadeSignTexture } from "./lobby/shell";
 import { cameraPresets, qualityProfiles, twinAssets, type QualityTier } from "../twin-assets";
+import {
+  DOOR_OPEN_DELAY,
+  DOOR_OPEN_DURATION,
+  ENTRY_FLIGHT_TOTAL,
+  buildFlightCurve,
+  clamp01,
+  easeInOutQuad,
+  flightLookBlend,
+  flightProgress,
+} from "./entry-timeline";
 
 export function BankExterior({
   tier,
@@ -166,7 +176,7 @@ export function BankExterior({
       )}
 
       <ContactShadows
-        position={[0, 0.02, 13.4]}
+        position={[0, CONTACT_SHADOW_Y, 13.4]}
         opacity={0.48}
         scale={30}
         blur={2.4}
@@ -182,22 +192,25 @@ export function BankExterior({
 function EntranceDoors({ departing, shadows }: { departing: boolean; shadows: boolean }) {
   const left = useRef<THREE.Group>(null);
   const right = useRef<THREE.Group>(null);
-  const progress = useRef(0);
+  const opened = useRef(0);
+  const elapsed = useRef(0);
   const invalidate = useThree((state) => state.invalidate);
 
   useFrame((_, delta) => {
-    // 进店时开门，回到登录页或退出后自动关门，避免门停在开启状态。
-    const target = departing ? 1 : 0;
-    if (Math.abs(progress.current - target) < 0.0001) return;
-    const step = delta / (departing ? 0.85 : 0.55);
-    progress.current =
-      target > progress.current
-        ? Math.min(target, progress.current + step)
-        : Math.max(target, progress.current - step);
-    const eased = 1 - Math.pow(1 - progress.current, 3);
-    if (left.current) left.current.position.x = -0.83 - eased * 1.6;
-    if (right.current) right.current.position.x = 0.83 + eased * 1.6;
-    invalidate();
+    // 与入店运镜共用时间线：起飞后先等相机靠近，再让双扇缓缓滑开；
+    // 回到登录页或退出后保持原来的 0.55 秒关门节奏，避免门停在开启状态。
+    const safeDelta = Math.min(delta, 0.1);
+    if (!departing && opened.current === 0) return;
+    if (departing) {
+      elapsed.current += safeDelta;
+      opened.current = easeInOutQuad(clamp01((elapsed.current - DOOR_OPEN_DELAY) / DOOR_OPEN_DURATION));
+    } else {
+      elapsed.current = 0;
+      opened.current = Math.max(0, opened.current - safeDelta / 0.55);
+    }
+    if (left.current) left.current.position.x = -0.83 - opened.current * 1.6;
+    if (right.current) right.current.position.x = 0.83 + opened.current * 1.6;
+    if (departing || opened.current > 0) invalidate();
   });
 
   return (
@@ -279,7 +292,7 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
   const target = useMemo(() => new THREE.Vector3(), []);
   const flight = useRef({
     active: false,
-    t: 0,
+    elapsed: 0,
     done: false,
     curve: null as THREE.CatmullRomCurve3 | null,
     startLook: new THREE.Vector3(),
@@ -296,25 +309,12 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
     if (!departing || flight.current.active) return;
     const from = camera.position.clone();
     const end = new THREE.Vector3(...overview.position);
-    flight.current.curve = new THREE.CatmullRomCurve3(
-      [
-        from,
-        new THREE.Vector3(0, Math.max(2.05, from.y - 0.3), 22),
-        new THREE.Vector3(0, 1.95, 15),
-        new THREE.Vector3(0, 1.82, 10.9),
-        new THREE.Vector3(0, 1.74, 7.8),
-        new THREE.Vector3(2.4, 2.35, 6.8),
-        new THREE.Vector3(4.9, 3.2, 7.1),
-        end,
-      ],
-      false,
-      "catmullrom",
-      0.28,
-    );
+    const curve = buildFlightCurve(from, end);
+    flight.current.curve = curve;
     flight.current.startLook.copy(look.current);
     flight.current.endLook.set(...overview.target);
     flight.current.active = true;
-    flight.current.t = 0;
+    flight.current.elapsed = 0;
     flight.current.done = false;
     invalidate();
   }, [departing, camera, invalidate, overview]);
@@ -322,14 +322,21 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
   useFrame((_, delta) => {
     if (flight.current.active) {
       if (flight.current.done) return;
-      flight.current.t = Math.min(1, flight.current.t + delta / 5.2);
-      const t = flight.current.t;
-      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      if (flight.current.curve) camera.position.copy(flight.current.curve.getPoint(eased));
-      target.lerpVectors(flight.current.startLook, flight.current.endLook, Math.min(1, t * 1.18));
+      // 按真实经过时间推进（切后台回来时限制单帧步长，避免画面跳跃直接跳到终点）。
+      flight.current.elapsed = Math.min(ENTRY_FLIGHT_TOTAL, flight.current.elapsed + Math.min(delta, 0.1));
+      // 整段只有一条缓动：按曲线参数取点，与线上部署版的运镜手感一致。
+      if (flight.current.curve) {
+        flight.current.curve.getPoint(flightProgress(flight.current.elapsed), camera.position);
+      }
+      // 视线随时间线性转向大厅，在收尾前转完，最后一段只平移。
+      target.lerpVectors(
+        flight.current.startLook,
+        flight.current.endLook,
+        flightLookBlend(flight.current.elapsed),
+      );
       camera.lookAt(target);
       look.current.copy(target);
-      if (t < 1) {
+      if (flight.current.elapsed < ENTRY_FLIGHT_TOTAL) {
         invalidate();
         return;
       }

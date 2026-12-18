@@ -465,15 +465,16 @@ export function TwinShowcasePage() {
     return () => window.clearTimeout(timer);
   }, [pendingDepart, sceneSettled]);
 
-  // 入店运镜异常兜底，避免停在半程。
+  // 入店运镜异常兜底，避免停在半程。运镜按真实时间推进、单帧步长封顶 0.1 秒，
+  // 帧率低于 6 FPS 的设备会放慢而不是跳帧，4.2 秒的运镜在这类设备上要十几秒才走完，兜底留到 20 秒。
   useEffect(() => {
     if (!departing) return;
-    const timer = window.setTimeout(finishEntry, 14000);
+    const timer = window.setTimeout(finishEntry, 20000);
     return () => window.clearTimeout(timer);
   }, [departing]);
 
   // 兜底：已登录但 6 秒内没起飞（例如设备性能不足），直接进入大厅，避免停在没有界面的场景里。
-  // 等资源与运镜途中不重复计时：这两段各自有 4 秒 / 14 秒的兜底。
+  // 等资源与运镜途中不重复计时：这两段各自有 4 秒 / 20 秒的兜底。
   useEffect(() => {
     if (!user || entered || pendingDepart || departing) return;
     const timer = window.setTimeout(finishEntry, 6000);
@@ -696,16 +697,20 @@ export function TwinShowcasePage() {
     onPersist: (payload, finished) => {
       // 本场营业的存档 id 跟着现场走：结算后再存档（进入夕会、离开前手动存档）续写同一条，不会另起一条结算记录。
       const runId = runIdRef.current;
-      void saveSimulationRun({ ...payload, finish: finished, ...(runId ? { runId } : {}) })
+      return saveSimulationRun({ ...payload, finish: finished, ...(runId ? { runId } : {}) })
         .then((saved) => {
           if (saved?.run?.id) runIdRef.current = saved.run.id;
-          if (!finished) return;
-          void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
-          void queryClient.invalidateQueries({ queryKey: ["training-simulation-run"] });
+          if (finished) {
+            void queryClient.invalidateQueries({ queryKey: trainingOverviewKey });
+            void queryClient.invalidateQueries({ queryKey: ["training-simulation-run"] });
+          }
+          // 把服务端已确认的动作序号带回 hook：已计分的动作清出队列，未确认的下次存档继续上报。
+          return { ackSeq: typeof saved?.run?.ackSeq === "number" ? saved.run.ackSeq : undefined };
         })
         .catch((error) => {
           // 考核日限次、课堂冻结等服务端拒绝必须让学生看到，否则会以为存档成功了。
           setNotice(error instanceof ApiError ? error.message : "营业日存档失败，请稍后重试");
+          return undefined;
         });
     },
   });
@@ -723,6 +728,13 @@ export function TwinShowcasePage() {
   // 未结算的营业日不再静默恢复：进店时由学生决定继续还是重新开始。
   const [resumeOpen, setResumeOpen] = useState(false);
   const resumeRun = savedRunQuery.data?.run ?? null;
+  // 空场考核日（未生成任何客户）：既无法结算也不可放弃重开，允许直接放弃后重新开场，避免永久卡死。
+  const emptyExamRun = Boolean(
+    resumeRun &&
+      resumeRun.mode === "exam" &&
+      Array.isArray((resumeRun.scene as { customers?: unknown } | undefined)?.customers) &&
+      (resumeRun.scene as { customers: unknown[] }).customers.length === 0,
+  );
   useEffect(() => {
     const run = resumeRun;
     // 模式选择与新手引导排在前面：它们没答完之前不弹断点续做，避免两层弹窗叠在一起。
@@ -761,6 +773,8 @@ export function TwinShowcasePage() {
       mode: run.mode,
       scene: run.scene as unknown as SimPersist["scene"],
       metrics: run.metrics,
+      // 续做时动作序号接着服务端已确认的位置继续，避免与已计分动作撞号。
+      ackSeq: run.ackSeq ?? 0,
     });
     setNotice("已恢复上次未结算的营业现场，可继续办理。");
   };
@@ -890,7 +904,7 @@ export function TwinShowcasePage() {
   const simHud = mode === "simulation" && !gate;
 
   return (
-    <div className={`twin-page ${tier === "performance" ? "is-perf" : ""} ${hudIn ? "is-hud-in" : ""} ${counterPhase === "walk" || counterPhase === "screen" ? "is-cinema" : ""} ${simHud ? "is-sim" : ""}`}>
+    <div className={`twin-page ${tier === "performance" ? "is-perf" : ""} ${hudIn ? "is-hud-in" : ""} ${counterPhase === "walk" || counterPhase === "screen" ? "is-cinema" : ""} ${simHud ? "is-sim" : ""} ${departing ? "is-flying" : ""}`}>
       {!webgl ? (
         <div className="twin-no-webgl">
           <CircleAlert size={30} />
@@ -1198,10 +1212,16 @@ export function TwinShowcasePage() {
               继续会回到当时的现场；重新开始会丢弃这一天的全部进度，回到晨会重新排班。
             </p>
             <div className="sim-actions">
-              <button type="button" className="sim-primary" onClick={continueSavedRun}>
-                继续上次营业
-              </button>
-              {resumeRun.mode === "exam" ? (
+              {emptyExamRun ? (
+                <button type="button" className="sim-primary" onClick={discardRun} disabled={discarding}>
+                  {discarding ? "正在清理空场存档…" : "放弃空场并重新开始"}
+                </button>
+              ) : (
+                <button type="button" className="sim-primary" onClick={continueSavedRun}>
+                  继续上次营业
+                </button>
+              )}
+              {resumeRun.mode === "exam" && !emptyExamRun ? (
                 <button
                   type="button"
                   className="sim-ghost"
@@ -1210,13 +1230,19 @@ export function TwinShowcasePage() {
                 >
                   联系指导教师
                 </button>
-              ) : (
+              ) : null}
+              {resumeRun.mode !== "exam" ? (
                 <button type="button" className="sim-ghost" onClick={discardRun} disabled={discarding}>
                   {discarding ? "正在放弃本次营业…" : "重新开始"}
                 </button>
-              )}
+              ) : null}
             </div>
-            {resumeRun.mode === "exam" ? (
+            {emptyExamRun ? (
+              <p className="sim-mode-hint">
+                本场考核没有生成任何客户、也没有产生业务动作（通常是当时没有可办理的项目）。放弃空场不会消耗考核次数，
+                请切换岗位或等教师开放项目后再开场。
+              </p>
+            ) : resumeRun.mode === "exam" ? (
               <p className="sim-mode-hint">考核日不可放弃重开：请继续本场营业并完成结算。</p>
             ) : null}
             {resumeRun.mode === "exam" && resumeHelp ? (

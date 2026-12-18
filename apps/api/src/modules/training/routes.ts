@@ -55,7 +55,7 @@ import { IdentityRepository } from "../../infrastructure/repositories/identity-r
 import {
   answerKeyOf,
   authAccountsOf,
-  caseMaterialsOf,
+  caseCardsOf,
   evaluateNode,
   evaluateQuiz,
   findProject,
@@ -76,7 +76,7 @@ import {
   runCompletion,
   validateTrainingTarget,
 } from "./engine";
-import { AUDIT_LOG_LIMIT, TrainingRepository, type NodeAggregate, type ProjectSummary } from "./repository";
+import { TrainingRepository, type NodeAggregate, type ProjectSummary } from "./repository";
 import { appendAudit } from "./audit";
 import { actsAsClassStudent, guardTeacherClass, isTeacher, writeClassId } from "./teacher-scope";
 
@@ -197,11 +197,19 @@ function normalizeSettings(raw: unknown): TrainingSettings {
     teachingWeight >= 0 && simulationWeight >= 0 && teachingWeight + simulationWeight === 100
       ? { teaching: teachingWeight, simulation: simulationWeight }
       : defaults.scoreWeights;
+  // 岗位接力默认值：旧版默认 switch（单人换岗，学生可自批接手）。只有携带
+  // handoffModeExplicit 标记的 switch 才是教师显式选择；历史数据里的 self / switch
+  // 都是旧默认值，统一收敛为 teacher，避免升级后默认态仍可自批接力单。
+  const rawHandoffMode = source.handoffMode as unknown;
+  const legacySelfMode = rawHandoffMode === "switch" || rawHandoffMode === "self";
+  const handoffMode: TrainingHandoffMode =
+    legacySelfMode && source.handoffModeExplicit !== true ? "teacher" : normalizeHandoffMode(rawHandoffMode === "self" ? "switch" : rawHandoffMode);
   return {
     modules,
     moduleWeights,
     scoreWeights,
-    handoffMode: normalizeHandoffMode(source.handoffMode),
+    handoffMode,
+    ...(handoffMode === "switch" && source.handoffModeExplicit === true ? { handoffModeExplicit: true } : {}),
     allowMaterialCopy: typeof source.allowMaterialCopy === "boolean" ? source.allowMaterialCopy : defaults.allowMaterialCopy,
     // 历史班级没有开放套次这一项：按「只有教学案例开放」处理，不追溯改写学生已有记录。
     openCases: normalizeOpenCases(source.openCases),
@@ -210,9 +218,8 @@ function normalizeSettings(raw: unknown): TrainingSettings {
 }
 
 function normalizeHandoffMode(value: unknown): TrainingHandoffMode {
-  // 旧数据里的 self（换岗自审）等同于现在的 switch（单人换岗）。
-  if (value === "self" || value === "switch") return "switch";
-  return value === "peer" || value === "teacher" ? value : "switch";
+  if (value === "switch" || value === "self") return "switch";
+  return value === "peer" || value === "teacher" ? value : "teacher";
 }
 
 function settingsForClass(repository: TrainingRepository, classId?: number): TrainingSettings {
@@ -225,6 +232,8 @@ interface AccessResolution {
   moduleEnabled: boolean;
   project: TrainingProjectSetting;
   caseNo: 1 | 2 | 3;
+  /** 当前账号可用的案例套次：班级学生取本班配置；教师预览取所辖班级开放范围的交集。 */
+  openCases: Array<1 | 2 | 3>;
 }
 
 function accessOf(
@@ -234,28 +243,82 @@ function accessOf(
   projectId: number,
   /** 代他人办理（教师代批接力单）时按「学生所在班级」口径判定，与学生本人一致。 */
   scoped = false,
+  openCasesOverride?: Array<1 | 2 | 3>,
 ): AccessResolution {
   const gated = scoped || actsAsClassStudent(user);
   const moduleSetting = settings.modules[moduleKey];
   const project = moduleSetting.projects[String(projectId)] ?? defaultProjectSetting;
+  const openCases = openCasesOverride ?? (gated ? normalizeOpenCases(settings.openCases) : [1, 2, 3]);
   return {
     settings,
     gated,
     moduleEnabled: moduleSetting.enabled,
     project,
     // 项目没有单独锁定套次时取第一个已开放的套次（教学恒开）。
-    caseNo: project.caseNo ?? firstOpenCase(settings.openCases),
+    caseNo: project.caseNo ?? firstOpenCase(openCases),
+    openCases,
   };
+}
+
+interface PreviewScope {
+  /** 预览使用的案例权重、开放套次与项目配置（取所辖首个班级；仅作预览，不写班级数据）。 */
+  settings: TrainingSettings;
+  openCases: Array<1 | 2 | 3>;
+  /** 预览班级（教师绑定/所辖班级）；管理员或无班级上下文时为 undefined。 */
+  classId?: number;
+}
+
+/**
+ * 非班级学生口径的预览范围（教师端预览与学生端看到的一致，避免「班级未开放但预览能点」）：
+ * - 教师：取所辖班级的首个班作为权重/配置来源，开放套次取各班交集
+ *   （多个班时只有各班都开放的套次才可进入；单班时即该班配置）；
+ * - 管理员、未绑定任何班级的教师：三套全开，权重沿用全局设置。
+ */
+function previewScope(
+  repository: TrainingRepository,
+  identity: IdentityRepository | undefined,
+  user: FastifyRequest["user"] | null,
+): PreviewScope {
+  if (user?.role === "teacher" && identity) {
+    const classIds = identity.managedClassIds(user);
+    if (classIds.length) {
+      const primary = classIds[0];
+      const shared = ([1, 2, 3] as Array<1 | 2 | 3>).filter((caseNo) =>
+        classIds.every((classId) => normalizeOpenCases(settingsForClass(repository, classId).openCases).includes(caseNo)),
+      );
+      return {
+        settings: settingsForClass(repository, primary),
+        openCases: shared.length ? shared : [1],
+        classId: primary,
+      };
+    }
+  }
+  return { settings: settingsForClass(repository, undefined), openCases: [1, 2, 3] };
+}
+
+function previewOpenCases(
+  repository: TrainingRepository,
+  identity: IdentityRepository | undefined,
+  user: FastifyRequest["user"] | null,
+): Array<1 | 2 | 3> {
+  if (!user) return [1];
+  if (user.role === "admin") return [1, 2, 3];
+  return previewScope(repository, identity, user).openCases;
 }
 
 function resolveAccess(
   repository: TrainingRepository,
+  identity: IdentityRepository,
   user: FastifyRequest["user"],
   moduleKey: TrainingModuleKey,
   projectId: number,
 ): AccessResolution {
   const gated = actsAsClassStudent(user);
-  return accessOf(settingsForClass(repository, gated ? user?.classId : undefined), user, moduleKey, projectId);
+  if (gated) {
+    return accessOf(settingsForClass(repository, user?.classId), user, moduleKey, projectId);
+  }
+  const scope = previewScope(repository, identity, user);
+  return accessOf(scope.settings, user, moduleKey, projectId, false, scope.openCases);
 }
 
 function guardAccess(
@@ -319,18 +382,19 @@ function studentCaseOf(access: AccessResolution, requestedCase: number): 1 | 2 |
   return parseCaseNo(requestedCase);
 }
 
-/** 本班开放给学生的套次；不受班级约束的账号（管理员、无班级教师）三套全开。 */
+/** 当前账号可用的套次：学生 / 班级教师按本班设置；教师预览按所辖班级交集；管理员三套全开。 */
 function openCasesOf(access: AccessResolution): Array<1 | 2 | 3> {
-  return access.gated ? access.settings.openCases : [1, 2, 3];
+  return access.openCases;
 }
 
 /**
- * 读接口的套次解析：锁定的套次照常返回（历史记录可看）；未锁定的请求落在未开放套次上时
- * 回落到教学案例，并把原请求的套次带回前端提示——深链不白屏、不报错。
+ * 读接口的套次解析：未对本班开放的套次一律不下发内容，回落到教学案例并带回原套次提示——
+ * 无论未开放套次来自请求（深链）还是来自项目锁定（历史数据可能把项目锁在未开放套次上）。
+ * 项目锁定只对「已开放的套次」生效；写接口仍由 guardCaseOpen 按锁定套次判 403。
  */
 function readCaseOf(access: AccessResolution, requestedCase: number): { caseNo: 1 | 2 | 3; fallback?: 1 | 2 | 3 } {
   const caseNo = studentCaseOf(access, requestedCase);
-  if (access.gated && !access.project.caseNo && !isCaseOpen(access.settings.openCases, caseNo)) {
+  if (!isCaseOpen(access.openCases, caseNo)) {
     return { caseNo: 1, fallback: caseNo };
   }
   return { caseNo };
@@ -345,7 +409,7 @@ function guardCaseOpen(
   access: AccessResolution,
   caseNo: number,
 ) {
-  if (!access.gated || isCaseOpen(access.settings.openCases, caseNo)) return true;
+  if (isCaseOpen(access.openCases, caseNo)) return true;
   reply.code(403).send({
     message: `${caseNames[caseNo] ?? "该案例"}暂未开放，请联系指导教师`,
     code: "case-not-open",
@@ -497,8 +561,9 @@ function authViewOf(
 }
 
 const AUTH_PWD_KEY = /(^|\.)authPwd$/i;
-const AUTH_USER_KEY = /(^|\.)authUser$/i;
-const AUTH_FIELD_KEY = /(^|\.)(authPwd|authUser)$/i;
+/** 授权柜员栏：多数单据用 authUser，国际结算「客户信息建立授权」用 authTeller。 */
+const AUTH_USER_KEY = /(^|\.)(authUser|authTeller)$/i;
+const AUTH_FIELD_KEY = /(^|\.)(authPwd|authUser|authTeller)$/i;
 
 /** 授权密码只保存在服务端授权记录里：任何返回给浏览器的表单都要剔除该字段。 */
 function stripAuthSecrets(form: Record<string, string>): Record<string, string> {
@@ -572,6 +637,39 @@ function resetNodeState(node: StoredTrainingNode | undefined): StoredTrainingNod
       round: (node.quiz?.round ?? 0) + 1,
     },
   };
+}
+
+/** 表单内容指纹：键排序后序列化，用来判断「两次提交内容是否完全相同」（与键顺序无关）。 */
+function canonicalFormKey(form: Record<string, string>) {
+  return JSON.stringify(
+    Object.keys(form)
+      .sort()
+      .map((key) => [key, form[key]]),
+  );
+}
+
+/**
+ * 是否为「内容未变化的重复提交」：表单内容与上次提交一致，且按当前提示、随堂检验与运行期数据
+ * 重新判分的结果也与库内记录完全一致（没有任何会改变成绩或办结状态的输入发生变化）。
+ * 这种请求只回执当前结果，不再累计作答次数、不重写判分明细、不追加证据。并发双击时由事务串行化保证只生效一次。
+ */
+function isRepeatedSubmit(
+  node: StoredTrainingNode,
+  effectiveForm: Record<string, string>,
+  evaluation: NonNullable<ReturnType<typeof evaluateNode>>,
+  done: boolean,
+) {
+  if (Object.keys(node.records).length !== evaluation.fields.length) return false;
+  if (canonicalFormKey(node.form) !== canonicalFormKey(effectiveForm)) return false;
+  if (node.score !== evaluation.nodeScore || node.done !== done) return false;
+  return evaluation.fields.every((field) => {
+    const stored = node.records[field.key];
+    if (!stored || stored.ok !== field.ok || stored.got !== field.got || stored.score !== field.score) return false;
+    // 答对：判分次数取此前累计（不变），须与库内一致；
+    // 答错：未填写不累计次数（与库内相同），已填写则本次会把累计次数 +1（库内比本次少 1）。
+    if (field.ok) return stored.wrongs === field.attempts;
+    return stored.wrongs === field.attempts || stored.wrongs === field.attempts - 1;
+  });
 }
 
 /**
@@ -846,12 +944,26 @@ export function getCatalogCacheStats() {
  * 结果只取决于「用户 + 角色 + 班级 + 是否按本班学生口径 + 库里的数据」，
  * 因此按这五项缓存；任何写入都会让仓储层的写版本号自增，键随之变化，旧条目自然失效。
  */
-function buildCatalog(repository: TrainingRepository, userKey: string, user: FastifyRequest["user"]): TrainingCatalog {
+function buildCatalog(
+  repository: TrainingRepository,
+  userKey: string,
+  user: FastifyRequest["user"],
+  identity?: IdentityRepository,
+): TrainingCatalog {
+  const gated = actsAsClassStudent(user);
+  const scope = gated
+    ? undefined
+    : previewScope(repository, identity, user);
+  const openCases = gated
+    ? normalizeOpenCases(settingsForClass(repository, user?.classId).openCases)
+    : scope!.openCases;
   const key = [
     userKey,
     user?.role ?? "",
     user?.classId ?? "",
-    actsAsClassStudent(user) ? "gated" : "open",
+    gated ? "gated" : "open",
+    scope?.classId ?? "",
+    openCases.join(","),
     repository.writeVersion,
   ].join("|");
   const now = Date.now();
@@ -866,7 +978,7 @@ function buildCatalog(repository: TrainingRepository, userKey: string, user: Fas
     return cached.catalog;
   }
   catalogCacheStats.misses += 1;
-  const catalog = composeCatalog(repository, userKey, user);
+  const catalog = composeCatalog(repository, userKey, user, identity, openCases, scope);
   for (const [staleKey, entry] of cache) {
     if (entry.expiresAt <= now) cache.delete(staleKey);
   }
@@ -874,9 +986,23 @@ function buildCatalog(repository: TrainingRepository, userKey: string, user: Fas
   return catalog;
 }
 
-function composeCatalog(repository: TrainingRepository, userKey: string, user: FastifyRequest["user"]): TrainingCatalog {
+function composeCatalog(
+  repository: TrainingRepository,
+  userKey: string,
+  user: FastifyRequest["user"],
+  identity?: IdentityRepository,
+  openCases?: Array<1 | 2 | 3>,
+  preview?: PreviewScope,
+): TrainingCatalog {
   const gated = actsAsClassStudent(user);
-  const settings = settingsForClass(repository, gated ? user?.classId : undefined);
+  const settings = gated
+    ? settingsForClass(repository, user?.classId)
+    : preview?.settings ?? previewScope(repository, identity, user).settings;
+  const visibleCases =
+    openCases ??
+    (gated
+      ? normalizeOpenCases(settings.openCases)
+      : preview?.openCases ?? previewScope(repository, identity, user).openCases);
   const summaries = summaryMap(repository, userKey);
   const doneIndexes = doneIndexMap(repository, userKey);
   // 去重节点数与成绩同口径：模块内按「名称 + 单据类型」去重，同名同类型的节点只算一次。
@@ -888,11 +1014,11 @@ function composeCatalog(repository: TrainingRepository, userKey: string, user: F
     return {
       ...meta,
       enabled: !gated || settings.modules[meta.key].enabled,
-      caseWeights: effectiveCaseWeights(settings.modules[meta.key].caseWeights, settings.openCases),
+      caseWeights: effectiveCaseWeights(settings.modules[meta.key].caseWeights, visibleCases),
       projectCount: projects.length,
       nodeCount: projects.reduce((total, project) => total + project.nodes.length, 0),
       projects: projects.map((project) => {
-        const access = accessOf(settings, user, meta.key, project.id);
+        const access = accessOf(settings, user, meta.key, project.id, false, visibleCases);
         const summary = summaries.get(`${meta.key}:${project.id}@${access.gated ? projectCaseOf(access) : 1}`);
         return {
           moduleKey: meta.key,
@@ -930,8 +1056,8 @@ function composeCatalog(repository: TrainingRepository, userKey: string, user: F
         .reduce((total, module) => total + module.projects.filter((project) => project.visible !== false).length, 0),
       nodes: modules.filter((module) => module.enabled).reduce((total, module) => total + (dedupNodes.get(module.key) ?? 0), 0),
     },
-    // 学生端据此把未开放套次的入口置灰；不受班级约束的账号三套全开。
-    openCases: gated ? settings.openCases : [1, 2, 3],
+    // 学生端与教师预览统一按当前账号可用套次输出；未开放的套次入口置灰、只给提示。
+    openCases: visibleCases,
   };
 }
 
@@ -1084,12 +1210,14 @@ export function buildScores(
   userKey: string,
   user: FastifyRequest["user"] | null,
   classIdOverride?: number,
+  openCasesOverride?: Array<1 | 2 | 3>,
 ): TrainingProgressView {
   const projectScores: TrainingProjectScore[] = [];
   const moduleScores: TrainingModuleScore[] = [];
   const gated = actsAsClassStudent(user);
   const classId = classIdOverride ?? (gated ? user?.classId : undefined);
   const settings = settingsForClass(repository, classId);
+  const openCases = openCasesOverride ?? normalizeOpenCases(settings.openCases);
   const passLine = DEFAULT_PASS_LINE;
   // 结构版本已变更的旧进度不计入成绩。
   const stale = new Set(
@@ -1108,7 +1236,7 @@ export function buildScores(
   for (const meta of MODULES) {
     const moduleSetting = settings.modules[meta.key];
     // 项目没有单独锁定套次时取第一个已开放的套次（教学恒开）。
-    const defaultCase = firstOpenCase(settings.openCases);
+    const defaultCase = firstOpenCase(openCases);
     const assigned = assignedProjects(meta.key, moduleSetting, defaultCase);
     const visible = visibleProjectsOf(meta.key, moduleSetting);
     const counted = moduleSetting.enabled && visible.length > 0;
@@ -1172,7 +1300,7 @@ export function buildScores(
 
     if (!mixed) {
       // 统一套次：三次案例各自取快照，按开放案例归一化后的权重加权（需求 4.2）。
-      const caseWeights = effectiveCaseWeights(moduleSetting.caseWeights, settings.openCases);
+      const caseWeights = effectiveCaseWeights(moduleSetting.caseWeights, openCases);
       caseScores = ([1, 2, 3] as const).map((caseNo) => {
         const snapshot = moduleSnapshotOf(meta.key, visible, () => caseNo, nodes);
         return {
@@ -1231,13 +1359,14 @@ export function buildScores(
   const teachingAbility = round1(weightedModule((module) => module.ability));
   const teachingKnowledge = Math.round(weightedModule((module) => module.knowledge));
   // 仿真得分：只取考核日结算的最高四维总评；练习日不计成绩。
-  const runs = repository.runsOfUser(userKey).filter((run) => Boolean(run.finishedAt));
-  const examRuns = runs.filter((run) => run.mode === "exam");
-  const simulation = examRuns.reduce((best, run) => Math.max(best, run.metrics.total), 0);
+  // 成绩与次数读独立摘要表（simulation_summary）：练习日快照按条数裁剪不会改写已出成绩或返还考核次数。
+  const summary = repository.simulationSummary(userKey);
+  const examRuns = summary.examAttempts;
+  const simulation = Math.min(100, Math.max(0, summary.bestExamTotal));
   const { teaching: teachingWeight, simulation: simulationWeight } = settings.scoreWeights;
   // 没有证据的分量不计入：教学没有任何办结、仿真没有考核日时，按有效占比归一化。
   const effectiveTeachingWeight = evidencedModules.length ? teachingWeight : 0;
-  const effectiveSimulationWeight = examRuns.length ? simulationWeight : 0;
+  const effectiveSimulationWeight = examRuns > 0 ? simulationWeight : 0;
   const effectiveTotal = effectiveTeachingWeight + effectiveSimulationWeight;
   const overall = effectiveTotal
     ? round1((teaching * effectiveTeachingWeight + simulation * effectiveSimulationWeight) / effectiveTotal)
@@ -1256,8 +1385,8 @@ export function buildScores(
       simulationWeight,
       effectiveTeachingWeight,
       effectiveSimulationWeight,
-      simulationRuns: runs.length,
-      examRuns: examRuns.length,
+      simulationRuns: summary.runs,
+      examRuns,
       completion: teachingCompletion,
       ability: teachingAbility,
       knowledge: teachingKnowledge,
@@ -1496,7 +1625,7 @@ export async function trainingRoutes(
   repository.load();
   await identity.load();
 
-  app.get("/api/training/catalog", async (request) => buildCatalog(repository, userKeyOf(request), request.user));
+  app.get("/api/training/catalog", async (request) => buildCatalog(repository, userKeyOf(request), request.user, identity));
 
   app.get("/api/training/projects/:projectId/spec", async (request, reply) => {
     const { projectId } = request.params as { projectId: string };
@@ -1509,7 +1638,7 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, id);
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, id);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, id);
     if (!guardAccess(reply, access)) return;
     const requestedCase = query.case ? parseCaseNo(query.case) : access.caseNo;
     // 未开放套次不拦读：回落到教学案例并带上原请求的套次，前端据此提示，历史记录照常可看。
@@ -1526,16 +1655,10 @@ export async function trainingRoutes(
     const form = node?.form ?? {};
     // 返回给前端的表单剔除授权密码，授权密码只存在服务端节点记录里。
     const clientForm = stripAuthSecrets(form);
-    // 右侧「案例情景」展示同一案例下所有节点的资料，学生按本节点需要从中查找；
-    // 客户签名仍按当前节点资料判定，避免多客户项目里认错签署人。
+    // 右侧「案例情景」按原型口径输出固定资料卡（客户档案 / 账户与业务要素 / 凭证·柜员与授权 / 本笔记账数据），
+    // 不按字段来源分类、不跨节点合并；客户签名仍按当前节点资料判定，避免多客户项目里认错签署人。
     const nodeMaterials: TrainingMaterialGroup[] = materialsOf(moduleKey, id, nodeIndex, rt, form, caseNo);
-    const materials: TrainingMaterialGroup[] = caseMaterialsOf(
-      moduleKey,
-      id,
-      rt,
-      (record?.nodes ?? []).map((item) => item?.form ?? {}),
-      caseNo,
-    );
+    const materials: TrainingMaterialGroup[] = caseCardsOf(moduleKey, id, rt, caseNo);
     spec.skills = nodeSkillsOf(moduleKey, id, nodeIndex, caseNo, project.name, rt, form);
     // 字段填写要点里也会夹带本案答案（如「本案为 000000008」）：学生端按句删除，删光则不给提示。
     if (access.gated) {
@@ -1663,7 +1786,7 @@ export async function trainingRoutes(
           nextNodeIndex,
         };
       }),
-      caseWeights: effectiveCaseWeights(access.settings.modules[moduleKey].caseWeights, access.settings.openCases),
+      caseWeights: effectiveCaseWeights(access.settings.modules[moduleKey].caseWeights, access.openCases),
       handoffMode: access.settings.handoffMode,
       materialCopyAllowed: access.settings.allowMaterialCopy,
       currentRole: currentRoleOf(repository, userKey),
@@ -1681,7 +1804,7 @@ export async function trainingRoutes(
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
     if (nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
@@ -1746,6 +1869,15 @@ export async function trainingRoutes(
       // 空表单不消耗节点作答次数：误点提交不应压低有效得分（effectiveScore），
       // 也不应把教师端的「提交次数」刷大；字段级系数本来就按「是否填写」保护，节点级保持同一口径。
       const spec = publicSpec(moduleKey, projectId, nodeIndex, caseNo);
+      // 办结门槛：字段全对，且随堂检验已提交并达正确率（考试案例只要求已提交）。
+      const fieldsOk = evaluation.fields.every((field) => field.ok);
+      const gate = quizGateOf(node.quiz, quizQuestions.length, caseNo);
+      const done = fieldsOk && gate.passed;
+      pendingQuiz = fieldsOk && !gate.passed;
+      // 幂等：同一份表单内容、且提示 / 随堂检验 / 运行期数据与上次判分时相比没有变化，说明这是
+      // 双击、网络重试或并发双击带来的重复提交——只回执当前结果，不再累作答次数、不重写判分明细、
+      // 不追加提交证据与审计。换了内容（哪怕只改一个字段）或用了提示、交了检验，都照常重新判分。
+      if (isRepeatedSubmit(node, effectiveForm, evaluation, done)) return;
       const filled = (spec?.fields ?? []).some((field) => {
         const raw = String(form[field.key] ?? "").trim();
         return field.type === "amtCells" ? /[0-9]/.test(raw) : raw.length > 0;
@@ -1766,11 +1898,6 @@ export async function trainingRoutes(
         };
       }
       node.form = effectiveForm;
-      // 办结门槛：字段全对，且随堂检验已提交并达正确率（考试案例只要求已提交）。
-      const fieldsOk = evaluation.fields.every((field) => field.ok);
-      const gate = quizGateOf(node.quiz, quizQuestions.length, caseNo);
-      const done = fieldsOk && gate.passed;
-      pendingQuiz = fieldsOk && !gate.passed;
       node.score = evaluation.nodeScore;
       node.done = done;
       if (node.done) runCompletion(moduleKey, projectId, nodeIndex, record.rt, node.form, caseNo);
@@ -1864,7 +1991,7 @@ export async function trainingRoutes(
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
     if (nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
@@ -1943,7 +2070,7 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
@@ -2067,24 +2194,33 @@ export async function trainingRoutes(
     if (!project) return reply.code(404).send({ message: "实训项目不存在" });
     if (input.nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
 
-    const access = resolveAccess(repository, request.user, input.module, input.projectId);
+    const access = resolveAccess(repository, identity, request.user, input.module, input.projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, input.caseNo ?? access.caseNo);
     if (!guardCaseOpen(reply, access, caseNo)) return;
     if (caseNo === 3) return reply.code(403).send({ message: "考试案例不提供字段提示" });
+    const userKey = userKeyOf(request);
+    // 提示与提交共用流程门禁：只能给「当前办理中」的节点用。锁定节点不允许提前套取提示
+    // （提示会让该字段按 0.4 系数计分，套到未来节点等于给学生埋雷），已办结节点也不能再改写提示记录。
+    if (!guardNodeFlow(reply, repository, userKey, project, input.module, input.projectId, caseNo, input.nodeIndex)) return;
+    if (readProject(repository, userKey, input.module, input.projectId, caseNo)?.nodes[input.nodeIndex]?.done) {
+      return reply.code(409).send({ message: "该节点已办结，无需再使用提示" });
+    }
     // 只接受本节点真实存在的字段：提示使用次数会进教师端统计，不能被任意 key 写脏。
     const spec = publicSpec(input.module, input.projectId, input.nodeIndex, caseNo);
     if (!spec?.fields.some((field) => field.key === input.fieldKey)) {
       return reply.code(400).send({ message: "该节点没有这个字段" });
     }
 
-    const userKey = userKeyOf(request);
     let hints: string[] = [];
     repository.transaction(() => {
       const record = ensureProject(repository, userKey, input.module, input.projectId, caseNo, writeClassId(request));
       if (!record) return;
       const node = record.nodes[input.nodeIndex];
+      hints = Object.keys(node.hints);
+      // 同一字段重复请求只回执既有提示：不重复写库、不重复记审计。
+      if (node.hints[input.fieldKey]) return;
       node.hints[input.fieldKey] = true;
       record.updatedAt = new Date().toISOString();
       hints = Object.keys(node.hints);
@@ -2113,7 +2249,7 @@ export async function trainingRoutes(
       return reply.code(400).send({ message: "节点序号超出范围" });
     }
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, parsed.data.caseNo ?? access.caseNo);
@@ -2165,7 +2301,7 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
@@ -2292,7 +2428,7 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, parsed.data.caseNo ?? access.caseNo);
@@ -2363,7 +2499,7 @@ export async function trainingRoutes(
     const project = findProject(moduleKey, projectId);
     if (!project || nodeIndex >= project.nodes.length) return reply.code(404).send({ message: "实训节点不存在" });
 
-    const access = resolveAccess(repository, request.user, moduleKey, projectId);
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
@@ -2442,7 +2578,7 @@ export async function trainingRoutes(
     const ownerClassId = Number.isFinite(ownerClass) ? ownerClass : undefined;
     const access = proxy
       ? accessOf(settingsForClass(repository, ownerClassId), request.user, moduleKey, projectId, true)
-      : resolveAccess(repository, request.user, moduleKey, projectId);
+      : resolveAccess(repository, identity, request.user, moduleKey, projectId);
     if (!guardOperable(reply, access)) return;
     if (proxy) {
       if (ownerClassId !== undefined && repository.classroom(ownerClassId)?.frozen) {
@@ -2550,9 +2686,19 @@ export async function trainingRoutes(
     return { handoff: decided };
   });
 
-  app.get("/api/training/progress", async (request) => buildScores(repository, userKeyOf(request), request.user));
+  app.get("/api/training/progress", async (request) => {
+    const scope = actsAsClassStudent(request.user)
+      ? undefined
+      : previewScope(repository, identity, request.user);
+    return buildScores(repository, userKeyOf(request), request.user, scope?.classId, scope?.openCases);
+  });
 
-  app.get("/api/training/scores", async (request) => buildScores(repository, userKeyOf(request), request.user));
+  app.get("/api/training/scores", async (request) => {
+    const scope = actsAsClassStudent(request.user)
+      ? undefined
+      : previewScope(repository, identity, request.user);
+    return buildScores(repository, userKeyOf(request), request.user, scope?.classId, scope?.openCases);
+  });
 
   /** 学生端：本人在本班的总评名次与班级人数（同分并列；还没有任何成绩证据的学生不参与排名）。 */
   app.get("/api/training/rank", async (request) => buildTrainingRank(repository, request, identity));
@@ -2808,7 +2954,12 @@ export async function trainingRoutes(
     if (!classRecord) return reply.code(404).send({ message: "班级不存在" });
 
     repository.transaction(() => {
-      repository.saveClassSettings(classId, { ...settings, updatedAt: new Date().toISOString() });
+      repository.saveClassSettings(classId, {
+        ...settings,
+        // 只有教师显式选择「单人换岗」时才打标记：后续读取据此保留 switch，其余模式不带该字段。
+        ...(settings.handoffMode === "switch" ? { handoffModeExplicit: true } : {}),
+        updatedAt: new Date().toISOString(),
+      });
       appendAudit(repository, {
         actorId: request.user?.id ?? "",
         actorName: request.user?.name ?? "教师",
@@ -3058,7 +3209,8 @@ export async function trainingRoutes(
       return true;
     });
     // 服务端分页：页码越界时停在最后一页，前端不用再处理空页。
-    const pageSize = Math.min(positiveInt(query.pageSize) ?? 10, AUDIT_LOG_LIMIT);
+    // 单页上限：防止一次拉取过大拖慢响应；数据本身不再按条数裁剪。
+    const pageSize = Math.min(positiveInt(query.pageSize) ?? 10, 5000);
     const total = filtered.length;
     const page = Math.min(positiveInt(query.page) ?? 1, Math.max(1, Math.ceil(total / pageSize)));
     const items = filtered.slice((page - 1) * pageSize, page * pageSize);

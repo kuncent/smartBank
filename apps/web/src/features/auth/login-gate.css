@@ -121,6 +121,8 @@
   opacity: 0;
   transform: translateY(calc(-50% + 14px)) scale(0.985);
   pointer-events: none;
+  /* 淡出期间镜头正在起飞：背景模糊要每帧对着变化的 3D 画面重算，直接关掉（卡片底色本身近乎不透明，看不出差别）。 */
+  backdrop-filter: none;
 }
 
 .gate-eyebrow {

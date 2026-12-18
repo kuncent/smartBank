@@ -1344,7 +1344,6 @@
 }
 
 .cp-hintbtn:focus-visible,
-.cp-tblink:focus-visible,
 .cp-reject-jump:focus-visible,
 .cp-more:focus-visible {
   outline: 3px solid rgba(79, 163, 224, 0.45);
@@ -2334,37 +2333,19 @@
   word-break: normal;
 }
 
-/* 与单据字段同名的要素：可一键定位到单据上对应的格子。 */
-.cp-tb tr.is-link th {
-  box-shadow: inset 3px 0 0 var(--accent);
-  color: var(--brand);
+/* 「变更」徽标：原型对含「原值 → 变更后」的要素在取值后贴一枚小标 */
+.cp-chg {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff3d6;
+  color: #a35b00;
+  font-size: 11px;
   font-weight: 600;
-}
-
-.cp-tb tr.is-link td {
-  background: #f4f9fd;
-}
-
-.cp-tblink {
-  display: flex;
-  align-items: flex-start;
-  width: 100%;
-  /* 点击区不小于 32px：紧凑视口下按文字高度只有二十出头，定位按钮会很难点中。 */
-  min-height: 32px;
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  color: var(--brand);
-  font: inherit;
-  font-weight: 600;
-  line-height: 1.55;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.cp-tblink:hover {
-  text-decoration: underline;
+  line-height: 17px;
+  white-space: nowrap;
+  vertical-align: 1px;
 }
 
 .cp-casenote {

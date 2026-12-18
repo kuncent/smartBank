@@ -90,7 +90,14 @@ export async function createApp(dependencies: AppDependencies = {}): Promise<Fas
       });
       return reply.code(401).send({ message: "账号已失效，请重新登录" });
     }
-    request.user = toUser(account);
+    const user = toUser(account);
+    // 未分班学生（智云没返回有效班级，classId 为 0 或缺失）不得进入教学数据：
+    // 否则会按默认模板放行全部课程、成绩挂在 0 班，任何教师端都看不到（数据孤儿、也绕开了班级限制）。
+    // 登录态接口仍放行，便于前端展示提示并支持退出重新登录。
+    if (user.role === "student" && !(Number(user.classId) > 0) && !request.url.startsWith("/api/auth/")) {
+      return reply.code(403).send({ message: "账号尚未分配班级，请联系指导教师或管理员", code: "unassigned-class" });
+    }
+    request.user = user;
     // 滑动续期：只在剩余有效期不足一半时才写盘，失败不影响本次请求。
     void sessions.touch(token, SESSION_TTL_MS).catch((error) => {
       request.log.warn({ err: error }, "会话续期失败");

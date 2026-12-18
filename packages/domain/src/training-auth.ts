@@ -133,8 +133,9 @@ export function authRequirementOf(input: {
 }): TrainingAuthRequirement {
   const { moduleKey, nodeName, form, fields } = input;
   const amount = amountOf(form, fields);
-  // 单据本身设了授权栏：这笔业务按制度就必须换人授权，与金额无关（如柜员签到授权）。
-  if (fields.some((field) => /(^|\.)authUser$/i.test(field.key))) {
+  // 单据本身设了授权栏：这笔业务按制度就必须换人授权，与金额无关（如柜员签到授权、客户信息建立授权）。
+  // authTeller 是部分单据对授权柜员栏的命名（国际结算「客户信息建立授权」），与 authUser 同口径。
+  if (fields.some((field) => /(^|\.)(authUser|authTeller|authPwd)$/i.test(field.key))) {
     return {
       required: true,
       level: "supervisor",

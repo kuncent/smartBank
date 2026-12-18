@@ -32,6 +32,7 @@ import {
   TeacherToasts,
   useTeacherToasts,
 } from "./teacher-shared";
+import { reconcileSavedSettings, stableStringify } from "./settings-sync";
 import "./training-plan.css";
 
 interface TeacherClassInfo {
@@ -73,12 +74,12 @@ interface LogsPayload {
   pageSize: number;
   /** 当前范围内的全部动作类型：筛选下拉的候选，不随分页与筛选变化。 */
   actions: string[];
-  /** 服务端保留上限与是否已裁剪过更早的记录。 */
+  /** 兼容旧接口的保留口径字段：审计日志已全量保留，trimmed 恒为 false。 */
   limit?: number;
   trimmed?: boolean;
 }
 
-/** 导出日志一次取全部：服务端保留上限就是 5000 条，不会再有更多的记录。 */
+/** 导出日志单次拉取上限：服务端不再裁剪历史日志，一次最多取 5000 条。 */
 const LOG_EXPORT_PAGE_SIZE = 5000;
 
 const moduleKeys: TrainingModuleKey[] = ["counter", "pay", "credit", "itl"];
@@ -151,19 +152,6 @@ function cloneSettings(settings: TrainingSettings): TrainingSettings {
   return JSON.parse(JSON.stringify(settings)) as TrainingSettings;
 }
 
-/** 键序无关的深比较：判断某个班级的本地设置是否真的偏离了服务端快照。 */
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
 /** 逐叶子比较两份设置：返回不同的叶子数量，用作「未保存改动」的计数。 */
 function diffCount(left: unknown, right: unknown): number {
   if (stableStringify(left) === stableStringify(right)) return 0;
@@ -198,6 +186,16 @@ function invalidReasons(settings: TrainingSettings | undefined): string[] {
   if (moduleTotal !== 100) reasons.push(`四模块课程权重合计 ${moduleTotal}%（须为 100%）`);
   const scoreTotal = settings.scoreWeights.teaching + settings.scoreWeights.simulation;
   if (scoreTotal !== 100) reasons.push(`教学与仿真占比合计 ${scoreTotal}%（须为 100%）`);
+  // 项目锁定的套次必须已对班级开放：锁在未开放套次上既读不到（会回落教学案例）也写不进，
+  // 旧的此类配置还会把未开放案例的内容下发出去；服务端保存时同样会拒绝。
+  const openCases = settings.openCases ?? [];
+  for (const key of moduleKeys) {
+    for (const [projectId, project] of Object.entries(settings.modules[key].projects)) {
+      if (project.caseNo !== undefined && !openCases.includes(project.caseNo)) {
+        reasons.push(`${moduleNames[key]} 项目 ${projectId} 锁定了第 ${project.caseNo} 套，但该套次尚未开放`);
+      }
+    }
+  }
   return reasons;
 }
 
@@ -425,21 +423,31 @@ export function TeacherTrainingPlanPage() {
         payload.classIds.map(async (classId) => {
           const settings = payload.settings[classId];
           if (!settings) throw new Error("缺少该班级的设置");
-          await apiRequest<ClassSettingsPayload>("/api/teacher/training/settings", {
+          const response = await apiRequest<ClassSettingsPayload>("/api/teacher/training/settings", {
             method: "PUT",
             body: JSON.stringify({ classId, settings }),
           });
-          return classId;
+          return { classId, settings: response.settings };
         }),
       );
-      const failed = results.flatMap((result, index) =>
-        result.status === "rejected"
-          ? [{ classId: payload.classIds[index], reason: describeApiError(result.reason, "保存失败") }]
-          : [],
-      );
-      return { failed };
+      const failed: Array<{ classId: number; reason: string }> = [];
+      const saved: Record<number, TrainingSettings> = {};
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") saved[result.value.classId] = result.value.settings;
+        else failed.push({ classId: payload.classIds[index], reason: describeApiError(result.reason, "保存失败") });
+      });
+      return { failed, saved };
     },
-    onSuccess: ({ failed }, payload) => {
+    onSuccess: ({ failed, saved }, payload) => {
+      // 回写服务端实际保存的设置（新的 updatedAt / 归一化字段 / handoffModeExplicit）：
+      // 本地与服务端快照对齐后才会清掉「未保存改动」，否则自动保存会反复重发形成循环。
+      if (Object.keys(saved).length) {
+        serverSnapshots.current = { ...serverSnapshots.current, ...saved };
+        setLocalSettings((current) => reconcileSavedSettings(current, payload.settings, saved));
+        queryClient.setQueriesData<Record<number, TrainingSettings>>({ queryKey: ["tp-settings"] }, (old) =>
+          old ? { ...old, ...saved } : old,
+        );
+      }
       if (failed.length) {
         const text = `保存失败：${failed
           .map((item) => `${classNameOf(item.classId)}（${item.reason}）`)
@@ -502,11 +510,12 @@ export function TeacherTrainingPlanPage() {
   useEffect(() => {
     // 自动保存前先过校验：权重合计不为 100% 时服务端会返回 400，不能把非法设置写出去。
     // 保存失败后不再自动重试，避免同一个错误被反复提交；修正后或手动点「保存并发布」再发。
-    if (!dirtyValid || saveError) return;
+    // 保存进行中不叠发第二次：请求回来并完成本地对账后再判断是否还有新改动。
+    if (!dirtyValid || saveError || saveMutation.isPending) return;
     const timer = window.setTimeout(saveNow, 700);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localSettings, dirtyClassIds, dirtyValid, saveError]);
+  }, [localSettings, dirtyClassIds, dirtyValid, saveError, saveMutation.isPending]);
 
   /** 「保存并发布」不可点的理由：空串表示可点；顶部按钮的 title 与读屏描述共用这段文案。 */
   const saveBlockedReason = saveMutation.isPending
@@ -727,9 +736,9 @@ export function TeacherTrainingPlanPage() {
     });
   };
 
-  const handoffMode = localSettings[selectedClassIds[0]]?.handoffMode ?? "switch";
+  const handoffMode = localSettings[selectedClassIds[0]]?.handoffMode ?? "teacher";
   const handoffMixed = !selectedClassIds.every(
-    (classId) => (localSettings[classId]?.handoffMode ?? "switch") === handoffMode,
+    (classId) => (localSettings[classId]?.handoffMode ?? "teacher") === handoffMode,
   );
   const allowMaterialCopy = localSettings[selectedClassIds[0]]?.allowMaterialCopy ?? true;
   const materialCopyMixed = !selectedClassIds.every(

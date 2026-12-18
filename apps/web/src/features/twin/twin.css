@@ -52,6 +52,12 @@
   display: none;
 }
 
+/* 入店运镜期间同样关掉：混合模式会逼着整页先画进一张离屏层再合成，
+   镜头移动的每一帧都要多做一遍整屏合成，是这七秒里最容易被忽略的掉帧来源。 */
+.twin-page.is-flying .twin-grain {
+  display: none;
+}
+
 .twin-vignette {
   position: absolute;
   inset: 0;

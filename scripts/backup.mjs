@@ -4,7 +4,7 @@
  * 用法：node scripts/backup.mjs [目标目录]
  * 默认备份到仓库根目录 backups/smartbank-<时间戳>/；可用 SIMULATION_DATA_DIR / BACKUP_DIR 覆盖。
  */
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -34,12 +34,21 @@ if (existsSync(dbPath)) {
   }
   files.push("training.db");
 }
-for (const name of ["identity-state.json", "sessions.json"]) {
+// sessions.json 不纳入备份：里面是登录会话令牌（敏感凭据且可随时重新登录），
+// 备份文件常被复制到 U 盘、网盘或共享目录，带出去等于扩散全部在用会话。
+for (const name of ["identity-state.json"]) {
   const source = resolve(dataDir, name);
   if (existsSync(source)) {
     cpSync(source, resolve(target, name));
     files.push(name);
   }
+}
+// 备份目录继承数据目录的权限习惯：尽量只给当前账号读写（Windows 上忽略失败）。
+try {
+  chmodSync(target, 0o700);
+  for (const file of files) chmodSync(resolve(target, file), 0o600);
+} catch {
+  /* 文件系统不支持 POSIX 权限时跳过 */
 }
 writeFileSync(
   resolve(target, "manifest.json"),
