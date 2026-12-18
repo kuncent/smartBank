@@ -756,9 +756,9 @@ export function TeacherTrainingPlanPage() {
     });
   };
 
-  const handoffMode = localSettings[selectedClassIds[0]]?.handoffMode ?? "teacher";
+  const handoffMode = localSettings[selectedClassIds[0]]?.handoffMode ?? "switch";
   const handoffMixed = !selectedClassIds.every(
-    (classId) => (localSettings[classId]?.handoffMode ?? "teacher") === handoffMode,
+    (classId) => (localSettings[classId]?.handoffMode ?? "switch") === handoffMode,
   );
   const allowMaterialCopy = localSettings[selectedClassIds[0]]?.allowMaterialCopy ?? true;
   const materialCopyMixed = !selectedClassIds.every(

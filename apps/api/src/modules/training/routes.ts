@@ -194,13 +194,11 @@ function normalizeSettings(raw: unknown): TrainingSettings {
     teachingWeight >= 0 && simulationWeight >= 0 && teachingWeight + simulationWeight === 100
       ? { teaching: teachingWeight, simulation: simulationWeight }
       : defaults.scoreWeights;
-  // 岗位接力默认值：旧版默认 switch（单人换岗，学生可自批接手）。只有携带
-  // handoffModeExplicit 标记的 switch 才是教师显式选择；历史数据里的 self / switch
-  // 都是旧默认值，统一收敛为 teacher，避免升级后默认态仍可自批接力单。
+  // 岗位接力默认 switch（学生换岗后自行确认接手，单人可独立完成全流程）。
+  // 历史数据里的 self 视为 switch；teacher / peer 只在教师显式选择后才出现，原样保留。
+  // 旧版曾把「无 explicit 标记的 switch」收敛回 teacher，默认改成 switch 后该收敛会与默认值冲突，已移除。
   const rawHandoffMode = source.handoffMode as unknown;
-  const legacySelfMode = rawHandoffMode === "switch" || rawHandoffMode === "self";
-  const handoffMode: TrainingHandoffMode =
-    legacySelfMode && source.handoffModeExplicit !== true ? "teacher" : normalizeHandoffMode(rawHandoffMode === "self" ? "switch" : rawHandoffMode);
+  const handoffMode: TrainingHandoffMode = normalizeHandoffMode(rawHandoffMode === "self" ? "switch" : rawHandoffMode);
   return {
     modules,
     moduleWeights,
@@ -217,7 +215,17 @@ function normalizeSettings(raw: unknown): TrainingSettings {
 
 function normalizeHandoffMode(value: unknown): TrainingHandoffMode {
   if (value === "switch" || value === "self") return "switch";
-  return value === "peer" || value === "teacher" ? value : "teacher";
+  return value === "peer" || value === "teacher" ? value : "switch";
+}
+
+/**
+ * 非「单人换岗」模式下学生无法自行接手接力单时的可执行指引：
+ * 说明由谁确认、以及教师侧怎么解除（改接力模式），避免学生只看到一句 403 不知该找谁。
+ */
+function handoffBlockedHint(mode: TrainingHandoffMode) {
+  return mode === "peer"
+    ? "本班为「同学接力」模式：请等待同班同学确认接手本节点。"
+    : "本班为「教师审批」模式：接力单须由教师确认接手，学生不能自行接手；如需独立完成，可由教师把岗位接力模式改为「单人换岗」。";
 }
 
 function settingsForClass(repository: TrainingRepository, classId?: number): TrainingSettings {
@@ -469,6 +477,7 @@ function guardNodeFlow(
   projectId: number,
   caseNo: number,
   nodeIndex: number,
+  handoffMode: TrainingHandoffMode = "switch",
 ) {
   const record = readProject(repository, userKey, moduleKey, projectId, caseNo);
   if (record?.nodes[nodeIndex]?.done) return true;
@@ -480,9 +489,16 @@ function guardNodeFlow(
   const requirement = handoffRequirementOf(roles, nodeIndex);
   const currentHandoff = handoffOf(repository, userKey, moduleKey, projectId, caseNo, nodeIndex);
   if (requirement.required && currentHandoff?.status !== "approved") {
+    // 学生卡住时给出可执行的下一步：不同接力模式下由谁确认、怎么解除。
+    const nextStep =
+      handoffMode === "switch"
+        ? `本班为「单人换岗」：请先切换到「${requirement.toRole}」岗位即可自行接手本节点。`
+        : handoffBlockedHint(handoffMode);
     reply.code(403).send({
-      message: `本节点须由「${requirement.toRole}」岗位接力确认后才能办理`,
+      message: `本节点须由「${requirement.toRole}」岗位接力确认后才能办理。${nextStep}`,
       handoff: currentHandoff ?? null,
+      handoffMode,
+      code: "handoff-required",
     });
     return false;
   }
@@ -1768,7 +1784,7 @@ export async function trainingRoutes(
 
     const userKey = userKeyOf(request);
     const roles = nodeRolesOf(moduleKey, projectId, caseNo);
-    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex, access.settings.handoffMode)) return;
     // 已办结的节点不接收重复提交：一次提交即定分办结，后续不再提供重置或重做。
     if (readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.done) {
       return reply.code(409).send({ message: "该节点已办结，不可重复提交" });
@@ -1996,7 +2012,7 @@ export async function trainingRoutes(
     const caseNo = studentCaseOf(access, requestedCase);
     if (!guardCaseOpen(reply, access, caseNo)) return;
     const userKey = userKeyOf(request);
-    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex, access.settings.handoffMode)) return;
     if (readProject(repository, userKey, moduleKey, projectId, caseNo)?.nodes[nodeIndex]?.done) {
       return reply.code(409).send({ message: "该节点已办结，无需授权" });
     }
@@ -2077,7 +2093,7 @@ export async function trainingRoutes(
     if (caseNo === 3) return reply.code(403).send({ message: REUSE_EXAM_NOTICE, code: "reuse-exam-forbidden" });
     const userKey = userKeyOf(request);
     const roles = nodeRolesOf(moduleKey, projectId, caseNo);
-    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex)) return;
+    if (!guardNodeFlow(reply, repository, userKey, project, moduleKey, projectId, caseNo, nodeIndex, access.settings.handoffMode)) return;
 
     // 沿用与 submit 共用授权闸门：须授权的节点缺授权或授权签名失效时不得沿用。
     const authBlock = reuseAuthBlockOf(repository, userKey, moduleKey, projectId, nodeIndex, caseNo);
@@ -2204,7 +2220,7 @@ export async function trainingRoutes(
     const userKey = userKeyOf(request);
     // 提示与提交共用流程门禁：只能给「当前办理中」的节点用。锁定节点不允许提前套取提示
     // （提示会让该字段按 0.4 系数计分，套到未来节点等于给学生埋雷），已办结节点也不能再改写提示记录。
-    if (!guardNodeFlow(reply, repository, userKey, project, input.module, input.projectId, caseNo, input.nodeIndex)) return;
+    if (!guardNodeFlow(reply, repository, userKey, project, input.module, input.projectId, caseNo, input.nodeIndex, access.settings.handoffMode)) return;
     if (readProject(repository, userKey, input.module, input.projectId, caseNo)?.nodes[input.nodeIndex]?.done) {
       return reply.code(409).send({ message: "该节点已办结，无需再使用提示" });
     }
@@ -2286,7 +2302,11 @@ export async function trainingRoutes(
     // 只有切到本节点岗位时才算接手接力单。
     const needsHandoff = requirement.required && existing?.status === "pending" && role === nodeRole;
     if (needsHandoff && !isTeacher && access.settings.handoffMode !== "switch") {
-      return reply.code(403).send({ message: "本班要求由其他岗位角色接力确认，请等待同学或教师处理" });
+      return reply.code(403).send({
+        message: handoffBlockedHint(access.settings.handoffMode),
+        code: "handoff-mode-blocked",
+        handoffMode: access.settings.handoffMode,
+      });
     }
 
     let handoff: TrainingHandoff | null = null;
@@ -2398,7 +2418,11 @@ export async function trainingRoutes(
     if (owner === actorKey) {
       // 单人换岗：学生本人切换到目标岗位后确认接手，全流程可独自完成。
       if (!isTeacher && access.settings.handoffMode !== "switch") {
-        return reply.code(403).send({ message: "本班要求由其他岗位角色接力确认，请等待同学或教师处理" });
+        return reply.code(403).send({
+          message: handoffBlockedHint(access.settings.handoffMode),
+          code: "handoff-mode-blocked",
+          handoffMode: access.settings.handoffMode,
+        });
       }
     } else if (!isTeacher) {
       const peerClass = Number(request.user?.classId);

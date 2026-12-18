@@ -181,13 +181,15 @@ export interface TrainingSettings {
   effectiveScoreMode: TrainingEffectiveScoreMode;
   /**
    * 岗位接力模式：
-   * teacher=仅教师/管理员审批（默认，避免学生自己批准自己的接力单）；
-   * peer=同班同学接力；switch=学生本人换岗后确认接手（单人即可完成全流程，需教师显式选择）。
+   * switch=学生本人换岗后确认接手（默认，单人即可独立完成全流程）；
+   * peer=同班同学接力；
+   * teacher=仅教师/管理员审批（避免学生自己批准自己的接力单）。
    */
   handoffMode: TrainingHandoffMode;
   /**
-   * 仅服务端写入的内部标记：表示教师显式选择过「单人换岗(switch)」。
-   * 历史数据里缺少该标记的 switch 视为旧默认值，读取时收敛为 teacher，防止默认态自批接力单。
+   * 仅服务端写入的内部标记：教师显式保存过该模式。
+   * 目前仅作留痕，不再影响读取——旧版曾用它在读取时把历史 switch 收敛回 teacher；
+   * 默认已改为单 switch，收敛逻辑会与默认值自相矛盾，故已移除。
    */
   handoffModeExplicit?: boolean;
   /** 是否允许学生复制右侧案例资料（客户资料、凭证要素等）。 */
@@ -240,7 +242,7 @@ export function createTrainingSettings(): TrainingSettings {
     moduleWeights: { counter: 25, pay: 25, credit: 25, itl: 25 },
     scoreWeights: { teaching: 70, simulation: 30 },
     effectiveScoreMode: "first",
-    handoffMode: "teacher",
+    handoffMode: "switch",
     allowMaterialCopy: true,
     openCases: [1],
     updatedAt: new Date().toISOString(),

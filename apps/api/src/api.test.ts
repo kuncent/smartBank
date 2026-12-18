@@ -1410,11 +1410,23 @@ describe("evidence and classroom control", () => {
 });
 
 describe("training role handoff", () => {
-  it("requires the student to switch to the node role before submitting and defaults to teacher-approved handoff", async () => {
+  it("requires the student to switch to the node role before submitting and blocks self-approval in teacher mode", async () => {
     const student = await login("student");
     const teacher = await login("teacher");
     const headers = authorization(student.token);
     const teacherHeaders = authorization(teacher.token);
+
+    // 默认已改为「单人换岗」；本用例验证「教师审批」模式下学生不能自己接手，先把班级显式设为 teacher。
+    const currentSettings = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
+    const classSettings = (currentSettings.json() as { settings: Record<string, unknown> }).settings;
+    classSettings.handoffMode = "teacher";
+    const setTeacherMode = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings: classSettings },
+    });
+    expect(setTeacherMode.statusCode, setTeacherMode.body).toBe(200);
 
     const firstSpec = await app.inject({
       method: "GET",
@@ -1484,7 +1496,7 @@ describe("training role handoff", () => {
       headers,
     });
     const body = spec.json() as TrainingProjectSpec;
-    // 默认改为教师审批：不再允许学生换岗即自批。
+    // 教师审批模式：不再允许学生换岗即自批。
     expect(body.handoffMode).toBe("teacher");
     expect(body.nodes[3].gate).toBe("handoff");
     expect(body.nodes[3].role).toContain("审核");
@@ -1499,7 +1511,7 @@ describe("training role handoff", () => {
     });
     expect(blocked.statusCode).toBe(403);
 
-    // 默认（教师审批）模式下学生不能自己确认接手：切到目标岗位被拒，接力单仍待确认。
+    // 教师审批模式下学生不能自己确认接手：切到目标岗位被拒，并给出可执行的指引，接力单仍待确认。
     const selfSwitch = await app.inject({
       method: "POST",
       url: "/api/training/role",
@@ -1507,7 +1519,7 @@ describe("training role handoff", () => {
       payload: { module: "credit", projectId: 1, nodeIndex: 3, caseNo: 1, role: body.nodes[3].role },
     });
     expect(selfSwitch.statusCode).toBe(403);
-    expect(selfSwitch.json()).toMatchObject({ message: expect.stringContaining("接力确认") });
+    expect(selfSwitch.json()).toMatchObject({ message: expect.stringContaining("教师审批") });
 
     const selfApprove = await app.inject({
       method: "POST",
@@ -1553,7 +1565,7 @@ describe("training role handoff", () => {
     expect(secondDone).toBe(true);
   });
 
-  it("keeps self-approval available only when the class explicitly selects switch mode", async () => {
+  it("defaults to switch mode and keeps each mode after a teacher round-trip", async () => {
     const teacher = await login("teacher");
     const student = await login("student");
     const teacherHeaders = authorization(teacher.token);
@@ -1561,7 +1573,20 @@ describe("training role handoff", () => {
 
     const current = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
     const settings = (current.json() as { settings: Record<string, unknown> }).settings;
-    expect(settings.handoffMode).toBe("teacher");
+    // 默认即单人换岗：学生换岗后自行确认接手，单人可独立完成全流程。
+    expect(settings.handoffMode).toBe("switch");
+
+    // 教师显式改成 teacher 再改回 switch，回读都如实保留（不再被旧收敛逻辑改回 teacher）。
+    settings.handoffMode = "teacher";
+    const toTeacher = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/settings",
+      headers: teacherHeaders,
+      payload: { classId: 101, settings },
+    });
+    expect(toTeacher.statusCode, toTeacher.body).toBe(200);
+    expect((toTeacher.json() as { settings: { handoffMode: string } }).settings.handoffMode).toBe("teacher");
+
     settings.handoffMode = "switch";
     const saved = await app.inject({
       method: "PUT",
@@ -1572,7 +1597,7 @@ describe("training role handoff", () => {
     expect(saved.statusCode).toBe(200);
     expect((saved.json() as { settings: { handoffMode: string } }).settings.handoffMode).toBe("switch");
 
-    // 重新读取仍保留显式选择的 switch（不会被归一化回 teacher）。
+    // 重新读取仍保留 switch（不会被归一化回 teacher）。
     const reread = await app.inject({ method: "GET", url: "/api/teacher/training/settings?classId=101", headers: teacherHeaders });
     expect((reread.json() as { settings: { handoffMode: string } }).settings.handoffMode).toBe("switch");
 

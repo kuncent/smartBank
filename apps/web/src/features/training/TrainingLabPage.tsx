@@ -718,10 +718,10 @@ const NodeCard = memo(function NodeCard({
           <p>
             上一节点由「{handoff?.fromRole || "上一岗位"}」办结，本节点须由「{handoffRole}」接手办理。
             {spec.handoffMode === "switch"
-              ? "本班为单人接力：接力单发起后，以该岗位身份确认接手即可继续，全流程可独自完成。"
+              ? "本班为单人换岗：接力单发起后，以该岗位身份确认接手即可继续，全流程可独自完成。"
               : spec.handoffMode === "peer"
-                ? "本班要求由同班同学或教师确认接手。"
-                : "本班要求由教师确认接手。"}
+                ? "本班为同学接力：须由同班同学确认接手；教师也可把接力模式改为「单人换岗」。"
+                : "本班为教师审批：须由教师确认接手；教师也可把接力模式改为「单人换岗」以便独立完成。"}
           </p>
           {spec.currentRole ? (
             <p className="cp-handoff-role">
@@ -747,7 +747,11 @@ const NodeCard = memo(function NodeCard({
               </div>
             ) : (
               <div className="cp-handoff-wait">
-                接力单已发起，等待「{handoffRole}」确认接手…
+                {spec.handoffMode === "teacher"
+                  ? "接力单已发起，等待教师确认接手…如长时间没有响应，请提醒教师在课堂控制中处理（或把接力模式改为「单人换岗」）。"
+                  : spec.handoffMode === "peer"
+                    ? "接力单已发起，等待同班同学确认接手…请提醒同学在本页确认。"
+                    : `接力单已发起，等待「${handoffRole}」确认接手…`}
                 <button className="v9-btn" onClick={onRefresh} disabled={handoffBusy}>
                   刷新状态
                 </button>
