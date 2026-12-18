@@ -184,7 +184,8 @@ export function TwinShowcasePage() {
   });
   // 成绩、接力单与课堂控制统一走首屏聚合缓存：与实训中心/实训页/成绩复盘同一份键，
   // 孪生大厅里的确认与结算也会同步失效这份缓存，不再出现两套缓存各说各话。
-  const overviewQuery = useTrainingOverview(authed, TRAINING_OVERVIEW_SYNC_MS);
+  // 入店运镜期间暂停轮询：5 秒一次的数据刷新会触发整页重渲染，镜头正在穿门时主线程被抢占就掉帧。
+  const overviewQuery = useTrainingOverview(authed && !departing, TRAINING_OVERVIEW_SYNC_MS);
   const scoresData = overviewQuery.data?.scores;
   const pendingHandoffs = overviewQuery.data?.handoffs.handoffs ?? [];
   const currentRole = overviewQuery.data?.handoffs.currentRole ?? "";

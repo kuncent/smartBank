@@ -114,7 +114,7 @@ export function BankLobbyTwin({
       <pointLight position={[7.5, 3.2, -4.5]} intensity={tier === "performance" ? 2.6 : 3.2} distance={14} color="#e8f2ff" />
       {/* 外壳与室内陈设分成两个 Suspense：室内模型还在加载时，大厅的地面、墙体与品牌墙不会跟着消失。 */}
       <Suspense fallback={null}>
-        <TwinShell tier={tier} theater={theater} />
+        <TwinShell tier={tier} theater={theater} flying={flying} />
       </Suspense>
       <Suspense fallback={null}>
         {interior ? (
@@ -228,7 +228,7 @@ function SceneWarmup({ tier, onWarmed }: { tier: QualityTier; onWarmed?: () => v
 }
 
 /** 大厅外壳：地面、墙体、天花、品牌墙与后期处理，登录页也要看到（全部是程序化几何体与少量贴图）。 */
-function TwinShell({ tier, theater }: { tier: QualityTier; theater?: TheaterState }) {
+function TwinShell({ tier, theater, flying = false }: { tier: QualityTier; theater?: TheaterState; flying?: boolean }) {
   const profile = qualityProfiles[tier];
 
   return (
@@ -237,7 +237,9 @@ function TwinShell({ tier, theater }: { tier: QualityTier; theater?: TheaterStat
       <Architecture tier={tier} theater={theater} />
 
       {profile.postprocessing ? (
-        profile.ssao ? (
+        // 入店运镜期间关掉 SSAO：它每帧要多跑一遍深度与法线通道，穿门那几秒正是填充率最吃紧的时候；
+        // 镜头在快速运动，AO 的细微变化看不出来，Bloom 与暗角保留，画面观感不变。
+        profile.ssao && !flying ? (
           <EffectComposer multisampling={0}>
             <SSAO
               radius={0.09}

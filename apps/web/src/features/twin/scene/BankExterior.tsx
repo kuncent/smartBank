@@ -194,7 +194,15 @@ function EntranceDoors({ departing, shadows }: { departing: boolean; shadows: bo
   const right = useRef<THREE.Group>(null);
   const opened = useRef(0);
   const elapsed = useRef(0);
+  const startedAt = useRef(0);
   const invalidate = useThree((state) => state.invalidate);
+
+  useEffect(() => {
+    if (!departing) return;
+    // 与入店运镜同一条真实时钟：门扇与相机按同一时间轴推进，慢机器上也不会各走各的。
+    startedAt.current = performance.now();
+    elapsed.current = 0;
+  }, [departing]);
 
   useFrame((_, delta) => {
     // 与入店运镜共用时间线：起飞后先等相机靠近，再让双扇缓缓滑开；
@@ -202,7 +210,9 @@ function EntranceDoors({ departing, shadows }: { departing: boolean; shadows: bo
     const safeDelta = Math.min(delta, 0.1);
     if (!departing && opened.current === 0) return;
     if (departing) {
-      elapsed.current += safeDelta;
+      // 按真实时钟取进度，单帧最多前进 0.25 秒：掉帧时门不会变慢动作，切后台回来也不会瞬移。
+      const real = (performance.now() - startedAt.current) / 1000;
+      elapsed.current = Math.min(real, elapsed.current + 0.25);
       opened.current = easeInOutQuad(clamp01((elapsed.current - DOOR_OPEN_DELAY) / DOOR_OPEN_DURATION));
     } else {
       elapsed.current = 0;
@@ -290,13 +300,17 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
   const idle = useRef(0);
   const look = useRef(new THREE.Vector3(0, 3.4, 10));
   const target = useMemo(() => new THREE.Vector3(), []);
+  const up = useMemo(() => new THREE.Vector3(0, 1, 0), []);
   const flight = useRef({
     active: false,
+    startedAt: 0,
     elapsed: 0,
     done: false,
-    curve: null as THREE.CatmullRomCurve3 | null,
-    startLook: new THREE.Vector3(),
-    endLook: new THREE.Vector3(),
+    curve: null as THREE.Curve<THREE.Vector3> | null,
+    // 视角按四元数插值：起点取起飞瞬间的相机朝向，终点取俯瞰机位看向目标点的朝向。
+    // 用目标点线性插值再 lookAt 时，视角角速度会叠加上机位位移，转头忽快忽慢。
+    startQuat: new THREE.Quaternion(),
+    endQuat: new THREE.Quaternion(),
   });
   const arrivedRef = useRef(onArrived);
   arrivedRef.current = onArrived;
@@ -309,33 +323,36 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
     if (!departing || flight.current.active) return;
     const from = camera.position.clone();
     const end = new THREE.Vector3(...overview.position);
-    const curve = buildFlightCurve(from, end);
-    flight.current.curve = curve;
-    flight.current.startLook.copy(look.current);
-    flight.current.endLook.set(...overview.target);
+    flight.current.curve = buildFlightCurve(from, end);
+    flight.current.startQuat.copy(camera.quaternion);
+    // 终点朝向与大厅相机一致：站在俯瞰机位看向目标点，交棒给 OrbitControls 时不产生转动。
+    flight.current.endQuat.setFromRotationMatrix(
+      new THREE.Matrix4().lookAt(end, new THREE.Vector3(...overview.target), up),
+    );
     flight.current.active = true;
+    flight.current.startedAt = performance.now();
     flight.current.elapsed = 0;
     flight.current.done = false;
     invalidate();
-  }, [departing, camera, invalidate, overview]);
+  }, [departing, camera, invalidate, overview, up]);
 
   useFrame((_, delta) => {
     if (flight.current.active) {
       if (flight.current.done) return;
-      // 按真实经过时间推进（切后台回来时限制单帧步长，避免画面跳跃直接跳到终点）。
-      flight.current.elapsed = Math.min(ENTRY_FLIGHT_TOTAL, flight.current.elapsed + Math.min(delta, 0.1));
-      // 整段只有一条缓动：按曲线参数取点，与线上部署版的运镜手感一致。
+      // 按真实时钟推进：掉帧时运镜仍按 4.2 秒走完，不会被钳制的帧间隔拖成忽快忽慢的慢动作；
+      // 单帧最多前进 0.25 秒，切后台回来时也不会瞬移到终点。
+      const real = (performance.now() - flight.current.startedAt) / 1000;
+      flight.current.elapsed = Math.min(ENTRY_FLIGHT_TOTAL, Math.min(real, flight.current.elapsed + 0.25));
+      // 整段只有一条缓动：按弧长取点，路点疏密不再影响速度。
       if (flight.current.curve) {
-        flight.current.curve.getPoint(flightProgress(flight.current.elapsed), camera.position);
+        flight.current.curve.getPointAt(flightProgress(flight.current.elapsed), camera.position);
       }
-      // 视线随时间线性转向大厅，在收尾前转完，最后一段只平移。
-      target.lerpVectors(
-        flight.current.startLook,
-        flight.current.endLook,
+      // 视角按四元数插值，在收尾前转完，最后一段只平移。
+      camera.quaternion.slerpQuaternions(
+        flight.current.startQuat,
+        flight.current.endQuat,
         flightLookBlend(flight.current.elapsed),
       );
-      camera.lookAt(target);
-      look.current.copy(target);
       if (flight.current.elapsed < ENTRY_FLIGHT_TOTAL) {
         invalidate();
         return;
