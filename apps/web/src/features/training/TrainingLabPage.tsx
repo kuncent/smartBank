@@ -26,7 +26,6 @@ import type {
   TrainingHandoff,
   TrainingModuleKey,
   TrainingProjectSpec,
-  TrainingQuizResultQuestion,
   TrainingSubmitResult,
 } from "@smartbank/domain";
 import { amountToCells, authRequirementOf, classroomSessionOf } from "@smartbank/domain";
@@ -39,6 +38,8 @@ import { useDialogA11y } from "../twin/use-dialog-a11y";
 import { ackInjection } from "./lesson-api";
 import { TRAINING_OVERVIEW_SYNC_MS, trainingOverviewKey, useTrainingOverview } from "./use-training-overview";
 import { caseClosedText, caseFallbackText, isCaseOpen, showCaseToast } from "./case-open";
+import { nextNodeBlockReason, nextNodeStepStatus, type NextNodeCheckInput } from "./next-node-prompt";
+import { authFieldKeysOf, isAuthStale } from "./auth-signature";
 import { fieldGuidesFor, termCardsFor } from "./knowledge";
 import { RolePickerDialog } from "./RolePickerDialog";
 import { BankSeal, VoucherQr, amountToChinese } from "./bankDocuments";
@@ -54,9 +55,9 @@ const moduleNames: Record<TrainingModuleKey, string> = {
 const cellLabels = ["千万", "百万", "十万", "万", "千", "百", "十", "元", "角", "分"];
 
 const caseTabs: Array<{ no: TrainingCaseNo; label: string; hint: string }> = [
-  { no: 1, label: "教学案例", hint: "教材原案例 · 提示与重置开放" },
+  { no: 1, label: "教学案例", hint: "教材原案例 · 开放提示" },
   { no: 2, label: "练习案例", hint: "同情境换要素 · 独立练习" },
-  { no: 3, label: "考试案例", hint: "再次换要素 · 关闭提示与重置" },
+  { no: 3, label: "考试案例", hint: "再次换要素 · 关闭提示" },
 ];
 
 /** 实训页面的地址形态：/training/模块/项目。 */
@@ -1028,7 +1029,7 @@ const FieldRow = memo(function FieldRow({
             <button
               className="cp-hintbtn"
               onClick={() => onAskCoach(field)}
-              title="申请字段提示（用过提示的字段按 0.4 系数计分）"
+              title="申请字段提示（使用提示不扣分）"
             >
               <Lightbulb size={11} />
               提示
@@ -1040,37 +1041,25 @@ const FieldRow = memo(function FieldRow({
   );
 });
 
-/** 随堂检验区：与录入无关，作答时才重渲染。 */
+/** 随堂检验区：作答与结果解析；与实训表单一次性提交，不再单独提交或重做。 */
 const QuizSection = memo(function QuizSection({
   spec,
   picks,
   examMode,
   blocked,
   frozen,
-  nodeDone,
   quizRef,
-  submitting,
-  resetting,
-  message,
   onPick,
-  onSubmit,
-  onReset,
 }: {
   spec: TrainingProjectSpec;
   picks: Record<string, number>;
   examMode: boolean;
   blocked: boolean;
   frozen: boolean;
-  nodeDone: boolean;
   quizRef: { current: HTMLDivElement | null };
-  submitting: boolean;
-  resetting: boolean;
-  /** 检验自己的反馈：提交 / 重做的结果就显示在检验区里，不混进表单提交栏。 */
-  message: { tone: "ok" | "err" | "warn"; head: string; text: string } | null;
   onPick: (questionIndex: number, optionIndex: number) => void;
-  onSubmit: () => void;
-  onReset: () => void;
 }) {
+  const submitted = spec.quizState.done;
   return (
     <section className="cp-quiz v9-card" ref={quizRef} aria-label="随堂检验">
       <div className="cp-quizhead">
@@ -1079,12 +1068,12 @@ const QuizSection = memo(function QuizSection({
         </span>
         <b>随堂检验</b>
         <span>
-          共 {spec.quiz.length} 题，每题 1 分，按第几次答对计 1.0 / 0.8 / 0.6，计入本节点得分
+          共 {spec.quiz.length} 题，答错一题计 1 处错误（节点得分 = 100 − 错误处数）
           {examMode ? "；考试案例为 3 道基础 + 2 道情景应用题" : ""}
         </span>
         <i>
-          {spec.quizState.done
-            ? `${spec.quizState.score} / ${spec.quiz.length} 分`
+          {submitted
+            ? `答对 ${spec.quizState.score} / ${spec.quiz.length} 题`
             : `已答 ${Object.keys(picks).length} / ${spec.quiz.length}`}
         </i>
       </div>
@@ -1110,7 +1099,7 @@ const QuizSection = memo(function QuizSection({
                     <button
                       key={optionIndex}
                       type="button"
-                      disabled={spec.quizState.done || spec.readOnly || blocked || frozen}
+                      disabled={submitted || spec.readOnly || blocked || frozen}
                       className={`${isCorrect ? "is-correct" : ""} ${isWrong ? "is-wrong" : ""} ${
                         !result && isPicked ? "is-picked" : ""
                       }`}
@@ -1136,12 +1125,7 @@ const QuizSection = memo(function QuizSection({
                   ) : null}
                   <p>
                     <b>{result.ok ? "解析" : "错误解析"}</b>（本题 {result.score} / 1 分）：
-                    {result.explanation ||
-                      (examMode
-                        ? "考试案例不提供解析。"
-                        : spec.feedback === "verdict"
-                          ? "当前为「仅正误」反馈档位，不展示正确答案与解析。"
-                          : "本题暂无解析。")}
+                    {result.explanation || "本题暂无解析。"}
                   </p>
                 </div>
               ) : null}
@@ -1150,46 +1134,17 @@ const QuizSection = memo(function QuizSection({
         })}
       </ol>
       <div className="cp-quizft">
-        {message ? (
-          <div
-            className={`cp-feedback is-show ${
-              message.tone === "ok" ? "is-good" : message.tone === "warn" ? "is-warn" : "is-bad"
-            }`}
-            role={message.tone === "err" ? "alert" : "status"}
-          >
-            <b>{message.head}</b>
-            {message.text}
-          </div>
-        ) : null}
-        {spec.readOnly && !spec.quizState.done ? (
+        {spec.readOnly && !submitted ? (
           <span>该项目已由教师设为禁止操作，随堂检验暂不可作答。</span>
-        ) : spec.quizState.done ? (
-          examMode ? (
-            <span>考试案例已提交，不可重做</span>
-          ) : nodeDone ? (
-            <span>本节点已办结，随堂检验不可重做</span>
-          ) : (
-            <button className="v9-btn" onClick={onReset} disabled={resetting || frozen}>
-              <RotateCcw />
-              重做本组
-            </button>
-          )
+        ) : submitted ? (
+          <span>随堂检验已与实训表单一起提交；错误题已给出正确答案与解析。</span>
         ) : (
-          <button
-            className="v9-btn is-primary"
-            onClick={onSubmit}
-            disabled={submitting || blocked || frozen || Object.keys(picks).length < spec.quiz.length}
-          >
-            <Send />
-            {submitting ? "判分中..." : "提交检验答案"}
-          </button>
+          <span>请完成以上 {spec.quiz.length} 题，再点击「提交本节点」与实训表单一起提交。</span>
         )}
         <small>
-          {spec.quizState.done
-            ? "本组得分已计入节点得分；重做会保留作答次数、换一组变式题，第二次起按 0.8 计。"
-            : examMode || spec.feedback === "verdict"
-              ? "随堂检验达标（正确率 ≥ 60%）是本节点办结的前提。"
-              : "随堂检验达标（正确率 ≥ 60%）是本节点办结的前提；提交后即显示正确答案与解析。"}
+          {submitted
+            ? "提交后不可修改或重做；想再练习可切换案例套次。"
+            : "答错也可以提交；提交后错误处会给出正确答案与解析，并按错误处数扣分。"}
         </small>
       </div>
     </section>
@@ -1199,19 +1154,17 @@ const QuizSection = memo(function QuizSection({
 /** 驳回明细：点击定位到对应字段。 */
 const RejectPanel = memo(function RejectPanel({
   records,
-  feedback,
   onLocateField,
 }: {
   records: FieldRecord[];
-  feedback: TrainingProjectSpec["feedback"];
   onLocateField: (key: string) => void;
 }) {
   return (
     <div className="cp-reject">
       <div className="cp-reject-head">
         <XCircle size={13} />
-        驳回明细 · {records.length} 项
-        {feedback === "reason" ? <em>只给错因；同一字段第 2 次仍错时给出应有值</em> : null}
+        错误解析 · {records.length} 处
+        <em>已给出正确答案与错因，节点得分 = 100 − 错误处数</em>
       </div>
       {records.map((record) => (
         <div key={record.key} className="cp-reject-row">
@@ -1330,10 +1283,59 @@ const CasePanel = memo(function CasePanel({
 
           <div className="cp-scorenote">
             <b>计分规则</b>
-            字段首次提交正确计 1.0 分，第二次 0.8 分，第三次起 0.6 分；用过提示的字段再按 0.4 系数计分；随堂检验按第几次答对计 1.0 / 0.8 / 0.6。
+            扣分制：节点满分 100 分，每有一处填错（表单字段填错或检验题答错各计 1 处）扣 1 分，最低 0 分；使用提示不扣分。节点得分 = 100 − 错误处数。
           </div>
         </div>
       </section>
+    </div>
+  );
+});
+
+/** 页面最下方常驻的「下一节点」提示条：展示提交状态，未提交时点击给出提示。 */
+const NextNodePrompt = memo(function NextNodePrompt({
+  spec,
+  check,
+  ready,
+  onNext,
+}: {
+  spec: TrainingProjectSpec;
+  check: NextNodeCheckInput;
+  ready: boolean;
+  onNext: () => void;
+}) {
+  const lastNode = spec.node.index >= spec.nodeCount - 1;
+  const status = nextNodeStepStatus(check);
+  return (
+    <div className={clsx("cp-nextbar", check.done && "is-done")} role="region" aria-label="下一节点提示">
+      <div className="cp-nextbar-text">
+        {check.done ? (
+          <>
+            <b>✓ 本节点已提交，得分 {spec.nodeState.score} 分</b>
+            <span>
+              {lastNode
+                ? "本项目全部节点已完成，可在「成绩复盘」查看总评，或到左侧列表回看其他项目。"
+                : "业务数据已记账，可供后续节点引用；错误处可在上方查看正确答案与解析。"}
+            </span>
+          </>
+        ) : (
+          <>
+            <b>{lastNode ? "提交本节点后本项目全部通关" : "提交本节点后可进入下一节点"}</b>
+            <span className="cp-nextsteps">
+              <em className={clsx("cp-nextstep", check.done && "is-ok")}>实训表单 · {status.fields}</em>
+              <em className={clsx("cp-nextstep", check.quizSubmitted && "is-ok")}>随堂检验 · {status.quiz}</em>
+            </span>
+          </>
+        )}
+      </div>
+      {!lastNode ? (
+        <button
+          type="button"
+          className={clsx("v9-btn cp-nextbtn", ready && "is-primary")}
+          onClick={onNext}
+        >
+          下一节点　→
+        </button>
+      ) : null}
     </div>
   );
 });
@@ -1432,16 +1434,8 @@ export function TrainingLabPage() {
   const [hintErr, setHintErr] = useState("");
   // AI助教蒙层：点字段右侧的「提示」后弹出，黑板给出该字段的填写要点。
   const [coachOpen, setCoachOpen] = useState(false);
-  // 反馈条：tone 决定配色，head 是与事实一致的标题——warn 不再借用「尚未提交」的错误标题。
+  // 反馈条：提交后展示得分、错误处数与提示。
   const [message, setMessage] = useState<{
-    tone: "ok" | "err" | "warn";
-    head: string;
-    text: string;
-    /** 字段已通过、只差随堂检验：给出直达检验区的入口。 */
-    quizCta?: boolean;
-  } | null>(null);
-  // 随堂检验的反馈单独一条：提示就显示在检验区里（提交按钮旁），不占表单提交栏的位置。
-  const [quizMessage, setQuizMessage] = useState<{
     tone: "ok" | "err" | "warn";
     head: string;
     text: string;
@@ -1450,8 +1444,6 @@ export function TrainingLabPage() {
   const [knowOpen, setKnowOpen] = useState(false);
   // 弹层可达性：Esc 关闭、Tab 焦点陷阱、关闭后焦点还原给打开它的按钮。
   const knowPanelRef = useDialogA11y(knowOpen, () => setKnowOpen(false));
-  // 右栏案情：默认直接展开，办理要求与客户档案排在其后。
-  const [resetArmed, setResetArmed] = useState(false);
   // 业务授权弹窗：授权柜员号与密码由授权人当场录入，系统校验后回填单据。
   const [authOpen, setAuthOpen] = useState(false);
   const [authNo, setAuthNo] = useState("");
@@ -1615,8 +1607,6 @@ export function TrainingLabPage() {
     setHintErr("");
     setCoachOpen(false);
     setMessage(null);
-    setQuizMessage(null);
-    setResetArmed(false);
     setFlashField("");
     // 越界回退时节点序号没变，不清回退说明；学生自己换到别的节点才清掉。
     if (clampedTo.current !== null && clampedTo.current !== spec.node.index) {
@@ -1673,11 +1663,6 @@ export function TrainingLabPage() {
     flashTimer.current = window.setTimeout(() => setFlashField(""), 1800);
   }, []);
 
-  /** 字段已通过、只差随堂检验时，从反馈条直接跳到检验区。 */
-  const jumpToQuiz = useCallback(() => {
-    quizRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
-
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const refresh = useCallback(() => {
@@ -1690,29 +1675,23 @@ export function TrainingLabPage() {
     mutationFn: () =>
       apiRequest<TrainingSubmitResult>("/api/training/submit", {
         method: "POST",
-        body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo, form }),
+        // 实训表单与随堂检验一次性提交：随堂检验作答一起发送，不再分步提交。
+        body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo, form, picks: quizPicks }),
       }),
     onSuccess: (result) => {
       setRecords(result.records);
       // 提交成功后服务端已留存作答，本地草稿不再需要。
       if (spec) clearDraft(spec);
-      if (result.done) {
-        setMessage({ tone: "ok", head: "✓ 节点已办结", text: `本节点得分 ${result.nodeScore} 分，已生成后继业务数据。` });
-      } else if (result.pendingQuiz) {
-        setMessage({
-          tone: "warn",
-          head: "字段核对通过 · 还差随堂检验",
-          text: "字段已全部通过核对；完成随堂检验并达到正确率后，本节点才会办结。",
-          quizCta: true,
-        });
-      } else {
-        const failed = result.records.filter((record) => !record.ok).length;
-        setMessage({
-          tone: "err",
-          head: "⚠ 核验未通过",
-          text: `本次提交有 ${failed} 个字段未通过核对，请按驳回理由修改后再次提交。`,
-        });
-      }
+      const wrongFields = result.records.filter((record) => !record.ok).length;
+      const wrongQuiz = result.quiz ? result.quiz.total - result.quiz.right : 0;
+      const errors = result.errors ?? wrongFields + wrongQuiz;
+      setMessage({
+        tone: errors === 0 ? "ok" : "warn",
+        head: errors === 0 ? "✓ 本节点已提交 · 全部正确" : "⚠ 本节点已提交 · 错误处已给出解析",
+        text: `节点得分 ${result.nodeScore} 分（100 − 错误 ${errors} 处${
+          result.quiz ? `：表单 ${wrongFields} 项、检验 ${wrongQuiz} 题` : wrongFields ? `：表单 ${wrongFields} 项` : ""
+        }）。请查看下方错误解析，确认正确填法与答案后进入下一节点。`,
+      });
       refresh();
     },
     onError: (mutationError) => {
@@ -1792,35 +1771,6 @@ export function TrainingLabPage() {
     [requestHint.mutate],
   );
 
-  const resetNode = useMutation({
-    mutationFn: () =>
-      apiRequest<{ success: boolean }>("/api/training/reset", {
-        method: "POST",
-        body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo }),
-      }),
-    onSuccess: () => {
-      if (spec) clearDraft(spec);
-      setForm({});
-      setRecords([]);
-      setHints([]);
-      setQuizPicks({});
-      setHintField(null);
-      setMessage({
-        tone: "ok",
-        head: "✓ 本节点作答已清空",
-        text: "可重新作答；尝试次数与提示记录保留，不会把首次通过率洗白。",
-      });
-      refresh();
-    },
-    onError: (mutationError) => {
-      setMessage({
-        tone: "err",
-        head: "重置失败",
-        text: studentErrorText(mutationError, fieldLabels),
-      });
-    },
-  });
-
   // 沿用同名节点成绩：同一模块其他项目已经办结的同名节点，成绩直接迁到本节点。
   const reuse = useMutation({
     mutationFn: () =>
@@ -1845,57 +1795,8 @@ export function TrainingLabPage() {
     },
   });
 
-  const submitQuiz = useMutation({
-    mutationFn: () =>
-      apiRequest<{
-        score: number;
-        right: number;
-        total: number;
-        nodeScore: number;
-        done?: boolean;
-        questions: TrainingQuizResultQuestion[];
-      }>("/api/training/quiz/submit", {
-        method: "POST",
-        body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo, picks: quizPicks }),
-      }),
-    onSuccess: (result) => {
-      setQuizMessage({
-        tone: result.right === result.total ? "ok" : "warn",
-        head: result.right === result.total ? "✓ 随堂检验全部答对" : "随堂检验已提交 · 正确率未达标",
-        text: `随堂检验已提交：答对 ${result.right} / ${result.total} 题，本组 ${result.score} 分，节点得分更新为 ${result.nodeScore} 分。${
-          result.done ? "本节点已办结。" : result.right < result.total ? "正确率未达 60%，本节点暂不办结。" : ""
-        }`,
-      });
-      refresh();
-    },
-    onError: (mutationError) => {
-      setQuizMessage({
-        tone: "err",
-        head: "检验提交失败",
-        text: studentErrorText(mutationError, fieldLabels),
-      });
-    },
-  });
-
-  const resetQuiz = useMutation({
-    mutationFn: () =>
-      apiRequest<{ success: boolean }>("/api/training/quiz/reset", {
-        method: "POST",
-        body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo }),
-      }),
-    onSuccess: () => {
-      setQuizPicks({});
-      setQuizMessage({ tone: "ok", head: "✓ 随堂检验已重做", text: "可重新作答；作答次数保留。" });
-      refresh();
-    },
-    onError: (error) => {
-      setQuizMessage({ tone: "err", head: "无法重做随堂检验", text: error instanceof Error ? error.message : "请稍后重试。" });
-    },
-  });
-
   const recordMap = useMemo(() => new Map(records.map((record) => [record.key, record])), [records]);
   const failedRecords = useMemo(() => records.filter((record) => !record.ok), [records]);
-  const okRecords = records.length - failedRecords.length;
   const done = Boolean(spec?.nodeState.done);
   // 流程门禁：locked=上一节点未办结；handoff=跨岗位待接力；open=可办理。
   const outline = spec?.nodes.find((node) => node.index === nodeIndex);
@@ -2037,13 +1938,7 @@ export function TrainingLabPage() {
     : spec?.node.fields.find((field) => /金额|发生额|本金/.test(field.label));
   const percent = spec && spec.nodeCount ? Math.round((spec.progress.doneNodes / spec.nodeCount) * 100) : 0;
   // ── 业务授权：要求随表单实时重算，状态取自服务端授权记录 ──
-  const authFieldKeys = useMemo(() => {
-    const fields = spec?.node.fields ?? [];
-    return {
-      user: fields.find((field) => /(^|\.)authUser$/i.test(field.key))?.key ?? "",
-      pwd: fields.find((field) => /(^|\.)authPwd$/i.test(field.key))?.key ?? "",
-    };
-  }, [spec?.node.fields]);
+  const authFieldKeys = useMemo(() => authFieldKeysOf(spec?.node.fields ?? []), [spec?.node.fields]);
   // 必填口径与提交前的缺项检查一致：抄录「本笔记账数据」的栏位由前置节点生成，
   // 尚未生成时提交不拦，由服务端说明原因；授权栏由授权弹窗回填，不算学生要填的字段。
   const requiredFields = useMemo(
@@ -2073,15 +1968,10 @@ export function TrainingLabPage() {
       }),
     [moduleKey, spec?.node.name, spec?.node.fields, form],
   );
-  // 与授权时的单据签名同口径：键排序后逐项比对，任一要素改动都判为失效。
-  const formText = (target: Record<string, string>) =>
-    Object.keys(target)
-      .sort()
-      .map((key) => `${key}=${target[key] ?? ""}`)
-      .join("\u0001");
+  // 与授权时的单据签名同口径：忽略服务端回写的授权栏（授权柜员号/授权密码），其余业务要素逐项比对。
   const authState: TrainingAuthState = useMemo(() => {
     const base = spec?.auth?.state ?? { status: "none" as const };
-    if (base.status === "granted" && formText(form) !== formText(spec?.form ?? {})) {
+    if (isAuthStale(base.status, form, spec?.form ?? {})) {
       return { ...base, status: "stale", staleReason: "单据要素已变更，原授权作废，须重新授权。" };
     }
     return base;
@@ -2172,9 +2062,16 @@ export function TrainingLabPage() {
     return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
   }, [nodeIndex]);
 
-  const quizPending = spec ? spec.quiz.length - Object.keys(quizPicks).length : 0;
-  const quizGate = spec?.quizGate;
-  const fieldsPassed = Boolean(spec?.nodeState.tries) && records.length > 0 && failedRecords.length === 0;
+  // 已办结（一次性提交 / 沿用同名成绩）以服务端结论为准，避免本地记录尚未同步时误判。
+  const quizSubmitted = done || !spec || spec.quiz.length === 0 || Boolean(spec.quizGate?.submitted);
+  const nextNodeCheck: NextNodeCheckInput = {
+    done,
+    quizCount: spec?.quiz.length ?? 0,
+    quizSubmitted,
+  };
+  const nextNodeBlockedReason = nextNodeBlockReason(nextNodeCheck);
+  const wrongQuizCount = (spec?.quizResult ?? []).filter((item) => !item.ok).length;
+  const totalWrong = failedRecords.length + wrongQuizCount;
   const coachText = message
     ? message.text
     : blocked && gate === "locked"
@@ -2184,16 +2081,12 @@ export function TrainingLabPage() {
         : spec?.readOnly
       ? "教师已把本项目设为「仅可见」，可对照资料预习，但填写与提交已被关闭。"
       : done
-      ? quizPending > 0
-        ? `本节点已办结，但还有 ${quizPending} 道随堂检验未完成；完成后本节点得分还会提高。`
-        : "本节点已办结，业务数据已记账。可继续下一节点，或重置本节点重新练习。"
-      : fieldsPassed && quizGate?.required && !quizGate.passed
-        ? `字段已全部通过核对；${quizGate.submitted ? "随堂检验正确率未达 60%，重做达标后" : "完成随堂检验并达到 60% 正确率后"}本节点才会办结。`
-      : examMode
-        ? "考试案例：字段提示与重置均已关闭。请对照客户资料独立完成表单，并完成随堂检验。"
-        : failedRecords.length
-          ? `本次有 ${failedRecords.length} 项未通过核对。请对照客户资料逐字核对后再次提交；同一字段第 2 次仍错时才会给出应有值（用过提示的字段按 0.4 系数计分）。`
-          : `当前办理节点：${spec?.node.name ?? ""}。请先对照右侧「案例情景」中的客户资料与凭证信息，再逐项录入业务要素。`;
+        ? totalWrong > 0
+          ? `本节点已提交，得分 ${spec?.nodeState.score ?? 0} 分（错误 ${totalWrong} 处）。错误处的正确答案与解析已在上方列出，可继续下一节点。`
+          : `本节点已提交，全部正确，得分 ${spec?.nodeState.score ?? 0} 分。可继续下一节点。`
+        : examMode
+          ? "考试案例：字段提示已关闭。请对照客户资料独立完成表单与随堂检验后一次性提交。"
+          : `当前办理节点：${spec?.node.name ?? ""}。请对照右侧「案例情景」完成实训表单与随堂检验后一次性提交；答错也可以提交，提交后给出正确答案与解析。`;
 
   // ── 外壳：导航 / 底部三药丸（数据全部取自本页真实 spec） ──
   const leftPill: V9ActionPill = { icon: <RotateCcw />, title: "错题强化", to: "/training/reinforce" };
@@ -2222,6 +2115,17 @@ export function TrainingLabPage() {
     },
     [setQuery],
   );
+  /**
+   * 底部「下一节点」：提交后即可进入下一节点；未提交只弹 toast 并停在当前节点。
+   */
+  const goNextNode = useCallback(() => {
+    if (!spec) return;
+    if (nextNodeBlockedReason) {
+      showCaseToast(nextNodeBlockedReason);
+      return;
+    }
+    setQuery({ node: String(spec.node.index + 1), case: String(caseNo) });
+  }, [spec, caseNo, setQuery, nextNodeBlockedReason]);
   const dismissClassNotice = useCallback(() => setClassNotice(""), []);
   const dismissLiveHint = useCallback(() => setLiveHintClosed(true), []);
   const openKnowledge = useCallback(() => setKnowOpen(true), []);
@@ -2241,8 +2145,6 @@ export function TrainingLabPage() {
     [handoffMutation.mutate],
   );
   const requestHandoff = useCallback(() => handoffMutation.mutate({ action: "request" }), [handoffMutation.mutate]);
-  const submitQuizNow = useCallback(() => submitQuiz.mutate(), [submitQuiz.mutate]);
-  const resetQuizNow = useCallback(() => resetQuiz.mutate(), [resetQuiz.mutate]);
   /* eslint-enable react-hooks/exhaustive-deps */
 
   if (error) {
@@ -2564,13 +2466,22 @@ export function TrainingLabPage() {
             </div>
           ) : null}
 
-          {failedRecords.length ? (
-            <RejectPanel records={failedRecords} feedback={spec.feedback} onLocateField={locateField} />
+          {/* 随堂检验在提交栏上方：作答完成后与实训表单一起提交 */}
+          {spec.quiz.length ? (
+            <QuizSection
+              spec={spec}
+              picks={quizPicks}
+              examMode={examMode}
+              blocked={blocked}
+              frozen={frozen}
+              quizRef={quizRef}
+              onPick={pickQuiz}
+            />
           ) : null}
 
-          {/* 提交与反馈区：紧跟表单、在随堂检验上方，随内容滚动，不吸底悬浮。 */}
+          {/* 提交与反馈区：一次提交实训表单与随堂检验 */}
           <div className="cp-submitbar v9-card">
-            {message && !done ? (
+            {message ? (
               <div
                 className={`cp-feedback is-show ${
                   message.tone === "ok" ? "is-good" : message.tone === "warn" ? "is-warn" : "is-bad"
@@ -2579,26 +2490,11 @@ export function TrainingLabPage() {
               >
                 <b>{message.head}</b>
                 {message.text}
-                {message.quizCta ? (
-                  <button className="v9-btn is-sm" onClick={jumpToQuiz}>
-                    去做随堂检验
-                  </button>
-                ) : null}
               </div>
-            ) : null}
-
-            {done ? (
-              <div className="cp-feedback is-show is-good">
-                <b>✓ 本节点已办结，得分 {spec.nodeState.score} 分</b>
-                业务数据已记账，可供后续节点引用。如需重做可重置本节点。
-                {spec.node.index < spec.nodeCount - 1 ? (
-                  <button
-                    className="v9-btn is-primary is-sm"
-                    onClick={() => setQuery({ node: String(spec.node.index + 1), case: String(caseNo) })}
-                  >
-                    下一节点　→
-                  </button>
-                ) : null}
+            ) : done && totalWrong > 0 ? (
+              <div className="cp-feedback is-show is-warn" role="status">
+                <b>本节点已提交 · 错误 {totalWrong} 处</b>
+                节点得分 {spec.nodeState.score} 分（100 − 错误 {totalWrong} 处）；错误处的正确答案与解析见下方。
               </div>
             ) : null}
 
@@ -2606,12 +2502,13 @@ export function TrainingLabPage() {
               <div className="cp-actions-count">
                 <small>
                   必填 {requiredFields.length} 项，已填 {requiredFields.length - missingFields.length} 项
-                  {examMode ? " · 考试案例已关闭字段提示与重置" : ""}
+                  {spec.quiz.length ? ` · 检验已答 ${Object.keys(quizPicks).length} / ${spec.quiz.length} 题` : ""}
+                  {examMode ? " · 考试案例已关闭字段提示" : ""}
                 </small>
                 {records.length ? (
                   <small>
-                    核验结果 {okRecords} 项正确
-                    {failedRecords.length ? ` · ${failedRecords.length} 项未通过核对` : ""}
+                    本次得分 {spec.nodeState.score} 分
+                    {totalWrong ? ` · 错误 ${totalWrong} 处` : " · 全部正确"}
                   </small>
                 ) : null}
               </div>
@@ -2625,31 +2522,6 @@ export function TrainingLabPage() {
                   >
                     {reuse.isPending ? "沿用中..." : "沿用同名节点成绩"}
                   </button>
-                ) : null}
-                {!examMode && !spec.readOnly ? (
-                  resetArmed ? (
-                    <span className="cp-resetarm">
-                      <small className="cp-resetnote">重置后该节点按 0 分计入项目分，直到重新办结。</small>
-                      <button
-                        className="v9-btn is-primary"
-                        onClick={() => {
-                          setResetArmed(false);
-                          resetNode.mutate();
-                        }}
-                        disabled={resetNode.isPending || frozen}
-                      >
-                        确认清空本节点
-                      </button>
-                      <button className="v9-btn" onClick={() => setResetArmed(false)}>
-                        取消
-                      </button>
-                    </span>
-                  ) : (
-                    <button className="v9-btn" onClick={() => setResetArmed(true)} disabled={resetNode.isPending || frozen}>
-                      <RotateCcw />
-                      重置本节点
-                    </button>
-                  )
                 ) : null}
                 {spec.exportAllowed && records.length ? (
                   <button className="v9-btn" onClick={exportRecords}>
@@ -2665,7 +2537,7 @@ export function TrainingLabPage() {
                         setMessage({
                           tone: "warn",
                           head: "还差一步：业务授权",
-                          text: `${authState.status === "stale" ? authState.staleReason ?? "" : authRequirement.reason}请点「申请授权」，由网点授权员录入柜员号与密码后再提交。`,
+                          text: `${authState.status === "stale" ? authState.staleReason ?? "" : authRequirement.reason}请点「申请授权」，由网点授权员录入正确的柜员号与密码后再提交。`,
                         });
                         setAuthErr("");
                         setAuthPwd("");
@@ -2676,9 +2548,15 @@ export function TrainingLabPage() {
                         setMessage({
                           tone: "warn",
                           head: "尚未提交，请先补全表单",
-                          text: `还有 ${missingFields.length} 项未填写：${missingFields
-                            .map((field) => field.label)
-                            .join("、")}。未填写的字段不计入作答次数，补全后再提交。`,
+                          text: `还有 ${missingFields.length} 项未填写：${missingFields.map((field) => field.label).join("、")}。补全后再与随堂检验一起提交。`,
+                        });
+                        return;
+                      }
+                      if (spec.quiz.length && Object.keys(quizPicks).length < spec.quiz.length) {
+                        setMessage({
+                          tone: "warn",
+                          head: "尚未提交，请先完成随堂检验",
+                          text: `还有 ${spec.quiz.length - Object.keys(quizPicks).length} 道检验题未作答。实训表单与随堂检验须一起提交，补全后再提交。`,
                         });
                         return;
                       }
@@ -2695,38 +2573,25 @@ export function TrainingLabPage() {
                   >
                     <Send />
                     {submit.isPending
-                      ? "核对中..."
+                      ? "提交中..."
                       : frozen
                         ? "课堂已冻结"
                         : roleMismatch
                           ? `请先选定「${nodeRole}」岗位`
                           : authBlocked
                             ? "先完成授权"
-                            : "提交核验"}
+                            : "提交本节点"}
                   </button>
                 ) : null}
               </div>
             </div>
           </div>
 
-          {/* 随堂检验排在提交栏之后：表单填完即可提交核验，检验自己带提交与重做。 */}
-          {spec.quiz.length ? (
-            <QuizSection
-              spec={spec}
-              picks={quizPicks}
-              examMode={examMode}
-              blocked={blocked}
-              frozen={frozen}
-              nodeDone={done}
-              quizRef={quizRef}
-              submitting={submitQuiz.isPending}
-              resetting={resetQuiz.isPending}
-              message={quizMessage}
-              onPick={pickQuiz}
-              onSubmit={submitQuizNow}
-              onReset={resetQuizNow}
-            />
+          {failedRecords.length ? (
+            <RejectPanel records={failedRecords} onLocateField={locateField} />
           ) : null}
+          {/* 中间栏最下方常驻：点击下一节点时同时校验实训表单与随堂检验 */}
+          <NextNodePrompt spec={spec} check={nextNodeCheck} ready={!nextNodeBlockedReason} onNext={goNextNode} />
         </div>
 
         {/* 右栏：案例情景 + 计分规则 */}
@@ -2849,7 +2714,7 @@ export function TrainingLabPage() {
                 ) : hintField ? (
                   <>
                     <h4>{hintField.label}</h4>
-                    <p>{hintField.tip || "请对照客户资料逐字核对；用过提示的字段按 0.4 系数计分。"}</p>
+                    <p>{hintField.tip || "请对照客户资料逐字核对；使用提示不扣分。"}</p>
                   </>
                 ) : (
                   <p>点击字段右侧的「提示」，AI助教会在黑板上给出填写要点。</p>
@@ -2876,7 +2741,7 @@ export function TrainingLabPage() {
                     ? "提示获取失败，未记录使用次数"
                     : requestHint.isPending
                       ? "正在获取提示…"
-                      : "用过提示的字段按 0.4 系数计分，并记录使用次数"}
+                      : "使用提示不扣分，仅记录使用次数"}
                 </small>
               </div>
               <div className="cp-board-tray" aria-hidden>

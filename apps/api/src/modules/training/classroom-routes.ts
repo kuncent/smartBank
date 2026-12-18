@@ -5,11 +5,11 @@
   EVENT_TEMPLATES,
   firstOpenCase,
   MASTERY_LABELS,
+  normalizeEffectiveScoreMode,
   SKILL_CATEGORIES,
   SKILLS,
   masteryOf,
   skillById,
-  tryFactor,
   type ClassroomState,
   type MasteryLevel,
   type SkillEvidence,
@@ -95,9 +95,9 @@ function classAttempts(repository: TrainingRepository, classId: number, studentI
 const nodeStateKey = (moduleKey: string, projectId: number, caseNo: number, nodeIndex: number) =>
   `${moduleKey}:${projectId}:${caseNo}:${nodeIndex}`;
 
-function nodeStatesOf(repository: TrainingRepository, userKey: string) {
+function nodeStatesOf(repository: TrainingRepository, userKey: string, mode: unknown = "first") {
   const states = new Map<string, NodeAggregate>();
-  for (const node of repository.nodeAggregates(userKey)) {
+  for (const node of repository.nodeAggregates(userKey, normalizeEffectiveScoreMode(mode))) {
     states.set(nodeStateKey(node.moduleKey, node.projectId, node.caseNo, node.nodeIndex), node);
   }
   return states;
@@ -130,17 +130,18 @@ function backfillAttempts(
   userKey: string,
   attempts: TrainingAttempt[],
   studentName = "",
+  mode: unknown = "first",
 ): TrainingAttempt[] {
   const seen = new Set(
     attempts.map((attempt) => nodeStateKey(attempt.moduleKey, attempt.projectId, attempt.caseNo, attempt.nodeIndex)),
   );
   const updatedAt = new Map(
     repository
-      .projectSummaries(userKey)
+      .projectSummaries(userKey, normalizeEffectiveScoreMode(mode))
       .map((summary) => [`${summary.moduleKey}:${summary.projectId}@${summary.caseNo}`, summary.updatedAt]),
   );
   const extra: TrainingAttempt[] = [];
-  for (const node of repository.nodeAggregates(userKey)) {
+  for (const node of repository.nodeAggregates(userKey, normalizeEffectiveScoreMode(mode))) {
     if (!node.done) continue;
     const key = nodeStateKey(node.moduleKey, node.projectId, node.caseNo, node.nodeIndex);
     if (seen.has(key)) continue;
@@ -162,7 +163,7 @@ function backfillAttempts(
       at: updatedAt.get(`${node.moduleKey}:${node.projectId}@${node.caseNo}`) ?? "",
       kind: "backfill",
       score: node.score,
-      effectiveScore: Math.round(node.score * tryFactor(node.tries)),
+      effectiveScore: node.score,
       done: true,
       tries: node.tries,
       resets: node.resets,
@@ -175,7 +176,12 @@ function backfillAttempts(
 }
 
 /** 班级证据：真实提交 + 补录，按学生分组。 */
+function classScoreMode(repository: TrainingRepository, classId?: number) {
+  return normalizeEffectiveScoreMode(repository.classSettings(classId)?.effectiveScoreMode);
+}
+
 function classEvidence(repository: TrainingRepository, classId: number, students: Array<{ userId: string; userName: string }>) {
+  const mode = classScoreMode(repository, classId);
   const base = classAttempts(repository, classId, new Set(students.map((item) => item.userId)));
   const byStudent = new Map<string, TrainingAttempt[]>();
   for (const attempt of base) {
@@ -186,7 +192,7 @@ function classEvidence(repository: TrainingRepository, classId: number, students
   for (const student of students) {
     byStudent.set(
       student.userId,
-      backfillAttempts(repository, student.userId, byStudent.get(student.userId) ?? [], student.userName),
+      backfillAttempts(repository, student.userId, byStudent.get(student.userId) ?? [], student.userName, mode),
     );
   }
   return byStudent;
@@ -249,7 +255,7 @@ export async function classroomRoutes(
   /** 个人掌握度：按技能点聚合证据，未掌握/基本/熟练。 */
   app.get("/api/training/mastery", async (request) => {
     const userKey = userKeyOf(request);
-    const attempts = backfillAttempts(repository, userKey, repository.attemptsOfUser(userKey), request.user?.name ?? "");
+    const attempts = backfillAttempts(repository, userKey, repository.attemptsOfUser(userKey), request.user?.name ?? "", classScoreMode(repository, request.user?.classId));
     const rows = masteryRows(attempts);
     const redlines = rows.filter((row) => row.redline);
     return {
@@ -271,10 +277,11 @@ export async function classroomRoutes(
   app.get("/api/training/reinforce", async (request) => {
     const userKey = userKeyOf(request);
     const classId = request.user?.classId;
-    const attempts = backfillAttempts(repository, userKey, repository.attemptsOfUser(userKey), request.user?.name ?? "");
+    const mode = classScoreMode(repository, classId);
+    const attempts = backfillAttempts(repository, userKey, repository.attemptsOfUser(userKey), request.user?.name ?? "", mode);
     const rows = masteryRows(attempts);
     const weakSkills = rows.filter((row) => row.attempts > 0 && row.level !== "skilled");
-    const states = nodeStatesOf(repository, userKey);
+    const states = nodeStatesOf(repository, userKey, mode);
     const byNode = new Map<string, { latest: TrainingAttempt; latestNode: TrainingAttempt | null; failures: number; submits: number }>();
     for (const attempt of attempts) {
       if (attempt.done || attempt.kind === "backfill") continue;

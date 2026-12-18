@@ -251,7 +251,7 @@ async function authorizeIfRequired(
   return response;
 }
 
-/** 办结一个节点：先交字段，再交随堂检验（没有检验题的节点自动跳过）。 */
+/** 办结一个节点：实训表单与随堂检验一次性提交（没有检验题时 picks 为空）。 */
 async function completeNode(
   headers: Record<string, string>,
   moduleKey: "counter" | "pay" | "credit" | "itl",
@@ -261,23 +261,14 @@ async function completeNode(
 ) {
   const form = answerKeyOf(moduleKey, projectId, nodeIndex, caseNo);
   await authorizeIfRequired(headers, moduleKey, projectId, nodeIndex, caseNo, form);
+  const picks = quizAnswerKeyOf(moduleKey, projectId, nodeIndex, caseNo);
   const submit = await app.inject({
     method: "POST",
     url: "/api/training/submit",
     headers,
-    payload: { module: moduleKey, projectId, nodeIndex, caseNo, form },
+    payload: { module: moduleKey, projectId, nodeIndex, caseNo, form, picks },
   });
-  const picks = quizAnswerKeyOf(moduleKey, projectId, nodeIndex, caseNo);
-  let quiz: Awaited<ReturnType<typeof app.inject>> | null = null;
-  if (Object.keys(picks).length) {
-    quiz = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: moduleKey, projectId, nodeIndex, caseNo, picks },
-    });
-  }
-  return { submit, quiz };
+  return { submit, quiz: submit };
 }
 
 /* ---------- 仿真营业日测试助手：按真实用时上限与动作流结算考核日 ---------- */
@@ -771,27 +762,27 @@ describe("training business flow and scoring", () => {
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 0,
+        caseNo: 1,
+        form,
+        picks: quizAnswerKeyOf("counter", 1, 0, 1),
+      },
     });
     expect(submit.statusCode).toBe(200);
-    const submitted = submit.json() as { done: boolean; pendingQuiz: boolean; nodeScore: number; attempts: number };
-    // 办结门槛：字段全对但随堂检验未提交，节点暂不办结。
-    expect(submitted.done).toBe(false);
-    expect(submitted.pendingQuiz).toBe(true);
-    // 4 个字段全对、5 道检验未做：4 ÷ (4 + 5) × 100 = 44。
-    expect(submitted.nodeScore).toBe(44);
+    const submitted = submit.json() as {
+      done: boolean;
+      nodeScore: number;
+      attempts: number;
+      errors: number;
+      quiz: { right: number; total: number };
+    };
+    // 实训表单与随堂检验一次性提交：提交即办结，全部正确得 100 分。
+    expect(submitted).toMatchObject({ done: true, nodeScore: 100, errors: 0 });
+    expect(submitted.quiz).toMatchObject({ right: 5, total: 5 });
     expect(submitted.attempts).toBe(1);
-
-    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
-    const quiz = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
-    });
-    expect(quiz.statusCode).toBe(200);
-    // 检验达标后补齐办结门槛。
-    expect(quiz.json()).toMatchObject({ score: 5, right: 5, total: 5, nodeScore: 100, done: true });
 
     const scoresResponse = await app.inject({ method: "GET", url: "/api/training/scores", headers });
     expect(scoresResponse.statusCode).toBe(200);
@@ -1170,16 +1161,34 @@ describe("evidence and classroom control", () => {
       payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, role: spec.nodes[0].role },
     });
 
-    // 先交一份空表单：证据里应留下失败字段与未办结记录。
+    // 一次性提交（答错也可以提交）：证据里留下失败字段、错误处数与得分。
     await authorizeIfRequired(headers, "counter", 1, 0, 1, {});
+    const answerPicks = quizAnswerKeyOf("counter", 1, 0, 1);
+    const wrongPicks: Record<string, number> = {};
+    for (const question of spec.quiz) {
+      const correct = answerPicks[String(question.index)];
+      wrongPicks[String(question.index)] = (correct + 1) % question.options.length;
+    }
     const wrong = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {} },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {}, picks: wrongPicks },
     });
-    expect(wrong.statusCode).toBe(200);
-    expect((wrong.json() as { done: boolean }).done).toBe(false);
+    expect(wrong.statusCode, wrong.body).toBe(200);
+    const wrongBody = wrong.json() as {
+      done: boolean;
+      nodeScore: number;
+      errors: number;
+      records: Array<{ ok: boolean }>;
+      quiz: { score: number; right: number; total: number };
+    };
+    expect(wrongBody.done).toBe(true);
+    // 授权成功后服务端会写入授权栏真值（authUser/authPwd），因此错误处 = 未通过的普通栏位 + 答错的检验题。
+    const wrongFields = wrongBody.records.filter((item) => !item.ok).length;
+    expect(wrongBody.errors).toBe(wrongFields + (wrongBody.quiz.total - wrongBody.quiz.right));
+    expect(wrongBody.errors).toBeGreaterThan(0);
+    expect(wrongBody.nodeScore).toBe(Math.max(0, 100 - wrongBody.errors));
 
     const reinforce = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
     expect(reinforce.statusCode).toBe(200);
@@ -1203,50 +1212,14 @@ describe("evidence and classroom control", () => {
       moduleKey: "counter",
       projectId: 1,
       nodeIndex: 0,
-      status: "pending",
+      status: "fixed",
       blocker: "fields",
       failedCaseNo: 1,
     });
     expect(reinforceBody.items[0].failedFields.length).toBeGreaterThan(0);
-    // 错题池的错因同样不能漏答案：学生端只看得到「错在哪个方向」。
-    const answerKey = answerKeyOf("counter", 1, 0, 1);
-    for (const field of reinforceBody.items[0].failedFields as Array<{ key: string; reason: string }>) {
-      expect(field.reason, field.key).not.toContain("？");
-      const want = answerKey[field.key];
-      if (want && want.length >= 2) expect(field.reason.includes(want), `${field.key}: ${field.reason}`).toBe(false);
-    }
     expect(reinforceBody.total).toBe(1);
     expect(reinforceBody.passLine).toBeCloseTo(0.6);
     expect(Number.isNaN(Date.parse(reinforceBody.items[0].nextReviewAt))).toBe(false);
-
-    // 再交正确答案：空表单不计入作答次数，字段系数也不降档；随堂检验达标后才办结。
-    // 表单已变，原授权按签名失效，须重新授权。
-    const answer = answerKeyOf("counter", 1, 0, 1);
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, answer);
-    const right = await app.inject({
-      method: "POST",
-      url: "/api/training/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer },
-    });
-    expect((right.json() as { done: boolean; pendingQuiz: boolean }).pendingQuiz).toBe(true);
-    // 字段已全对、只差随堂检验：错题池必须说清原因，不能笼统归到「流程没走完」。
-    const pending = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
-    expect((pending.json() as { items: Array<{ blocker: string; failedFields: unknown[] }> }).items[0]).toMatchObject({
-      blocker: "quiz",
-      failedFields: [],
-    });
-    const quizPicks = quizAnswerKeyOf("counter", 1, 0, 1);
-    const quizDone = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizPicks },
-    });
-    expect(quizDone.statusCode).toBe(200);
-
-    const fixed = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
-    expect((fixed.json() as { items: Array<{ status: string }> }).items[0].status).toBe("fixed");
 
     const mastery = await app.inject({ method: "GET", url: "/api/training/mastery", headers });
     expect(mastery.statusCode).toBe(200);
@@ -1254,11 +1227,10 @@ describe("evidence and classroom control", () => {
       skills: Array<{ id: string; attempts: number; passed: number; firstPass: number; level: string }>;
       summary: { attempts: number };
     };
-    // 两次字段提交 + 一次检验提交；掌握度按节点取最近一次证据，不重复计数。
-    expect(masteryBody.summary.attempts).toBe(3);
+    // 一次提交只留一条节点证据；因存在错误，不计为通过。
+    expect(masteryBody.summary.attempts).toBe(1);
     const tracked = masteryBody.skills.find((skill) => skill.id === nodeSkills[0]);
-    // 空表单不消耗节点作答次数：随后一次答对即算首次通过（首次通过率 100% + 有效分 100 → 熟练）。
-    expect(tracked).toMatchObject({ attempts: 1, passed: 1, firstPass: 1, level: "skilled" });
+    expect(tracked).toMatchObject({ attempts: 1, passed: 0, firstPass: 0 });
 
     const teacher = await login("teacher");
     const teacherHeaders = authorization(teacher.token);
@@ -1266,7 +1238,7 @@ describe("evidence and classroom control", () => {
     const matrix = await app.inject({ method: "GET", url: "/api/teacher/mastery?classId=101", headers: teacherHeaders });
     expect(matrix.statusCode).toBe(200);
     const matrixBody = matrix.json() as { students: Array<{ studentId: string; levels: Record<string, string> }> };
-    expect(matrixBody.students.find((item) => item.studentId === "2023010101")?.levels[nodeSkills[0]]).toBe("skilled");
+    expect(matrixBody.students.find((item) => item.studentId === "2023010101")?.levels[nodeSkills[0]]).not.toBe("skilled");
   });
 
   it("lets the teacher freeze the class, broadcast and inject events that students consume", async () => {
@@ -1707,9 +1679,7 @@ describe("training role handoff", () => {
 describe("training access guards and answer masking", () => {
   const writeEndpoints: Array<[string, Record<string, unknown>]> = [
     ["/api/training/hint", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, fieldKey: "any" }],
-    ["/api/training/reset", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 }],
-    ["/api/training/quiz/submit", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: {} }],
-    ["/api/training/quiz/reset", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 }],
+    ["/api/training/submit", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {}, picks: {} }],
   ];
 
   async function saveClassSettings(teacherToken: string, mutate: (settings: any) => void) {
@@ -1727,7 +1697,7 @@ describe("training access guards and answer masking", () => {
     expect(saved.statusCode).toBe(200);
   }
 
-  it("applies class gates to hint, reset and quiz endpoints", async () => {
+  it("applies class gates to hint and submit endpoints", async () => {
     const student = await login("student");
     const teacher = await login("teacher");
     const studentHeaders = authorization(student.token);
@@ -1763,20 +1733,27 @@ describe("training access guards and answer masking", () => {
     }
   });
 
-  it("blocks the quiz until the node itself can be worked on", async () => {
+  it("blocks submitting a node until the previous node is done", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     const outOfOrder = await app.inject({
       method: "POST",
-      url: "/api/training/quiz/submit",
+      url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 1, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 1, 1) },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 1,
+        caseNo: 1,
+        form: {},
+        picks: quizAnswerKeyOf("counter", 1, 1, 1),
+      },
     });
     expect(outOfOrder.statusCode).toBe(403);
     expect(outOfOrder.json()).toMatchObject({ message: expect.stringContaining("请先办结上一节点") });
   });
 
-  it("hides quiz answers in verdict mode and resolves the case on the server", async () => {
+  it("提交后即展示正确答案与解析（考试案例与仅正误档位也不再隐藏）", async () => {
     const student = await login("student");
     const teacher = await login("teacher");
     const headers = authorization(student.token);
@@ -1820,18 +1797,25 @@ describe("training access guards and answer masking", () => {
     });
     expect(pickRole.statusCode).toBe(200);
 
-    const quiz = await app.inject({
+    const form = answerKeyOf("counter", 1, 0, 3);
+    await authorizeIfRequired(headers, "counter", 1, 0, 3, form);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 3);
+    const submitted = await app.inject({
       method: "POST",
-      url: "/api/training/quiz/submit",
+      url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 0, 3) },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks },
     });
-    expect(quiz.statusCode).toBe(200);
-    const quizBody = quiz.json() as { right: number; total: number; questions: Array<{ correct: number; explanation: string }> };
-    expect(quizBody.right).toBe(quizBody.total);
-    for (const question of quizBody.questions) {
-      expect(question.correct).toBe(-1);
-      expect(question.explanation).toBe("");
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    const submittedBody = submitted.json() as {
+      done: boolean;
+      quiz: { right: number; total: number; questions: Array<{ correct: number; explanation: string }> };
+    };
+    expect(submittedBody.done).toBe(true);
+    expect(submittedBody.quiz.right).toBe(submittedBody.quiz.total);
+    for (const question of submittedBody.quiz.questions) {
+      expect(question.correct).toBeGreaterThanOrEqual(0);
+      expect(question.explanation.length).toBeGreaterThan(0);
     }
 
     const after = await app.inject({
@@ -1841,7 +1825,7 @@ describe("training access guards and answer masking", () => {
     });
     const afterBody = after.json() as TrainingProjectSpec;
     expect(afterBody.quizState.done).toBe(true);
-    expect(afterBody.quizResult?.[0].correct).toBe(-1);
+    expect(afterBody.quizResult?.every((item) => item.correct >= 0 && item.explanation.length > 0)).toBe(true);
   });
 });
 
@@ -1868,43 +1852,42 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     return spec;
   }
 
-  it("gives the reason without the answer on the first rejection and the expected value on the second", async () => {
+  it("错误处提交后给出正确答案与解析，节点得分 = 100 − 错误处数", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     const spec = await pickRole(headers, "counter", 1, 0);
-    const fieldKey = spec.node.fields[0].key;
-    const wrongForm = { [fieldKey]: "99999999" };
+    const fieldKey = spec.node.fields.find((field) => !/auth/i.test(field.key))!.key;
+    const answer = answerKeyOf("counter", 1, 0, 1);
+    const wrongForm = { ...answer, [fieldKey]: "99999999" };
     await authorizeIfRequired(headers, "counter", 1, 0, 1, wrongForm);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
 
     const first = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrongForm },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrongForm, picks },
     });
-    const firstRecord = (first.json() as { records: Array<{ key: string; ok: boolean; want?: string; reason: string }> }).records.find(
-      (item) => item.key === fieldKey,
-    )!;
-    expect(firstRecord.ok).toBe(false);
-    expect(firstRecord.want).toBeUndefined();
-    expect(firstRecord.reason.length).toBeGreaterThan(0);
+    expect(first.statusCode, first.body).toBe(200);
+    const body = first.json() as {
+      done: boolean;
+      errors: number;
+      nodeScore: number;
+      records: Array<{ key: string; ok: boolean; want?: string; reason: string }>;
+      quiz: { right: number; total: number };
+    };
+    const record = body.records.find((item) => item.key === fieldKey)!;
+    expect(record.ok).toBe(false);
+    expect(record.want).toBe(answer[fieldKey]);
+    expect(typeof record.reason).toBe("string");
+    expect(body.done).toBe(true);
+    expect(body.errors).toBe(1 + (body.quiz.total - body.quiz.right));
+    expect(body.nodeScore).toBe(100 - body.errors);
 
-    // 同一份错误内容重复提交会被幂等去重（不累计次数、不给新信息）；换一个错误值才算第二次作答。
-    const secondWrong = { [fieldKey]: "换一个错误值" };
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, secondWrong);
-    const second = await app.inject({
-      method: "POST",
-      url: "/api/training/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: secondWrong },
-    });
-    const secondRecord = (second.json() as { records: Array<{ key: string; want?: string }> }).records.find(
-      (item) => item.key === fieldKey,
-    )!;
-    expect(typeof secondRecord.want).toBe("string");
-    expect(secondRecord.want!.length).toBeGreaterThan(0);
-    // 错因文本同样不能漏答案：首交的驳回理由里不应出现应有值。
-    expect(firstRecord.reason.includes(secondRecord.want!)).toBe(false);
+    // 重新读回：已办结节点的判分明细同样带正确答案。
+    const after = await specOf(headers, "counter", 1, 0);
+    expect(after.nodeState.done).toBe(true);
+    expect(after.submittedRecords.find((item) => item.key === fieldKey)?.want).toBe(answer[fieldKey]);
   });
 
   it("rejects hints for unknown fields and overlong form values", async () => {
@@ -1929,91 +1912,67 @@ describe("feedback tiers, reset accounting, reuse and exam days", () => {
     expect(longForm.statusCode).toBe(400);
   });
 
-  it("keeps attempt history across a node reset and counts the reset", async () => {
-    const student = await login("student");
-    const headers = authorization(student.token);
-    const spec = await pickRole(headers, "counter", 1, 0);
-    const fieldKey = spec.node.fields[0].key;
-
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, { [fieldKey]: "99999999" });
-    await app.inject({
-      method: "POST",
-      url: "/api/training/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: { [fieldKey]: "99999999" } },
-    });
-    const reset = await app.inject({
-      method: "POST",
-      url: "/api/training/reset",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 },
-    });
-    expect(reset.statusCode).toBe(200);
-
-    const after = await specOf(headers, "counter", 1, 0);
-    expect(after.nodeState.tries).toBe(1);
-    expect(after.nodeState.resets).toBe(1);
-    expect(after.submittedRecords).toHaveLength(0);
-    // 字段作答次数保留：重置不能把尝试次数洗白。
-    expect(after.attempts[fieldKey]).toBe(1);
-  });
-
-  it("returns correct answers and explanations on quiz submission and rotates questions on redo", async () => {
+  it("同一节点只可提交一次：提交即办结并保留提交证据", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
-    const before = await specOf(headers, "counter", 1, 0);
-    const firstRound = before.quiz.map((item) => `${item.question}|${item.options.join("|")}`).join("#");
+    const form = answerKeyOf("counter", 1, 0, 1);
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, form);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
+    const payload = { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks };
 
-    // 字段故意填错：节点不办结，重做检验才被允许（已办结节点不允许重做，见「已办结节点不可重做随堂检验」）。
-    const wrongForm = { [before.node.fields[0].key]: "99999999" };
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, wrongForm);
-    await app.inject({
+    const first = await app.inject({ method: "POST", url: "/api/training/submit", headers, payload });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ done: true, nodeScore: 100, errors: 0 });
+
+    const second = await app.inject({ method: "POST", url: "/api/training/submit", headers, payload });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({ message: "该节点已办结，不可重复提交" });
+
+    const after = await specOf(headers, "counter", 1, 0);
+    expect(after.nodeState).toMatchObject({ done: true, tries: 1, resets: 0 });
+    expect(after.submittedRecords.length).toBeGreaterThan(0);
+  });
+
+  it("提交后返回并展示正确答案与解析，不再支持重做", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    await pickRole(headers, "counter", 1, 0);
+    const form = answerKeyOf("counter", 1, 0, 1);
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, form);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
+
+    const first = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrongForm },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks },
     });
-    const first = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
-    });
-    const firstBody = first.json() as { questions: Array<{ correct: number; explanation: string; tag: string }> };
-    for (const question of firstBody.questions) {
+    expect(first.statusCode, first.body).toBe(200);
+    const firstBody = first.json() as {
+      quiz: { questions: Array<{ correct: number; explanation: string; tag: string }> };
+    };
+    for (const question of firstBody.quiz.questions) {
       expect(question.correct).toBeGreaterThanOrEqual(0);
       expect(question.explanation.length).toBeGreaterThan(0);
     }
-    expect(firstBody.questions.some((question) => question.tag.length > 0)).toBe(true);
+    expect(firstBody.quiz.questions.some((question) => question.tag.length > 0)).toBe(true);
 
     // 提交后的复看接口同样直接给出正确答案与解析。
     const afterFirst = await specOf(headers, "counter", 1, 0);
+    expect(afterFirst.quizState.done).toBe(true);
     expect(afterFirst.quizResult?.every((question) => question.correct >= 0 && question.explanation.length > 0)).toBe(true);
 
-    const redo = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/reset",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 },
-    });
-    expect(redo.statusCode).toBe(200);
-
-    const afterReset = await specOf(headers, "counter", 1, 0);
-    expect(afterReset.quizState.round).toBe(1);
-    expect(afterReset.quizState.done).toBe(false);
-    const secondRound = afterReset.quiz.map((item) => `${item.question}|${item.options.join("|")}`).join("#");
-    expect(secondRound).not.toBe(firstRound);
-
-    const second = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 0, 1, 1) },
-    });
-    expect(second.statusCode).toBe(200);
-    const secondBody = second.json() as { questions: Array<{ correct: number }> };
-    expect(secondBody.questions.every((question) => question.correct >= 0)).toBe(true);
+    // 重做 / 重置接口已移除。
+    for (const url of ["/api/training/quiz/reset", "/api/training/reset"]) {
+      const removed = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 },
+      });
+      expect(removed.statusCode, url).toBe(404);
+    }
   });
 
   it("carries a finished same-name node across projects without new evidence", async () => {
@@ -2288,17 +2247,17 @@ describe("audit trail", () => {
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answerKeyOf("counter", 1, 0, 1) },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 0,
+        caseNo: 1,
+        form: answerKeyOf("counter", 1, 0, 1),
+        picks: quizAnswerKeyOf("counter", 1, 0, 1),
+      },
     });
-    expect(submitted.statusCode).toBe(200);
-
-    const quiz = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
-    });
-    expect(quiz.statusCode).toBe(200);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
 
     const teacher = await login("teacher");
     const logs = await app.inject({
@@ -2309,7 +2268,7 @@ describe("audit trail", () => {
     expect(logs.statusCode).toBe(200);
     const entries = (logs.json() as { items: Array<{ action: string; actorId: string }> }).items;
     expect(entries.map((item) => item.action)).toEqual(
-      expect.arrayContaining(["登录", "使用字段提示", "提交节点", "提交随堂检验"]),
+      expect.arrayContaining(["登录", "使用字段提示", "提交节点"]),
     );
     expect(entries.every((item) => item.actorId.length > 0)).toBe(true);
   });
@@ -2381,24 +2340,6 @@ describe("上线前多账号验收", () => {
     });
     expect(picked.statusCode).toBe(200);
     return outline.role;
-  }
-
-  /** 按当前轮次提交随堂检验；节点没有检验题时返回 null。 */
-  async function submitQuiz(headers: Record<string, string>, moduleKey: ModuleKey, projectId: number, nodeIndex: number) {
-    const spec = await app.inject({
-      method: "GET",
-      url: `/api/training/projects/${projectId}/spec?module=${moduleKey}&node=${nodeIndex}&case=1`,
-      headers,
-    });
-    const state = (spec.json() as TrainingProjectSpec & { quizState?: { round?: number } }).quizState;
-    const picks = quizAnswerKeyOf(moduleKey, projectId, nodeIndex, 1, state?.round ?? 0);
-    if (!Object.keys(picks).length) return null;
-    return app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: moduleKey, projectId, nodeIndex, caseNo: 1, picks },
-    });
   }
 
   // 过程计数 → 服务端重算结果 80、合规 60、体验 100、协同 100，总评 82（客户端提交的四维/总评不参与计算）。
@@ -2478,9 +2419,17 @@ describe("上线前多账号验收", () => {
       method: "POST",
       url: "/api/training/submit",
       headers: authorization(a.token),
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrong },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 0,
+        caseNo: 1,
+        form: wrong,
+        picks: quizAnswerKeyOf("counter", 1, 0, 1),
+      },
     });
-    expect(failed.statusCode).toBe(200);
+    expect(failed.statusCode, failed.body).toBe(200);
+    expect((failed.json() as { errors: number }).errors).toBeGreaterThan(0);
 
     const aPool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers: authorization(a.token) });
     const bPool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers: authorization(b.token) });
@@ -2539,9 +2488,16 @@ describe("上线前多账号验收", () => {
       method: "POST",
       url: "/api/training/submit",
       headers: authorization(otherClass.token),
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answerKeyOf("counter", 1, 0, 1) },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 0,
+        caseNo: 1,
+        form: answerKeyOf("counter", 1, 0, 1),
+        picks: quizAnswerKeyOf("counter", 1, 0, 1),
+      },
     });
-    expect(allowed.statusCode).toBe(200);
+    expect(allowed.statusCode, allowed.body).toBe(200);
 
     await app.inject({
       method: "POST",
@@ -2866,67 +2822,83 @@ describe("上线前多账号验收", () => {
     expect(badModule.statusCode).toBe(400);
   });
 
-  it("办结门槛：字段全对不等于办结，检验达标才办结且不可重复提交", async () => {
+  it("一次提交即办结：表单与随堂检验一起提交，答错可按错误处扣分办结，已办结不可重复提交或跳节点", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
+    const specResponse = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=0&case=1",
+      headers,
+    });
+    const spec = specResponse.json() as TrainingProjectSpec;
     const answer = answerKeyOf("counter", 1, 0, 1);
     await authorizeIfRequired(headers, "counter", 1, 0, 1, answer);
-    const fieldsOnly = await app.inject({
+
+    // 随堂检验须与实训表单一起提交：缺检验作答直接 400。
+    const missingQuiz = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
       payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer },
     });
-    expect(fieldsOnly.statusCode).toBe(200);
-    expect((fieldsOnly.json() as { done: boolean; pendingQuiz: boolean }).done).toBe(false);
-    expect((fieldsOnly.json() as { done: boolean; pendingQuiz: boolean }).pendingQuiz).toBe(true);
+    expect(missingQuiz.statusCode).toBe(400);
 
+    // 字段全对但检验答错一题：可提交，按 1 处错误扣 1 分并当场办结。
     const picks = quizAnswerKeyOf("counter", 1, 0, 1);
-    const allWrong = Object.fromEntries(Object.keys(picks).map((key) => [key, (picks[key] + 1) % 4]));
-    const failedQuiz = await app.inject({
+    const wrongIndex = String(spec.quiz[0].index);
+    const oneWrong = { ...picks, [wrongIndex]: (picks[wrongIndex] + 1) % spec.quiz[0].options.length };
+    const submitted = await app.inject({
       method: "POST",
-      url: "/api/training/quiz/submit",
+      url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: allWrong },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer, picks: oneWrong },
     });
-    expect(failedQuiz.statusCode).toBe(200);
-    expect((failedQuiz.json() as { done: boolean }).done).toBe(false);
-    const again = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
-    });
-    expect(again.statusCode).toBe(409);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 1, nodeScore: 99 });
+    const submittedQuiz = (submitted.json() as {
+      quiz: { questions: Array<{ correct: number; explanation: string; ok: boolean }> };
+    }).quiz;
+    expect(submittedQuiz.questions.every((question) => typeof question.correct === "number" && question.explanation.length > 0)).toBe(true);
+    expect(submittedQuiz.questions.some((question) => !question.ok)).toBe(true);
 
-    await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/reset",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 },
-    });
-    const passed = await submitQuiz(headers, "counter", 1, 0);
-    expect(passed?.statusCode).toBe(200);
-    expect((passed?.json() as { done: boolean }).done).toBe(true);
-
+    // 已办结的节点不可重复提交。
     const duplicate = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer, picks },
     });
     expect(duplicate.statusCode).toBe(409);
+
+    // 分步提交与重置接口已移除。
+    for (const url of ["/api/training/quiz/submit", "/api/training/reset", "/api/training/quiz/reset"]) {
+      const gone = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
+      });
+      expect(gone.statusCode, url).toBe(404);
+    }
+
     const skipAhead = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 2, caseNo: 1, form: answerKeyOf("counter", 1, 2, 1) },
+      payload: {
+        module: "counter",
+        projectId: 1,
+        nodeIndex: 2,
+        caseNo: 1,
+        form: answerKeyOf("counter", 1, 2, 1),
+        picks: quizAnswerKeyOf("counter", 1, 2, 1),
+      },
     });
     expect(skipAhead.statusCode).toBe(403);
   });
 
-  it("错题池：办结后标记已修复，教师下架项目后移出", async () => {
+  it("错题池：提交有错即进入错题池，节点办结后标记已修复，教师下架项目后移出", async () => {
     const student = await loginAs("2023010101");
     const classmate = await loginAs("2023010102");
     const teacher = await login("teacher");
@@ -2935,20 +2907,19 @@ describe("上线前多账号验收", () => {
     for (const account of [student, classmate]) {
       await pickRole(authorization(account.token), "counter", 1, 0);
       await authorizeIfRequired(authorization(account.token), "counter", 1, 0, 1, wrong);
-      await app.inject({
+      const submitted = await app.inject({
         method: "POST",
         url: "/api/training/submit",
         headers: authorization(account.token),
-        payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrong },
+        payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: wrong, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
       });
+      expect(submitted.statusCode, submitted.body).toBe(200);
+      expect((submitted.json() as { errors: number }).errors).toBeGreaterThan(0);
     }
     const pending = await app.inject({ method: "GET", url: "/api/training/reinforce", headers: authorization(student.token) });
-    const item = (pending.json() as { items: Array<{ blocker: string; status: string }> }).items[0];
-    expect(item).toMatchObject({ blocker: "fields", status: "pending" });
-
-    await completeNode(authorization(student.token), "counter", 1, 0);
-    const fixed = await app.inject({ method: "GET", url: "/api/training/reinforce", headers: authorization(student.token) });
-    expect((fixed.json() as { items: Array<{ status: string }> }).items[0]).toMatchObject({ status: "fixed" });
+    const item = (pending.json() as { items: Array<{ blocker: string; status: string; failedFields: unknown[] }> }).items[0];
+    expect(item).toMatchObject({ blocker: "fields", status: "fixed" });
+    expect(item.failedFields.length).toBeGreaterThan(0);
 
     const settings = await app.inject({
       method: "GET",
@@ -2971,30 +2942,28 @@ describe("上线前多账号验收", () => {
     expect((removed.json() as { items: unknown[] }).items).toEqual([]);
   });
 
-  it("同节点并发提交：不同学生各记一次，同一学生重复提交同一内容只记一次（幂等、无丢失更新）", async () => {
+  it("同节点并发提交：不同学生各记一次，同一学生重复提交被拒且只留一份证据（无丢失更新）", async () => {
     const a = await loginAs("2023010101");
     const b = await loginAs("2023010102");
     await pickRole(authorization(a.token), "pay", 1, 0);
     await pickRole(authorization(b.token), "pay", 1, 0);
     const form = answerKeyOf("pay", 1, 0, 1);
+    const picks = quizAnswerKeyOf("pay", 1, 0, 1);
     await authorizeIfRequired(authorization(a.token), "pay", 1, 0, 1, form);
     await authorizeIfRequired(authorization(b.token), "pay", 1, 0, 1, form);
 
     const parallel = await Promise.all([
-      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
-      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(b.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
+      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks } }),
+      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(b.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks } }),
     ]);
     expect(parallel.map((response) => response.statusCode)).toEqual([200, 200]);
 
-    // 同一学生并发双击同一份答案：两次都回执成功，但内容没变，不累计作答次数、不重复落提交证据。
+    // 同一学生重复提交：节点已办结，后续请求一律 409，不累计作答次数、不重复落提交证据。
     const twice = await Promise.all([
-      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
-      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form } }),
+      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks } }),
+      app.inject({ method: "POST", url: "/api/training/submit", headers: authorization(a.token), payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, form, picks } }),
     ]);
-    expect(twice.map((response) => response.statusCode)).toEqual([200, 200]);
-    for (const response of twice) {
-      expect((response.json() as { attempts: number }).attempts).toBe(1);
-    }
+    expect(twice.map((response) => response.statusCode)).toEqual([409, 409]);
 
     const spec = await app.inject({
       method: "GET",
@@ -3005,12 +2974,12 @@ describe("上线前多账号验收", () => {
     // 提交证据（attempts 表）也只落一条，不因重复提交复制。
     const nodeAttempts = trainingRepo.attemptsOfUser(a.user.id).filter((item) => item.kind === "node");
     expect(nodeAttempts).toHaveLength(1);
-    const other = await app.inject({
+    const otherSpec = await app.inject({
       method: "GET",
       url: "/api/training/projects/1/spec?module=pay&node=0&case=1",
       headers: authorization(b.token),
     });
-    expect((other.json() as TrainingProjectSpec).nodeState?.tries).toBe(1);
+    expect((otherSpec.json() as TrainingProjectSpec).nodeState?.tries).toBe(1);
   });
 });
 
@@ -3285,7 +3254,7 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     return null;
   }
 
-  it("空表单提交不累计节点作答次数", async () => {
+  it("空表单提交不累计节点作答次数（但同样一次性办结并按错误处扣分）", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
@@ -3295,24 +3264,28 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {} },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: {}, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
     });
-    expect(empty.statusCode).toBe(200);
-    expect((empty.json() as { done: boolean }).done).toBe(false);
+    expect(empty.statusCode, empty.body).toBe(200);
+    const emptyBody = empty.json() as { done: boolean; errors: number; nodeScore: number };
+    expect(emptyBody.done).toBe(true);
+    expect(emptyBody.errors).toBeGreaterThan(0);
+    expect(emptyBody.nodeScore).toBe(Math.max(0, 100 - emptyBody.errors));
     const afterEmpty = await specOf(headers, "counter", 1, 0);
     expect(afterEmpty.nodeState.tries).toBe(0);
 
-    const answer = answerKeyOf("counter", 1, 0, 1);
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, answer);
+    // 填写了内容的节点照常累计作答次数。
+    await pickRole(headers, "counter", 2, 0);
+    const answer = answerKeyOf("counter", 2, 0, 1);
+    await authorizeIfRequired(headers, "counter", 2, 0, 1, answer);
     const filled = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer },
+      payload: { module: "counter", projectId: 2, nodeIndex: 0, caseNo: 1, form: answer, picks: quizAnswerKeyOf("counter", 2, 0, 1) },
     });
-    expect(filled.statusCode).toBe(200);
-    const afterFilled = await specOf(headers, "counter", 1, 0);
-    expect(afterFilled.nodeState.tries).toBe(1);
+    expect(filled.statusCode, filled.body).toBe(200);
+    expect((await specOf(headers, "counter", 2, 0)).nodeState.tries).toBe(1);
   });
 
   it("已办结节点不可重做随堂检验，重交也不能提分", async () => {
@@ -3320,48 +3293,45 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
     const answer = answerKeyOf("counter", 1, 0, 1);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
     await authorizeIfRequired(headers, "counter", 1, 0, 1, answer);
     const submitted = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer, picks },
     });
-    expect(submitted.statusCode).toBe(200);
-    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
-    const quiz = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
-    });
-    expect(quiz.statusCode).toBe(200);
-    expect((quiz.json() as { done: boolean }).done).toBe(true);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
 
     const before = await specOf(headers, "counter", 1, 0);
-    const redo = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/reset",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1 },
-    });
-    expect(redo.statusCode).toBe(409);
-    expect(redo.json()).toMatchObject({ code: "quiz-reset-done" });
+    expect(before.nodeState.done).toBe(true);
+    expect(before.nodeState.score).toBe(100);
+    expect(before.quizState.done).toBe(true);
 
+    // 重置与分步重做接口已移除，调用均为 404。
+    for (const url of ["/api/training/reset", "/api/training/quiz/reset", "/api/training/quiz/submit"]) {
+      const redo = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
+      });
+      expect(redo.statusCode, url).toBe(404);
+    }
+
+    // 重交同样被拒：办结后没有提分通道。
+    const again = await app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer, picks },
+    });
+    expect(again.statusCode).toBe(409);
     const after = await specOf(headers, "counter", 1, 0);
     expect(after.nodeState.done).toBe(true);
     expect(after.nodeState.score).toBe(before.nodeState.score);
-    expect(after.quizState.done).toBe(true);
     expect(after.quizState.round).toBe(before.quizState.round);
-
-    // 检验已提交，重交同样被拒：办结后没有提分通道。
-    const again = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks },
-    });
-    expect(again.statusCode).toBe(409);
   });
 
   it("考试案例不得沿用同名节点成绩，随堂检验状态也不迁", async () => {
@@ -3421,26 +3391,29 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     expect(after.quizState.done).toBe(false);
   });
 
-  it("知识分统计已提交的随堂检验（节点未办结也计入）", async () => {
+  it("知识分统计已提交的随堂检验（一次性提交后计入）", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     await pickRole(headers, "counter", 1, 0);
-    const quiz = await app.inject({
+    const answer = answerKeyOf("counter", 1, 0, 1);
+    await authorizeIfRequired(headers, "counter", 1, 0, 1, answer);
+    const submitted = await app.inject({
       method: "POST",
-      url: "/api/training/quiz/submit",
+      url: "/api/training/submit",
       headers,
-      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, form: answer, picks: quizAnswerKeyOf("counter", 1, 0, 1) },
     });
-    expect(quiz.statusCode).toBe(200);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
 
     const after = await specOf(headers, "counter", 1, 0);
-    expect(after.nodeState.done).toBe(false);
+    expect(after.nodeState.done).toBe(true);
     expect(after.quizState.done).toBe(true);
 
     const scores = await app.inject({ method: "GET", url: "/api/training/scores", headers });
     const counter = (scores.json() as TrainingProgressView).modules.find((item) => item.moduleKey === "counter");
-    expect(counter?.doneNodes).toBe(0);
-    // 节点未办结，已提交的检验仍计入知识分；默认只开放第 1 套，开放套次归一化后知识分为 100。
+    expect(counter?.doneNodes).toBe(1);
+    // 默认只开放第 1 套，开放套次归一化后知识分为 100。
     expect(counter?.caseScores?.find((item) => item.caseNo === 1)?.knowledge).toBe(100);
     expect(counter?.knowledge).toBe(100);
   });
@@ -3543,28 +3516,16 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     for (const key of Object.keys(afterAuth.form ?? {})) {
       expect(key, "接口返回的表单不应包含授权密码").not.toMatch(/(^|\.)authPwd$/i);
     }
+    // 授权栏由服务端签名与回填，表单与随堂检验一次性提交后节点正常办结。
+    const picks = quizAnswerKeyOf(found!.moduleKey, found!.targetId, 0, 1);
     const submitted = await app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1, form: answer },
+      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1, form: answer, picks },
     });
-    expect(submitted.statusCode).toBe(200);
-    const submittedBody = submitted.json() as { done: boolean; nodeScore: number; pendingQuiz: boolean };
-    expect(submittedBody.pendingQuiz).toBe(true);
-    expect(submittedBody.nodeScore).toBeGreaterThan(0);
-    expect(submittedBody.done).toBe(false);
-
-    // 授权栏由服务端签名与回填，随堂检验通过后节点正常办结。
-    const picks = quizAnswerKeyOf(found!.moduleKey, found!.targetId, 0, 1);
-    const quiz = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: found!.moduleKey, projectId: found!.targetId, nodeIndex: 0, caseNo: 1, picks },
-    });
-    expect(quiz.statusCode).toBe(200);
-    expect((quiz.json() as { done: boolean }).done).toBe(true);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
   });
 
   it("消息分页、精确未读数、定向收件人角色校验与审计", async () => {
@@ -3849,9 +3810,6 @@ describe("案例套次开放范围：默认只开教学、累计开放与未开�
     ],
     ["/api/training/reuse", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2 }],
     ["/api/training/hint", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2, fieldKey: "any" }],
-    ["/api/training/reset", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2 }],
-    ["/api/training/quiz/submit", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2, picks: {} }],
-    ["/api/training/quiz/reset", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2 }],
     ["/api/training/role", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2, role: "综合柜员" }],
     ["/api/training/handoff", { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2, action: "request" }],
   ];
@@ -4505,12 +4463,13 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     nodeIndex: number,
     caseNo: number,
     form: Record<string, string>,
+    picks: Record<string, number> = quizAnswerKeyOf(moduleKey, projectId, nodeIndex, caseNo),
   ) =>
     app.inject({
       method: "POST",
       url: "/api/training/submit",
       headers,
-      payload: { module: moduleKey, projectId, nodeIndex, caseNo, form },
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo, form, picks },
     });
 
   const hintOf = (
@@ -4565,7 +4524,7 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     expect((await specOf(headers, "counter", 2, 0)).hints).toEqual([fieldKey]);
   });
 
-  it("提交幂等：同一内容重复/并发提交不加次、不复制证据；换内容或加提示后重新判分", async () => {
+  it("一次提交即定分：重复/并发提交均被拒且不复制证据；使用提示不扣分", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
     const userId = student.user.id;
@@ -4573,43 +4532,41 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     const answer = answerKeyOf("counter", 1, 0, 1);
     const wrong = Object.fromEntries(Object.keys(answer).map((key) => [key, "错误填写"]));
     await authorizeIfRequired(headers, "counter", 1, 0, 1, wrong);
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
 
-    const first = await submitNode(headers, "counter", 1, 0, 1, wrong);
+    const first = await submitNode(headers, "counter", 1, 0, 1, wrong, picks);
     expect(first.statusCode, first.body).toBe(200);
-    const second = await submitNode(headers, "counter", 1, 0, 1, wrong);
-    expect(second.statusCode).toBe(200);
-    expect((second.json() as { attempts: number }).attempts).toBe(1);
-    expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(1);
+    expect(first.json()).toMatchObject({ done: true });
+    expect((first.json() as { errors: number }).errors).toBeGreaterThan(0);
+
+    const second = await submitNode(headers, "counter", 1, 0, 1, wrong, picks);
+    expect(second.statusCode).toBe(409);
 
     const concurrent = await Promise.all([
-      submitNode(headers, "counter", 1, 0, 1, wrong),
-      submitNode(headers, "counter", 1, 0, 1, wrong),
+      submitNode(headers, "counter", 1, 0, 1, wrong, picks),
+      submitNode(headers, "counter", 1, 0, 1, wrong, picks),
     ]);
-    expect(concurrent.map((item) => item.statusCode)).toEqual([200, 200]);
+    expect(concurrent.map((item) => item.statusCode)).toEqual([409, 409]);
     expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(1);
     expect(nodeAttemptsOf(userId)).toHaveLength(1);
 
-    // 内容变了才算新的一次作答。
+    // 换内容也交不进去：节点只能提交一次。
     const changed = { ...wrong, [Object.keys(answer)[0]]: "再错一次" };
-    await authorizeIfRequired(headers, "counter", 1, 0, 1, changed);
-    const third = await submitNode(headers, "counter", 1, 0, 1, changed);
-    expect(third.statusCode, third.body).toBe(200);
-    expect((await specOf(headers, "counter", 1, 0)).nodeState.tries).toBe(2);
-    expect(nodeAttemptsOf(userId)).toHaveLength(2);
+    const third = await submitNode(headers, "counter", 1, 0, 1, changed, picks);
+    expect(third.statusCode).toBe(409);
+    expect(nodeAttemptsOf(userId)).toHaveLength(1);
 
-    // 用完提示后同样的答案重新判分：该字段按 0.4 系数计，节点分下降。
+    // 使用提示不扣分：先看提示再提交，满分不受影响。
     const answer2 = answerKeyOf("counter", 2, 0, 1);
     await pickRole(headers, "counter", 2, 0);
     await authorizeIfRequired(headers, "counter", 2, 0, 1, answer2);
-    const clean = await submitNode(headers, "counter", 2, 0, 1, answer2);
-    expect(clean.statusCode, clean.body).toBe(200);
-    const cleanScore = (clean.json() as { nodeScore: number }).nodeScore;
     const hintedKey = Object.keys(answer2)[0];
     expect((await hintOf(headers, "counter", 2, 0, 1, hintedKey)).statusCode).toBe(200);
-    const hinted = await submitNode(headers, "counter", 2, 0, 1, answer2);
+    const hinted = await submitNode(headers, "counter", 2, 0, 1, answer2, quizAnswerKeyOf("counter", 2, 0, 1));
     expect(hinted.statusCode, hinted.body).toBe(200);
-    expect((hinted.json() as { nodeScore: number }).nodeScore).toBeLessThan(cleanScore);
-    expect((await specOf(headers, "counter", 2, 0)).nodeState.tries).toBe(2);
+    expect(hinted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
+    const hintedSpec = await specOf(headers, "counter", 2, 0);
+    expect(hintedSpec.hints).toContain(hintedKey);
   });
 
   it("项目锁定的套次必须在已开放套次内：保存被拒；历史遗留配置读取回落到教学案例", async () => {
@@ -4726,17 +4683,9 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     });
     expect(authorized.statusCode, authorized.body).toBe(200);
 
-    const submit = await submitNode(headers, "itl", 1, 2, 1, form);
+    const submit = await submitNode(headers, "itl", 1, 2, 1, form, quizAnswerKeyOf("itl", 1, 2, 1));
     expect(submit.statusCode, submit.body).toBe(200);
-    expect(submit.json()).toMatchObject({ pendingQuiz: true, done: false });
-    const done = await app.inject({
-      method: "POST",
-      url: "/api/training/quiz/submit",
-      headers,
-      payload: { module: "itl", projectId: 1, nodeIndex: 2, caseNo: 1, picks: quizAnswerKeyOf("itl", 1, 2, 1) },
-    });
-    expect(done.statusCode, done.body).toBe(200);
-    expect(done.json()).toMatchObject({ done: true, nodeScore: 100 });
+    expect(submit.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
 
     const next = await specOf(headers, "itl", 1, 3);
     expect(next.nodes[2].done).toBe(true);
@@ -4845,5 +4794,92 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     await saveClassSettings(102, { openCases: [1] });
     const closedAgain = (await app.inject({ method: "GET", url: "/api/training/catalog", headers: studentHeaders })).json() as TrainingCatalog;
     expect(closedAgain.openCases).toEqual([1]);
+  });
+
+
+  it("扣分制：节点得分 = 100 − 答错处 × 1；有效成绩口径支持首次 / 平均 / 最高", async () => {
+    const teacher = await loginAs("T2023001");
+    const teacherHeaders = authorization(teacher.token);
+    const student = await loginAs("2023010101");
+    const headers = authorization(student.token);
+    const setMode = async (mode: "first" | "average" | "best") => {
+      const current = await app.inject({
+        method: "GET",
+        url: "/api/teacher/training/settings?classId=101",
+        headers: teacherHeaders,
+      });
+      expect(current.statusCode, current.body).toBe(200);
+      const settings = (current.json() as { settings: TrainingSettings }).settings;
+      settings.effectiveScoreMode = mode;
+      const saved = await app.inject({
+        method: "PUT",
+        url: "/api/teacher/training/settings",
+        headers: teacherHeaders,
+        payload: { classId: 101, settings },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect((saved.json() as { settings: TrainingSettings }).settings.effectiveScoreMode).toBe(mode);
+    };
+
+    await setMode("first");
+    await pickRole(headers, "counter", 23, 0);
+    const spec = await specOf(headers, "counter", 23, 0);
+    const form = answerKeyOf("counter", 23, 0, 1);
+    // 表单错 1 个非授权栏位 + 检验错 2 题：共 3 处错误 ⇒ 100 - 3 = 97，一次性提交即办结。
+    const fieldKey = spec.node.fields.find((field) => !/auth/i.test(field.key))?.key ?? spec.node.fields[0].key;
+    const wrongForm = { ...form, [fieldKey]: "错误填写" };
+    await authorizeIfRequired(headers, "counter", 23, 0, 1, wrongForm);
+    const picks = quizAnswerKeyOf("counter", 23, 0, 1);
+    const wrongPicks = { ...picks };
+    for (const index of [0, 1]) {
+      const question = spec.quiz.find((item) => item.index === index)!;
+      wrongPicks[String(index)] = (picks[String(index)] + 1) % question.options.length;
+    }
+    const submitted = await submitNode(headers, "counter", 23, 0, 1, wrongForm, wrongPicks);
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 3, nodeScore: 97 });
+
+    const userId = student.user.id;
+    const effectiveOf = (mode: "first" | "average" | "best") =>
+      trainingRepo
+        .nodeAggregates(userId, mode)
+        .find((node) => node.moduleKey === "counter" && node.projectId === 23 && node.caseNo === 1 && node.nodeIndex === 0)?.score;
+
+    expect(effectiveOf("first")).toBe(97);
+    expect((await specOf(headers, "counter", 23, 0)).nodeState.score).toBe(97);
+
+    await setMode("average");
+    expect(effectiveOf("average")).toBe(97);
+
+    await setMode("best");
+    expect(effectiveOf("best")).toBe(97);
+
+    await setMode("first");
+    expect((await specOf(headers, "counter", 23, 0)).nodeState.score).toBe(97);
+  });
+
+  it("分步提交与重置接口已移除：节点只接受一次表单+随堂检验合并提交", async () => {
+    const student = await loginAs("2023010101");
+    const headers = authorization(student.token);
+    for (const url of ["/api/training/reset", "/api/training/quiz/reset", "/api/training/quiz/submit"]) {
+      const response = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { module: "counter", projectId: 23, nodeIndex: 1, caseNo: 1, picks: {} },
+      });
+      expect(response.statusCode, url).toBe(404);
+    }
+
+    await pickRole(headers, "counter", 23, 0);
+    const form = answerKeyOf("counter", 23, 0, 1);
+    await authorizeIfRequired(headers, "counter", 23, 0, 1, form);
+    const submitted = await submitNode(headers, "counter", 23, 0, 1, form, quizAnswerKeyOf("counter", 23, 0, 1));
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ done: true, errors: 0, nodeScore: 100 });
+    const after = await specOf(headers, "counter", 23, 0);
+    expect(after.nodeState.done).toBe(true);
+    expect(after.nodeState.resets).toBe(0);
+    expect(after.quizState.resets).toBe(0);
   });
 });

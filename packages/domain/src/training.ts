@@ -36,6 +36,8 @@ export interface TrainingQuizState {
   total?: number;
   /** 第几轮重做：每重做一次加 1，题库窗口与选项顺序随之轮换。 */
   round?: number;
+  /** 本节点随堂检验已重做次数（与实训表单重置分开计数，各最多 3 次）。 */
+  resets?: number;
 }
 
 export type TrainingFieldType =
@@ -137,12 +139,46 @@ export interface TrainingModuleSetting {
 /** 岗位接力模式：决定「换岗节点」由谁确认接手。 */
 export type TrainingHandoffMode = "switch" | "peer" | "teacher";
 
+/**
+ * 学生有效成绩口径：同一节点多次办结时如何取分。
+ * first=取首次办结得分；average=取历次办结平均分；best=取历次办结最高分。
+ */
+export type TrainingEffectiveScoreMode = "first" | "average" | "best";
+
+export const TRAINING_EFFECTIVE_SCORE_LABELS: Record<TrainingEffectiveScoreMode, string> = {
+  first: "首次成绩",
+  average: "平均成绩",
+  best: "最高成绩",
+};
+
+export function normalizeEffectiveScoreMode(value: unknown): TrainingEffectiveScoreMode {
+  return value === "average" || value === "best" ? value : "first";
+}
+
+/**
+ * 按口径计算节点有效成绩：历史为空（旧数据）回落到节点当前得分。
+ * 平均值进位到整数，与节点得分的整数口径保持一致。
+ */
+export function effectiveScoreFromHistory(
+  history: readonly number[] | undefined,
+  fallback: number,
+  mode: TrainingEffectiveScoreMode,
+): number {
+  const scores = (history ?? []).filter((value) => Number.isFinite(value));
+  if (!scores.length) return Math.round(fallback);
+  if (mode === "best") return Math.round(Math.max(...scores));
+  if (mode === "average") return Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length);
+  return Math.round(scores[0]);
+}
+
 export interface TrainingSettings {
   modules: Record<TrainingModuleKey, TrainingModuleSetting>;
   /** 四模块课程总评权重，合计 100。 */
   moduleWeights: Record<TrainingModuleKey, number>;
   /** 实训成绩构成：教学模式得分与仿真模式得分的百分比，合计 100。 */
   scoreWeights: { teaching: number; simulation: number };
+  /** 学生有效成绩口径（首次 / 平均 / 最高），默认首次成绩。 */
+  effectiveScoreMode: TrainingEffectiveScoreMode;
   /**
    * 岗位接力模式：
    * teacher=仅教师/管理员审批（默认，避免学生自己批准自己的接力单）；
@@ -203,6 +239,7 @@ export function createTrainingSettings(): TrainingSettings {
     modules: { counter: module(), pay: module(), credit: module(), itl: module() },
     moduleWeights: { counter: 25, pay: 25, credit: 25, itl: 25 },
     scoreWeights: { teaching: 70, simulation: 30 },
+    effectiveScoreMode: "first",
     handoffMode: "teacher",
     allowMaterialCopy: true,
     openCases: [1],
@@ -386,8 +423,15 @@ export interface TrainingSubmitResult {
   projectScore: number;
   attempts: number;
   records: TrainingFieldResult[];
-  /** 字段已全部通过，但随堂检验未提交或未达正确率，节点暂不办结。 */
-  pendingQuiz?: boolean;
+  /** 本次判错处数（填错字段数 + 答错检验题数），节点得分 = max(0, 100 − 错误处数)。 */
+  errors?: number;
+  /** 与表单一起提交的随堂检验判分（含正确答案与解析）。 */
+  quiz?: {
+    score: number;
+    right: number;
+    total: number;
+    questions: TrainingQuizResultQuestion[];
+  };
 }
 
 export interface TrainingProjectCaseScore {
@@ -486,10 +530,14 @@ export interface TrainingProgressView {
 export interface StoredTrainingNode {
   done: boolean;
   score: number;
+  /** 历次办结时的节点得分（首次 / 平均 / 最高有效成绩的口径来源）；重置保留、不清零。 */
+  scoreHistory?: number[];
   tries: number;
   form: Record<string, string>;
   attempts: Record<string, number>;
   hints: Record<string, boolean>;
+  /** 上次判分时的提示数量：用于区分「用了提示后同内容重交」与纯重复提交。 */
+  gradedHints?: number;
   records: Record<string, TrainingFieldResult>;
   quiz?: TrainingQuizState;
   /** 重置次数：重置只清空作答，不清零尝试次数与提示记录。 */

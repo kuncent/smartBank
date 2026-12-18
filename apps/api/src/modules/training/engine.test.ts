@@ -5,12 +5,14 @@ import {
   caseCardsOf,
   customerOf,
   evaluateNode,
+  evaluateQuiz,
   initialRuntime,
   listProjects,
   maskReasonText,
   maskTipText,
   materialsOf,
   nodeRolesOf,
+  nodeScoreOf,
   publicSpec,
   quizAnswerKeyOf,
   quizOf,
@@ -264,7 +266,7 @@ describe("实训内容引擎契约", () => {
     expect(first?.fields.every((field) => field.score === 1)).toBe(true);
   });
 
-  it("改对别的字段后重交，已对的字段不降档；只有答错过的字段才降档", () => {
+  it("扣分制：填错一栏扣 1 分（该项得 0），改对后重新提交按当次答对计 1 分", () => {
     const moduleKey: TrainingModuleKey = "counter";
     const projectId = 1;
     const rt = initialRuntime(moduleKey, projectId, 1);
@@ -282,16 +284,57 @@ describe("实训内容引擎契约", () => {
     const wrongs = Object.fromEntries((first?.fields ?? []).map((field) => [field.key, field.attempts]));
     expect(wrongs[wrongKey]).toBe(1);
     expect(Object.entries(wrongs).filter(([key]) => key !== wrongKey).every(([, value]) => value === 0)).toBe(true);
+    const firstScores = new Map((first?.fields ?? []).map((field) => [field.key, field.score]));
+    expect(firstScores.get(wrongKey)).toBe(0);
+    expect([...firstScores.entries()].filter(([key]) => key !== wrongKey).every(([, value]) => value === 1)).toBe(true);
+    // 扣分制：节点满分 100 分，填错一处扣 1 分 ⇒ 99 分。
+    expect(first?.nodeScore).toBe(99);
 
-    // 第二次全部填对：只有错过的字段按第 2 次计 0.8，其余字段仍是满分。
+    // 第二次全部填对：本次按答对得 1 分，错误次数仍保留在 attempts 里供复盘统计。
     const second = evaluateNode({ moduleKey, projectId, nodeIndex: 0, form: answer, attempts: wrongs, hints: {}, rt });
     expect(second?.done).toBe(true);
     const byKey = new Map((second?.fields ?? []).map((field) => [field.key, field]));
-    expect(byKey.get(wrongKey)?.score).toBe(0.8);
-    expect([...byKey.values()].filter((field) => field.key !== wrongKey).every((field) => field.score === 1)).toBe(true);
+    expect(byKey.get(wrongKey)?.score).toBe(1);
+    expect(byKey.get(wrongKey)?.attempts).toBe(1);
+    expect([...byKey.values()].every((field) => field.score === 1)).toBe(true);
+    expect(second?.nodeScore).toBe(100);
   });
 
-  it("用过字段提示的字段按 0.4 系数计分，未用提示的字段不受影响", () => {
+  it("节点得分 = 100 − 答错处 × 1，最低 0 分；随堂检验每题 1 分、答错扣 1 分且重交不再按次数打折", () => {
+    expect(nodeScoreOf(4, 4, 5, 5)).toBe(100);
+    expect(nodeScoreOf(3, 4, 5, 5)).toBe(99);
+    expect(nodeScoreOf(4, 4, 4, 5)).toBe(99);
+    expect(nodeScoreOf(3, 4, 4, 5)).toBe(98);
+    expect(nodeScoreOf(0, 4, 0, 5)).toBe(91);
+    expect(nodeScoreOf(0, 80, 0, 50)).toBe(0);
+
+    const questions = quizOf("counter", 1, 0, 1)!;
+    const picks = quizAnswerKeyOf("counter", 1, 0, 1);
+    const perfect = evaluateQuiz({ moduleKey: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks, attempts: {} })!;
+    expect(perfect.score).toBe(questions.length);
+    expect(perfect.right).toBe(questions.length);
+    expect(perfect.questions.every((question) => question.score === 1)).toBe(true);
+
+    const wrongPicks = { ...picks, "0": (picks["0"] + 1) % questions[0].o.length };
+    const wrong = evaluateQuiz({ moduleKey: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, picks: wrongPicks, attempts: {} })!;
+    expect(wrong.right).toBe(questions.length - 1);
+    expect(wrong.score).toBe(questions.length - 1);
+    expect(wrong.questions[0].score).toBe(0);
+
+    // 再次全对：按当次答对得每题 1 分，不因历史作答次数再打折（提示/作答次数只作统计）。
+    const retry = evaluateQuiz({
+      moduleKey: "counter",
+      projectId: 1,
+      nodeIndex: 0,
+      caseNo: 1,
+      picks,
+      attempts: { "0": 3, "1": 2 },
+    })!;
+    expect(retry.score).toBe(questions.length);
+    expect(retry.questions.every((question) => question.score === 1)).toBe(true);
+  });
+
+  it("使用字段提示不扣分：提示记录保留，但字段与节点得分与未使用提示完全一致", () => {
     const moduleKey: TrainingModuleKey = "counter";
     const projectId = 1;
     const rt = initialRuntime(moduleKey, projectId, 1);
@@ -308,7 +351,11 @@ describe("实训内容引擎契约", () => {
       hints: { [target!.key]: true },
       rt,
     });
-    expect(hinted?.fields.find((field) => field.key === target!.key)?.score).toBeCloseTo(0.4, 6);
+    const hintedField = hinted?.fields.find((field) => field.key === target!.key);
+    expect(hintedField?.score).toBe(1);
+    expect(hintedField?.hinted).toBe(true);
+    expect(hinted?.nodeScore).toBe(plain?.nodeScore);
+    expect(plain?.nodeScore).toBe(100);
     expect(hinted?.fields.filter((field) => field.key !== target!.key).every((field) => field.score === 1)).toBe(true);
   });
 

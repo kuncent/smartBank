@@ -981,12 +981,6 @@ export interface NodeEvaluation {
   spec: LegacySpec;
 }
 
-const factor = (attempts: number) => {
-  if (attempts <= 1) return 1;
-  if (attempts === 2) return 0.8;
-  return 0.6;
-};
-
 export function evaluateNode(input: {
   moduleKey: TrainingModuleKey;
   projectId: number;
@@ -1008,12 +1002,12 @@ export function evaluateNode(input: {
 
   const fields: EvaluatedField[] = (spec.fields ?? []).map((field) => {
     const result = context.checkField(field, caseData, input.rt, input.form);
-    // 未填写的栏位不消耗作答次数：误点提交不应把首次满分系数白白降档。
+    // 未填写的栏位不记为作答错误：误点提交不应留下错误记录。
     const raw = String(input.form[field.key] ?? "").trim();
     const filled = field.type === "amtCells" ? /[0-9]/.test(raw) : raw.length > 0;
-    // 作答次数只累计答错：改对别的字段后重交，已对的字段不应被降档。
+    // 答错次数只用于统计与错题复盘；扣分制下每栏/每题占 1 分，本次填对得 1 分、填错得 0 分。
     const wrongBefore = input.attempts[field.key] ?? 0;
-    const tryNo = wrongBefore + (filled ? 1 : 0);
+    const wrongs = wrongBefore + (filled && !result.ok ? 1 : 0);
     const hinted = Boolean(input.hints[field.key]);
     return {
       key: field.key,
@@ -1022,9 +1016,9 @@ export function evaluateNode(input: {
       want: result.want,
       ok: result.ok,
       reason: result.reason,
-      // 提示扣分：用过字段提示的字段按 0.4 系数计分（与计分规则及旧引擎 attemptFactor 保持一致）。
-      score: result.ok ? factor(tryNo) * (hinted ? 0.4 : 1) : 0,
-      attempts: result.ok ? wrongBefore : tryNo,
+      // 扣分制：填错一处扣 1 分（该项得 0），填对得 1 分；是否用过提示不影响得分。
+      score: result.ok ? 1 : 0,
+      attempts: wrongs,
       hinted,
     };
   });
@@ -1040,10 +1034,17 @@ export function evaluateNode(input: {
   return { done, nodeScore, attempts: Object.values(input.attempts).reduce((sum, value) => sum + value, 0), fields, spec };
 }
 
-/** 节点得分 =（字段得分合计 + 检验得分合计）÷（字段数 + 题数）× 100。 */
+/** 扣分制：每处答错（一个表单字段或一道选择题）扣 1 分。 */
+export const DEDUCTION_POINTS_PER_ERROR = 1;
+
+/**
+ * 节点得分（扣分制）：满分 100 分，每答错一处（表单字段或随堂检验题各算一处）扣 1 分；
+ * 使用提示不扣分；最低 0 分。公式：节点得分 = max(0, 100 - 答错处 × 1)。
+ */
 export function nodeScoreOf(fieldScore: number, fieldCount: number, quizScore: number, quizCount: number) {
-  const total = fieldCount + quizCount;
-  return total ? Math.round(((fieldScore + quizScore) / total) * 100) : 0;
+  const wrongFields = Math.max(0, fieldCount - fieldScore);
+  const wrongQuiz = Math.max(0, quizCount - quizScore);
+  return Math.max(0, Math.min(100, Math.round(100 - (wrongFields + wrongQuiz) * DEDUCTION_POINTS_PER_ERROR)));
 }
 
 export interface EvaluatedQuizQuestion {
@@ -1066,7 +1067,7 @@ export interface QuizEvaluation {
   questions: EvaluatedQuizQuestion[];
 }
 
-/** 随堂检验判分：与字段同一套系数（1.0 / 0.8 / 0.6），整组重交时作答次数一起加 1。 */
+/** 随堂检验判分（扣分制）：每题 1 分，答对得 1 分、答错得 0 分；作答次数只作统计，不再按次数打折。 */
 export function evaluateQuiz(input: {
   moduleKey: TrainingModuleKey;
   projectId: number;
@@ -1105,17 +1106,13 @@ function gradeQuiz(
   storedAttempts: Record<string, number>,
   countAttempt: boolean,
 ): QuizEvaluation {
-  let score = 0;
   let right = 0;
   const evaluated = questions.map((question, index) => {
     const key = String(index);
     const attempts = (storedAttempts[key] ?? 0) + (countAttempt ? 1 : 0);
     const picked = Object.prototype.hasOwnProperty.call(picks, key) ? Number(picks[key]) : null;
     const ok = picked === question.a;
-    if (ok) {
-      right += 1;
-      score += factor(attempts);
-    }
+    if (ok) right += 1;
     return {
       index,
       tag: question.s ?? "",
@@ -1124,12 +1121,13 @@ function gradeQuiz(
       correct: question.a,
       picked,
       ok,
-      score: ok ? factor(attempts) : 0,
+      score: ok ? 1 : 0,
       attempts,
       explanation: question.x ?? "",
     };
   });
-  return { score: Math.round(score * 100) / 100, right, total: questions.length, questions: evaluated };
+  // 扣分制：每题 1 分，答对题数即本组得分（不再按答对次数打折）。
+  return { score: right, right, total: questions.length, questions: evaluated };
 }
 
 /**

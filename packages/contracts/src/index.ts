@@ -85,6 +85,8 @@ export const submitTrainingNodeSchema = z.object({
   caseNo: trainingCaseNoSchema,
   // 单个字段值限长：真实业务表单不会有超长录入，限长可以挡住把整段文本塞进表单的滥用。
   form: z.record(z.string(), z.string().max(500)).default({}),
+  // 与实训表单一起提交的随堂检验作答：题号 → 选项下标；本节点无检验题时可不传。
+  picks: z.record(z.string(), z.number().int().min(0).max(9)).optional(),
 });
 
 /** 业务授权：提交柜员号与密码，由服务端校验收权人身份与额度。 */
@@ -104,28 +106,6 @@ export const trainingHintSchema = z.object({
   nodeIndex: z.number().int().min(0),
   caseNo: trainingCaseNoSchema,
   fieldKey: z.string().min(1).max(60),
-});
-
-export const trainingResetSchema = z.object({
-  module: trainingModuleKeySchema,
-  projectId: z.number().int().min(1),
-  nodeIndex: z.number().int().min(0).optional(),
-  caseNo: trainingCaseNoSchema,
-});
-
-export const trainingQuizSubmitSchema = z.object({
-  module: trainingModuleKeySchema,
-  projectId: z.number().int().min(1),
-  nodeIndex: z.number().int().min(0),
-  caseNo: trainingCaseNoSchema,
-  picks: z.record(z.string(), z.number().int().min(0).max(9)),
-});
-
-export const trainingQuizResetSchema = z.object({
-  module: trainingModuleKeySchema,
-  projectId: z.number().int().min(1),
-  nodeIndex: z.number().int().min(0),
-  caseNo: trainingCaseNoSchema,
 });
 
 /** 岗位接力：申请接手 / 确认接手 / 退回。 */
@@ -197,6 +177,8 @@ export const trainingSettingsSchema = z
       itl: z.number().min(0).max(100),
     }),
     handoffMode: trainingHandoffModeSchema.default("teacher"),
+    /** 学生有效成绩口径：同一节点多次办结时取首次 / 平均 / 最高。 */
+    effectiveScoreMode: z.enum(["first", "average", "best"]).default("first"),
     allowMaterialCopy: z.boolean().default(true),
     // 开放套次：教学恒开，练习 / 考试按累计规则归一化（见下方 transform），历史数据缺失时默认只有教学。
     openCases: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1]),
@@ -274,9 +256,6 @@ export type CreateTeachingTaskInput = z.infer<typeof createTeachingTaskSchema>;
 export type CreateTeachingNoteInput = z.infer<typeof createTeachingNoteSchema>;
 export type SubmitTrainingNodeInput = z.infer<typeof submitTrainingNodeSchema>;
 export type TrainingHintInput = z.infer<typeof trainingHintSchema>;
-export type TrainingResetInput = z.infer<typeof trainingResetSchema>;
-export type TrainingQuizSubmitInput = z.infer<typeof trainingQuizSubmitSchema>;
-export type TrainingQuizResetInput = z.infer<typeof trainingQuizResetSchema>;
 export type TrainingHandoffInput = z.infer<typeof trainingHandoffSchema>;
 export type TrainingRoleSwitchInput = z.infer<typeof trainingRoleSwitchSchema>;
 export type TrainingReuseInput = z.infer<typeof trainingReuseSchema>;

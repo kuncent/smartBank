@@ -717,6 +717,86 @@
   font-size: 13px;
 }
 
+/* ---------- 有效成绩口径 ---------- */
+.tp-score-pref {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #e3eef9;
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.tp-score-pref-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.tp-score-pref-head b {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.tp-score-pref-head span {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.tp-score-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tp-score-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background: #eef5fc;
+  color: var(--v9-ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.25s, border-color 0.25s;
+}
+
+.tp-score-mode:hover:not(:disabled) {
+  background: #e4f0fb;
+}
+
+.tp-score-mode:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tp-score-mode b {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.tp-score-mode small {
+  color: var(--v9-ink-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tp-score-mode.is-active {
+  border-color: rgba(46, 143, 214, 0.6);
+  background: #e8f3fb;
+}
+
+.tp-score-mode.is-active b {
+  color: var(--v9-teal-3);
+}
+
 /* ---------- 成绩 ---------- */
 .tp-kpis {
   display: grid;
@@ -893,5 +973,12 @@
   .tp-module-bar {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+
+@media (max-width: 720px) {
+  .tp-score-modes {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

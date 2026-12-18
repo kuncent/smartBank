@@ -8,6 +8,7 @@ import type {
   TrainingCaseNo,
   TrainingCatalog,
   TrainingDisplayMode,
+  TrainingEffectiveScoreMode,
   TrainingHandoffMode,
   TrainingModuleKey,
   TrainingModuleScore,
@@ -104,6 +105,12 @@ const handoffModeLabels: Record<TrainingHandoffMode, { title: string; hint: stri
   switch: { title: "单人换岗", hint: "学生本人切换到目标岗位后确认接手，全流程可独自完成" },
   peer: { title: "同学接力", hint: "双人/小组实训：须由同班同学或教师确认接手" },
   teacher: { title: "教师审批", hint: "统一讲评：仅教师或管理员确认接手" },
+};
+
+const effectiveScoreModeLabels: Record<TrainingEffectiveScoreMode, { title: string; hint: string }> = {
+  first: { title: "首次成绩", hint: "同一节点多次办结时，取第一次办结得分" },
+  average: { title: "平均成绩", hint: "取该节点历次办结得分的平均值" },
+  best: { title: "最高成绩", hint: "取该节点历次办结得分中的最高分" },
 };
 
 type TriState = "on" | "off" | "mixed";
@@ -688,6 +695,19 @@ export function TeacherTrainingPlanPage() {
     );
   };
 
+  /** 学生有效成绩口径：同一节点多次办结时按首次 / 平均 / 最高取分。 */
+  const setEffectiveScoreMode = (mode: TrainingEffectiveScoreMode) => {
+    applyToSelected((settings) => {
+      settings.effectiveScoreMode = mode;
+      return settings;
+    });
+    showNotice(
+      `学生有效成绩口径已设为「${effectiveScoreModeLabels[mode].title}」（${
+        scope === "first" ? "仅首个班级" : "全部已选班级"
+      }），发布后生效。`,
+    );
+  };
+
   /**
    * 三套案例开放范围（累计口径）：教学恒开；开练习即教学 + 练习；开考试即三套全开；
    * 关练习连带关考试，关考试只关考试。未开放套次在学生端置灰、写操作一律拒绝。
@@ -743,6 +763,10 @@ export function TeacherTrainingPlanPage() {
   const allowMaterialCopy = localSettings[selectedClassIds[0]]?.allowMaterialCopy ?? true;
   const materialCopyMixed = !selectedClassIds.every(
     (classId) => (localSettings[classId]?.allowMaterialCopy ?? true) === allowMaterialCopy,
+  );
+  const effectiveScoreMode = localSettings[selectedClassIds[0]]?.effectiveScoreMode ?? "first";
+  const effectiveScoreModeMixed = !selectedClassIds.every(
+    (classId) => (localSettings[classId]?.effectiveScoreMode ?? "first") === effectiveScoreMode,
   );
   const activeEnabledTri = triOf(
     selectedClassIds.map((classId) => localSettings[classId]?.modules[activeModule].enabled ?? true),
@@ -1602,7 +1626,33 @@ export function TeacherTrainingPlanPage() {
             </button>
           </span>
         </div>
-        <p className="tp-desc">成绩只算布置范围：模块分 = 能力分 × 加权完成度，同名同类型节点只算一次；三次案例按权重加权，未做的案例计 0；仿真只计考核日。</p>
+        <p className="tp-desc">节点按扣分制计分（每栏 / 每题 1 分，答错扣 1 分，提示不扣分）；成绩只算布置范围：模块分 = 能力分 × 加权完成度，同名同类型节点只算一次；三次案例按权重加权，未做的案例计 0；仿真只计考核日。</p>
+
+        <div className="tp-score-pref">
+          <div className="tp-score-pref-head">
+            <b>学生有效成绩口径</b>
+            <span>同一节点多次办结时按所选口径计入成绩；未单独设置时默认「首次成绩」，修改后随「保存并发布」生效。</span>
+          </div>
+          <div className="tp-score-modes" role="group" aria-label="学生有效成绩口径">
+            {(["first", "average", "best"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={mode === effectiveScoreMode ? "tp-score-mode is-active" : "tp-score-mode"}
+                aria-pressed={mode === effectiveScoreMode}
+                disabled={selectedClassIds.length === 0}
+                title={selectedClassIds.length === 0 ? "请先选择班级" : effectiveScoreModeLabels[mode].hint}
+                onClick={() => setEffectiveScoreMode(mode)}
+              >
+                <b>{effectiveScoreModeLabels[mode].title}</b>
+                <small>{effectiveScoreModeLabels[mode].hint}</small>
+              </button>
+            ))}
+          </div>
+          {effectiveScoreModeMixed ? (
+            <p className="tp-mixed-note">各班有效成绩口径不一致：点选任一项会按当前写入范围生效。</p>
+          ) : null}
+        </div>
 
         <div className="tp-kpis">
           <div><span>参训人数</span><b>{metrics?.students ?? 0}</b></div>

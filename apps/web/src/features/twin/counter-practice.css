@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
    实训页面（实训舱）：v9 外壳内的三栏工作台
    ----------------------------------------------------------------------------
    外壳与通用基元在 styles/v9.css（V9Shell）；这里只放本页专属样式。
@@ -2103,18 +2103,151 @@
 }
 
 /* 重置确认：说明单独一行，确认 / 取消在下一行，和其它操作按钮并排时不串行。 */
-.cp-resetarm {
+/* ── 重置确认弹层：节点重置 / 随堂检验重做共用，居中卡片 + 风险要点 + 双按钮 ── */
+.cp-resetmask {
+  position: fixed;
+  inset: 0;
+  z-index: 230;
   display: grid;
-  grid-template-columns: auto auto;
-  align-items: center;
-  gap: 6px 8px;
+  place-items: center;
+  padding: 24px;
+  background: rgba(6, 19, 31, 0.46);
+  backdrop-filter: blur(6px);
+  animation: cp-reset-fade 0.18s ease;
 }
 
-.cp-resetnote {
-  grid-column: 1 / -1;
-  color: var(--warning);
+.cp-resetmask.is-busy {
+  cursor: progress;
+}
+
+.cp-resetbox {
+  width: min(430px, 100%);
+  padding: 20px 22px 18px;
+  border: 1px solid rgba(207, 228, 247, 0.9);
+  border-radius: 22px;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+  box-shadow:
+    0 40px 90px -32px rgba(6, 19, 31, 0.72),
+    0 2px 0 rgba(255, 255, 255, 0.9) inset;
+  animation: cp-reset-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.cp-resethead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cp-reseticon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid #f6dfa6;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #fff8e8, #ffeecb);
+  color: #b7791f;
+  box-shadow: 0 8px 16px -12px rgba(183, 121, 31, 0.5);
+}
+
+.cp-resetbox[data-kind="quiz"] .cp-reseticon {
+  border-color: #d9cdf7;
+  background: linear-gradient(145deg, #f6f1ff, #eae2ff);
+  color: #6b4bb8;
+  box-shadow: 0 8px 16px -12px rgba(107, 75, 184, 0.45);
+}
+
+.cp-resethead h3 {
+  margin: 1px 0 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.cp-resethead p {
+  margin: 5px 0 0;
+  color: var(--v9-ink-3);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.cp-resetnotes {
+  display: grid;
+  gap: 4px;
+  margin: 14px 0 16px;
+  padding: 11px 14px 11px 28px;
+  border: 1px solid #e3eef9;
+  border-radius: 13px;
+  background: #f7faff;
+  color: var(--v9-ink-2);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.7;
+}
+
+.cp-resetnotes li::marker {
+  color: #8fb8dd;
+}
+
+.cp-resetnotes b {
+  color: #b42318;
+  font-weight: 700;
+}
+
+.cp-resetfoot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-resetconfirm.v9-btn {
+  color: #fff;
+  background: linear-gradient(118deg, #c0392b, #df5342 58%, #b83227);
+  box-shadow: 0 12px 22px -14px rgba(184, 50, 39, 0.85);
+}
+
+.cp-resetconfirm.v9-btn:hover:not(:disabled) {
+  color: #fff;
+  background: linear-gradient(118deg, #cf4334, #ea604f 58%, #c23b2f);
+  box-shadow: 0 16px 26px -14px rgba(184, 50, 39, 0.95);
+}
+
+@keyframes cp-reset-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cp-reset-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 480px) {
+  .cp-resetbox {
+    padding: 16px 16px 14px;
+    border-radius: 18px;
+  }
+
+  .cp-resetfoot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .cp-resetfoot .v9-btn {
+    justify-content: center;
+  }
 }
 
 /* 角色不符时的提交按钮：禁用态也保持可读，红色描边提示「先换岗再提交」。 */
@@ -2346,6 +2479,92 @@
   line-height: 17px;
   white-space: nowrap;
   vertical-align: 1px;
+}
+
+/* 页面最下方常驻的下一节点提示条：未完成时为中性提示，两项都办结后切绿色完成态。 */
+.cp-nextbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border: 1px solid #cfe4f7;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: var(--v9-shadow);
+}
+
+.cp-nextbar.is-done {
+  border-color: #bfe9d6;
+  background: linear-gradient(180deg, #f5fdf9 0%, #eefaf4 100%);
+  color: #145c43;
+  box-shadow: 0 6px 18px -12px rgba(24, 122, 88, 0.35);
+}
+
+.cp-nextbar-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.55;
+}
+
+.cp-nextbar-text b {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.cp-nextbar.is-done .cp-nextbar-text b {
+  color: #0f5d45;
+}
+
+.cp-nextbar-text > span {
+  font-size: 12px;
+  color: var(--v9-ink-2);
+}
+
+.cp-nextbar.is-done .cp-nextbar-text > span {
+  color: #3c6d5a;
+}
+
+.cp-nextsteps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cp-nextbar .cp-nextstep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid #d7e5f2;
+  border-radius: 999px;
+  background: #f7fbff;
+  color: var(--v9-ink-2);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.65;
+}
+
+.cp-nextbar .cp-nextstep.is-ok {
+  border-color: #bfe9d6;
+  background: #f2fbf6;
+  color: #0f5d45;
+}
+
+.cp-nextbar .cp-nextstep.is-bad {
+  border-color: #f9c9ce;
+  background: #fef5f6;
+  color: #b42318;
+}
+
+.cp-nextbtn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .cp-casenote {
@@ -2670,6 +2889,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .cp-nextbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .cp-nextbtn {
+    align-self: flex-start;
+  }
+
   .cp-col-right {
     grid-column: auto;
   }
@@ -2753,6 +2982,19 @@
   .cp-content.is-lab > .cp-cols {
     grid-column: 1 / -1;
     grid-row: 3;
+  }
+
+  /* 中间栏最下方的下一节点提示：矮屏下压紧，把高度让给表单 */
+  .cp-content.is-lab .cp-nextbar {
+    padding: 6px 12px;
+    gap: 8px;
+  }
+
+  .cp-content.is-lab .cp-nextbar-text {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   /* 项目标题：面包屑与右侧摘要收起（标题与标签已经说明这是哪一关，节点进度在左栏还有一份） */
