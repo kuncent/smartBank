@@ -870,7 +870,7 @@ describe("training business flow and scoring", () => {
       payload: { classId: 101, settings },
     });
 
-    // 第 1 套完成前 3 个节点：案例分 2（300/150 保留 1 位小数），按 50% 权重贡献 1 分。
+    // 第 1 套完成前 3 个节点：案例分 2.1（300 / 141 个模块节点保留 1 位小数），按 50% 权重贡献 1.1 分。
     const pickRoleFor = async (nodeIndex: number, caseNo: number) => {
       const spec = await app.inject({
         method: "GET",
@@ -893,14 +893,14 @@ describe("training business flow and scoring", () => {
     let scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     let counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.caseScores?.map((item) => [item.caseNo, item.score, item.weight])).toEqual([
-      [1, 2, 50],
+      [1, 2.1, 50],
       [2, 0, 50],
       [3, 0, 0],
     ]);
-    expect(counter?.score).toBe(1);
+    expect(counter?.score).toBe(1.1);
     expect(counter?.mixed).toBe(false);
 
-    // 第 2 套同样完成前 3 个节点：两套各贡献 2×50%，模块分回到 2。
+    // 第 2 套同样完成前 3 个节点：两套各贡献 2.1×50%，模块分为 2.1。
     for (const nodeIndex of [0, 1, 2]) {
       await pickRoleFor(nodeIndex, 2);
       const step = await completeNode(headers, "counter", 1, nodeIndex, 2);
@@ -908,8 +908,8 @@ describe("training business flow and scoring", () => {
     }
     scores = (await app.inject({ method: "GET", url: "/api/training/scores", headers })).json() as TrainingProgressView;
     counter = scores.modules.find((item) => item.moduleKey === "counter");
-    expect(counter?.caseScores?.map((item) => item.score)).toEqual([2, 2, 0]);
-    expect(counter?.score).toBe(2);
+    expect(counter?.caseScores?.map((item) => item.score)).toEqual([2.1, 2.1, 0]);
+    expect(counter?.score).toBe(2.1);
 
     // 项目单独指定套次 → 混合态，三次权重不参与，按实际套次（第 2 套）汇总。
     settings.modules.counter.projects["1"] = { visible: true, operable: true, caseNo: 2 };
@@ -923,7 +923,7 @@ describe("training business flow and scoring", () => {
     counter = scores.modules.find((item) => item.moduleKey === "counter");
     expect(counter?.mixed).toBe(true);
     expect(counter?.caseScores).toBeUndefined();
-    expect(counter?.score).toBe(2);
+    expect(counter?.score).toBe(2.1);
   });
 
   it("混合态按各项目实际套次汇总：项目锁定套次后，默认套次的进度不再计入模块分", async () => {

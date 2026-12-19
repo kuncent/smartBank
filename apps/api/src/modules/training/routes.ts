@@ -633,8 +633,11 @@ const CONTENT_VERSION: Partial<Record<TrainingModuleKey, Record<number, number>>
   itl: { 1: 4, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 3, 8: 3, 9: 3, 10: 3, 11: 3, 12: 3, 13: 3 },
 };
 
+/** 内容基线：按 Excel 三套案例全量重建（60 项目 / 519 节点 / 5095 字段），旧内容作答进度全部作废。 */
+const CONTENT_REBUILD_BASE = 100;
+
 export function contentVersionOf(moduleKey: TrainingModuleKey, projectId: number) {
-  return CONTENT_VERSION[moduleKey]?.[projectId] ?? 1;
+  return CONTENT_REBUILD_BASE + (CONTENT_VERSION[moduleKey]?.[projectId] ?? 1);
 }
 
 function isStaleRecord(

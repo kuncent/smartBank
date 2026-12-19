@@ -48,7 +48,8 @@ export type TrainingFieldType =
   | "date"
   | "select"
   | "amtWords"
-  | "amtCells";
+  | "amtCells"
+  | "area";
 
 export interface TrainingFieldSpec {
   key: string;

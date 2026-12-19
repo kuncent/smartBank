@@ -264,6 +264,10 @@ export const FIELD_TYPE_GUIDE: Record<TrainingFieldType, FieldGuide> = {
     title: "金额分位格",
     detail: "从右往左按「元角分」逐位填写，空位留空不补零；与中文大写金额必须一致。",
   },
+  area: {
+    title: "多行文本",
+    detail: "按单据要求完整写明事由或说明，语句通顺、要素齐全，不写与业务无关的内容。",
+  },
 };
 
 /** 命中当前节点的术语卡：按关键词匹配，去重后按命中顺序返回。 */

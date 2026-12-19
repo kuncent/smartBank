@@ -184,12 +184,546 @@ function loadContext(moduleKey: TrainingModuleKey): LegacyContext {
   return loaded;
 }
 
+interface ExcelFieldData {
+  label: string;
+  key: string;
+  ctrl: string;
+  mode: string;
+  a: [string, string, string];
+  changed: boolean;
+  tip: string;
+  note: string;
+}
+
+interface ExcelNodeData {
+  /** 旧引擎中对应节点类型所在的下标，用于复用同一套字段定义与运行态生成逻辑。 */
+  src: number;
+  name: string;
+  role: string;
+  doc: string;
+  fields: ExcelFieldData[];
+}
+
+interface ExcelProjectData {
+  id: number;
+  name: string;
+  chapter: string;
+  nodes: ExcelNodeData[];
+}
+
+interface ExcelContentFile {
+  version: number;
+  source: string;
+  modules: Record<TrainingModuleKey, { projects: ExcelProjectData[] }>;
+}
+
+let excelContentCache: ExcelContentFile | null = null;
+
+function excelContent(): ExcelContentFile {
+  if (!excelContentCache) {
+    excelContentCache = JSON.parse(
+      readFileSync(resolve(vendorRoot(), "excel-content.json"), "utf8"),
+    ) as ExcelContentFile;
+  }
+  return excelContentCache;
+}
+
+function excelProjectOf(moduleKey: TrainingModuleKey, projectId: number): ExcelProjectData | null {
+  return excelContent().modules[moduleKey]?.projects.find((item) => item.id === projectId) ?? null;
+}
+
+function rawProjectOf(moduleKey: TrainingModuleKey, projectId: number): LegacyProject | null {
+  return loadContext(moduleKey).projects.find((item) => item.id === projectId) ?? null;
+}
+
+const effectiveProjectsCache = new Map<TrainingModuleKey, LegacyProject[]>();
+const variantProjectCache = new Map<string, LegacyProject>();
+const patchedCaseCache = new Map<string, Record<string, unknown>>();
+const adaptedStoryCache = new Map<string, string | Record<string, unknown>>();
+const effectiveSpecCache = new Map<string, LegacySpec | null>();
+const origNodeFieldsCache = new Map<string, Array<Map<string, LegacyField>>>();
+const runtimeOverlayCache = new Map<string, Record<string, string>>();
+
+/** 某项目各节点在旧引擎里的原始字段表：用于把 Excel 字段答案映射回案例路径与资料卡取值。 */
+function origNodeFieldMaps(moduleKey: TrainingModuleKey, projectId: number): Array<Map<string, LegacyField>> {
+  const key = `${moduleKey}:${projectId}`;
+  const cached = origNodeFieldsCache.get(key);
+  if (cached) return cached;
+  const ctx = loadContext(moduleKey);
+  const raw = rawProjectOf(moduleKey, projectId);
+  const ep = excelProjectOf(moduleKey, projectId);
+  if (!raw || !ep) return [];
+  const maps = ep.nodes.map((node) => {
+    const map = new Map<string, LegacyField>();
+    let spec: LegacySpec | null = null;
+    try {
+      spec = ctx.specOf(raw, node.src);
+    } catch {
+      spec = null;
+    }
+    for (const field of spec?.fields ?? []) {
+      if (!map.has(field.key)) map.set(field.key, field);
+    }
+    return map;
+  });
+  origNodeFieldsCache.set(key, maps);
+  return maps;
+}
+
+function setNestedValue(target: Record<string, unknown>, path: string, value: unknown) {
+  const clean = path.replace(/^same:/, "");
+  if (!clean || clean.startsWith("rt.") || /[~→]/.test(clean)) return;
+  const parts = clean.split(".").filter(Boolean);
+  if (!parts.length) return;
+  let cursor: Record<string, unknown> = target;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const key = parts[i];
+    if (!cursor[key] || typeof cursor[key] !== "object") cursor[key] = {};
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  cursor[parts[parts.length - 1]] = value;
+}
+
+function readNestedValue(source: unknown, path: string): unknown {
+  const clean = path.replace(/^same:/, "");
+  if (!clean || clean.startsWith("rt.")) return undefined;
+  const parts = clean.split(".").filter(Boolean);
+  let cursor: unknown = source;
+  for (const part of parts) {
+    if (!cursor || typeof cursor !== "object") return undefined;
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return cursor;
+}
+
+/** 案例路径拆成「变更前 / 变更后」两侧；`~a` 后缀表示取变更后的值。 */
+function pathSidesOf(path: string): { base: string; side: "before" | "after" } | null {
+  if (!path || path.startsWith("rt.") || path.startsWith("same:")) return null;
+  const after = path.endsWith("~a");
+  const base = after ? path.slice(0, -2) : path;
+  if (!/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(base)) return null;
+  return { base, side: after ? "after" : "before" };
+}
+
+function sideValueAt(caseData: unknown, basePath: string, side: "before" | "after"): string {
+  const raw = readNestedValue(caseData, basePath);
+  const text = typeof raw === "string" ? raw : "";
+  if (text.includes("→")) {
+    const parts = text.split("→").map((item) => item.trim());
+    return side === "after" ? parts[1] ?? "" : parts[0] ?? "";
+  }
+  return text.trim();
+}
+
+/** 同路径出现多个答案时的取值：优先与原案例值一致的一侧，其次按字段出现顺序取第一个。 */
+function pickSideAnswer(answers: string[], existing: string): string {
+  if (answers.length <= 1) return answers[0] ?? "";
+  const expected = existing.trim();
+  return answers.find((item) => item.trim() === expected) ?? answers[0];
+}
+
+/**
+ * 按 Excel 三套答案覆盖案例对象上对应路径的值；答案列是「—」的自动带出项沿用旧运行态值。
+ * 第 2/3 套先套用旧引擎换要素算法得到底稿，再用 Excel 答案覆盖，保证未列出的派生值（利率、金额、日期约束）也随套次变化。
+ * 同一路径同时有「变更前 / 变更后」字段时，还原成旧引擎的「原值 → 变更后」写法；
+ * 同一路径在不同字段出现多个答案时取与原案例一致者（如 corp2.name 仍取蔬菜基地、biz.currency 仍取 USD），
+ * 各字段判分仍以各自 Excel 答案为准。
+ */
+function patchedCaseFor(moduleKey: TrainingModuleKey, projectId: number, caseNo: number): Record<string, unknown> {
+  const c = Math.min(3, Math.max(1, caseNo || 1));
+  const key = `${moduleKey}:${projectId}:${c}`;
+  const cached = patchedCaseCache.get(key);
+  if (cached) return cached;
+  const raw = rawProjectOf(moduleKey, projectId);
+  const ep = excelProjectOf(moduleKey, projectId);
+  let base: Record<string, unknown>;
+  if (raw && c > 1) {
+    base = buildCaseVariant(
+      (raw.case ?? {}) as Record<string, unknown>,
+      (raw.story ?? {}) as Record<string, unknown>,
+      moduleKey,
+      projectId,
+      c,
+    ).case as Record<string, unknown>;
+  } else {
+    base = JSON.parse(JSON.stringify(raw?.case ?? {})) as Record<string, unknown>;
+  }
+  if (raw && ep) {
+    const maps = origNodeFieldMaps(moduleKey, projectId);
+    const sides = new Map<string, { before: string[]; after: string[] }>();
+    ep.nodes.forEach((node, nodeIndex) => {
+      const map = maps[nodeIndex];
+      if (!map) return;
+      for (const ef of node.fields) {
+        const answer = ef.a[c - 1];
+        if (!answer || answer === "—") continue;
+        const old = map.get(ef.key);
+        if (!old || typeof old.path !== "string") continue;
+        if (old.type === "amtWords" || old.type === "amtCells" || old.type === "pwd2") continue;
+        const sidesOfPath = pathSidesOf(old.path);
+        if (!sidesOfPath) continue;
+        const entry = sides.get(sidesOfPath.base) ?? { before: [], after: [] };
+        const list = entry[sidesOfPath.side];
+        if (!list.includes(answer)) list.push(answer);
+        sides.set(sidesOfPath.base, entry);
+      }
+    });
+    for (const [basePath, entry] of sides) {
+      const rawCase = raw.case ?? {};
+      const before = entry.before.length
+        ? pickSideAnswer(entry.before, sideValueAt(rawCase, basePath, "before"))
+        : undefined;
+      const after = entry.after.length
+        ? pickSideAnswer(entry.after, sideValueAt(rawCase, basePath, "after"))
+        : undefined;
+      const existing = readNestedValue(base, basePath);
+      const text = typeof existing === "string" ? existing : "";
+      const parts = text.includes("→") ? text.split("→").map((side) => side.trim()) : null;
+      if (before !== undefined && after !== undefined) {
+        setNestedValue(base, basePath, before === after ? before : `${before} → ${after}`);
+      } else if (after !== undefined) {
+        const beforeSide = parts ? parts[0] : text.trim();
+        setNestedValue(base, basePath, beforeSide && beforeSide !== after ? `${beforeSide} → ${after}` : after);
+      } else if (before !== undefined) {
+        if (parts && parts[1]) {
+          setNestedValue(base, basePath, before === parts[1] ? before : `${before} → ${parts[1]}`);
+        } else {
+          setNestedValue(base, basePath, before);
+        }
+      }
+    }
+  }
+  patchedCaseCache.set(key, base);
+  return base;
+}
+
+/** Excel 中给出明确答案、且旧字段来自运行态（rt.*）的项：覆盖运行态取值。 */
+function excelRuntimeOverlay(moduleKey: TrainingModuleKey, projectId: number, caseNo: number): Record<string, string> {
+  const c = Math.min(3, Math.max(1, caseNo || 1));
+  const key = `${moduleKey}:${projectId}:${c}`;
+  const cached = runtimeOverlayCache.get(key);
+  if (cached) return cached;
+  const ep = excelProjectOf(moduleKey, projectId);
+  const out: Record<string, string> = {};
+  if (ep) {
+    const maps = origNodeFieldMaps(moduleKey, projectId);
+    ep.nodes.forEach((node, nodeIndex) => {
+      const map = maps[nodeIndex];
+      if (!map) return;
+      for (const ef of node.fields) {
+        const answer = ef.a[c - 1];
+        if (!answer || answer === "—") continue;
+        const old = map.get(ef.key);
+        if (!old || typeof old.path !== "string" || !old.path.startsWith("rt.")) continue;
+        if (old.type === "amtWords" || old.type === "amtCells" || old.type === "pwd2") continue;
+        out[old.path.slice(3)] = answer;
+      }
+    });
+  }
+  runtimeOverlayCache.set(key, out);
+  return out;
+}
+
+function withExcelRuntime(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  caseNo: number,
+  rt: Record<string, unknown>,
+): Record<string, unknown> {
+  const overlay = excelRuntimeOverlay(moduleKey, projectId, caseNo);
+  return Object.keys(overlay).length ? { ...(rt ?? {}), ...overlay } : (rt ?? {});
+}
+
+function storyReplaceDeep<T>(value: T, replacements: Record<string, string>): T {
+  if (typeof value === "string") {
+    let out: string = value;
+    for (const [from, to] of Object.entries(replacements)) {
+      if (!from || from === to) continue;
+      if (out.includes(from)) out = out.split(from).join(to);
+    }
+    return out as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => storyReplaceDeep(item, replacements)) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = storyReplaceDeep(item, replacements);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function circledList(items: string[]): string {
+  const circled = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+  return items
+    .map((item, index) => `${index < circled.length ? circled[index] : `${index + 1}.`} ${item}`)
+    .join("；") + "。";
+}
+
+/** 故事文案：Excel 未提供背景/需求/任务/要求正文，这里保留原文案并把案例要素替换成对应套次的 Excel 答案；
+    节点结构有增减或改名时，把「本次任务」按 Excel 节点序列重写，避免任务步骤与表单节点对不上。 */
+function adaptedStoryFor(moduleKey: TrainingModuleKey, projectId: number, caseNo: number): string | Record<string, unknown> {
+  const c = Math.min(3, Math.max(1, caseNo || 1));
+  const key = `${moduleKey}:${projectId}:${c}`;
+  const cached = adaptedStoryCache.get(key);
+  if (cached !== undefined) return cached;
+  const raw = rawProjectOf(moduleKey, projectId);
+  const ep = excelProjectOf(moduleKey, projectId);
+  if (!raw) return {};
+  const context = loadContext(moduleKey);
+  let oldCase: Record<string, unknown>;
+  let story: unknown;
+  if (c > 1) {
+    // 第 2/3 套先用旧引擎换要素算法生成原案例底稿：任务文案与替换前的案例值都出自这里。
+    const variant = buildCaseVariant(
+      (raw.case ?? {}) as Record<string, unknown>,
+      (raw.story ?? {}) as Record<string, unknown>,
+      moduleKey,
+      projectId,
+      c,
+    );
+    oldCase = variant.case as Record<string, unknown>;
+    story = variant.story;
+  } else {
+    oldCase = (raw.case ?? {}) as Record<string, unknown>;
+    story = JSON.parse(JSON.stringify(raw.story ?? {}));
+  }
+  if (ep) {
+    const maps = origNodeFieldMaps(moduleKey, projectId);
+    const patched = patchedCaseFor(moduleKey, projectId, c);
+    const replacements: Record<string, string> = {};
+    ep.nodes.forEach((node, nodeIndex) => {
+      const map = maps[nodeIndex];
+      if (!map) return;
+      for (const ef of node.fields) {
+        const answer = ef.a[c - 1];
+        if (!answer || answer === "—") continue;
+        const old = map.get(ef.key);
+        if (!old || !old.path) continue;
+        if (old.type === "amtWords" || old.type === "amtCells" || old.type === "pwd2") continue;
+        if (typeof old.path === "string" && old.path.startsWith("same:")) continue;
+        let oldValue = "";
+        let newValue = "";
+        try {
+          oldValue = String(context.pick(oldCase, {}, old.path as string) ?? "").trim();
+          newValue = String(context.pick(patched, {}, old.path as string) ?? "").trim();
+        } catch {
+          oldValue = "";
+          newValue = "";
+        }
+        if (oldValue.length < 2 || !newValue || oldValue === newValue) continue;
+        if (!(oldValue in replacements)) replacements[oldValue] = newValue;
+      }
+    });
+    // 长串优先替换，避免短账号片段先被替换破坏长串。
+    const ordered = Object.fromEntries(
+      Object.entries(replacements).sort((a, b) => b[0].length - a[0].length),
+    );
+    story = storyReplaceDeep(story, ordered);
+    const oldNames = raw.nodes.map((node) => node[0]);
+    const newNames = ep.nodes.map((node) => node.name);
+    const changed = oldNames.length !== newNames.length || oldNames.some((name, index) => name !== newNames[index]);
+    if (changed && story && typeof story === "object" && !Array.isArray(story)) {
+      (story as Record<string, unknown>).task = circledList(newNames);
+    }
+  }
+  adaptedStoryCache.set(key, story as string | Record<string, unknown>);
+  return story as string | Record<string, unknown>;
+}
+
+const CONTROLLED_OPTIONS = (oldOpts: string[], answerValues: string[]): string[] => {
+  const list = [...oldOpts];
+  const norm = (s: string) => s.replace(/\s+/g, "").replace(/^[0-9]+/, "").toUpperCase();
+  for (const ans of answerValues) {
+    if (!ans || ans === "—" || list.includes(ans)) continue;
+    const index = list.findIndex((option) => {
+      if (norm(option) === norm(ans)) return true;
+      if (option.length >= 3 && ans.startsWith(`${option} `)) return true;
+      return false;
+    });
+    if (index >= 0) list[index] = ans;
+    else list.push(ans);
+  }
+  return list;
+};
+
+type ExcelTaggedField = LegacyField & { __excel?: ExcelFieldData };
+
+/** 字段在某套次下的 Excel 明确答案；「—」为自动带出项，返回 null。 */
+function excelAnswerOf(field: LegacyField, caseNo: number): string | null {
+  const ef = (field as ExcelTaggedField).__excel;
+  if (!ef) return null;
+  const answer = ef.a[Math.min(3, Math.max(1, caseNo || 1)) - 1];
+  return answer && answer !== "—" ? answer : null;
+}
+
+function normText(value: unknown): string {
+  return String(value == null ? "" : value)
+    .trim()
+    .replace(/[\s\u3000]/g, "")
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248))
+    .toUpperCase();
+}
+
+function numValue(value: unknown): number {
+  const parsed = Number(String(value).replace(/[,，\s¥￥]/g, ""));
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function matchesExpectedType(type: string, got: string, expected: string): boolean {
+  if (type === "num") {
+    const left = numValue(got);
+    const right = numValue(expected);
+    return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) < 1e-6;
+  }
+  return normText(got) === normText(expected);
+}
+
+/**
+ * 以 Excel 答案为标准的判分适配：字段有明确 Excel 答案时，用常量路径把「应有值」固定为 Excel 答案，
+ * 其余格式提示、选择/数字校验、必填提示仍走旧引擎 checkField；
+ * 少数旧引擎里由案例公式推算的栏位（凭证起始号、留存额度等）及跨字段约束与 Excel 不一致时，以 Excel 答案为准。
+ */
+function checkEffectiveField(
+  context: LegacyContext,
+  field: LegacyField,
+  caseData: Record<string, unknown>,
+  rt: Record<string, unknown>,
+  form: Record<string, string>,
+  caseNo: number,
+): { key: string; label: string; got: string; want: string; ok: boolean; reason: string } {
+  const expected = excelAnswerOf(field, caseNo);
+  if (expected === null) {
+    const result = context.checkField(field, caseData, rt, form);
+    // 少数节点顺序与旧引擎不同（如柜面 22 先销户再变更关联还款）：旧路径取不到值时，
+    // 退回同名字段键的运行态值（rt.oldAccount 等），避免前置节点已生成的数据找不到。
+    if (!result.ok && !result.want && typeof field.path === "string" && field.path.startsWith("rt.")
+      && field.path !== `rt.${field.key}`) {
+      const alt = rt[field.key];
+      if (alt != null && String(alt).trim() !== "") {
+        const altResult = context.checkField({ ...field, path: `rt.${field.key}` }, caseData, rt, form);
+        if (altResult.want) return altResult;
+      }
+    }
+    return result;
+  }
+  if (field.type === "pwd2") return context.checkField(field, caseData, rt, form);
+  if (field.type === "amtWords" || field.type === "amtCells") {
+    const result = context.checkField(field, caseData, rt, form);
+    if (!result.ok) {
+      const got = result.got;
+      if (field.type === "amtWords") {
+        const clean = (text: string) =>
+          text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248))
+            .replace(/\s+/g, "")
+            .replace(/^(人民币|美元|欧元|港币|日元|英镑|CNY|USD|EUR|HKD|JPY|GBP)/i, "")
+            .replace(/圆/g, "元")
+            .replace(/正$/, "整");
+        if (got && clean(got) === clean(expected)) return { ...result, want: expected, ok: true, reason: "" };
+      } else {
+        const pad = (text: string) => {
+          let digits = String(text ?? "").replace(/[^0-9_]/g, "");
+          if (digits.length > 10) digits = digits.slice(-10);
+          while (digits.length < 10) digits = `_${digits}`;
+          return digits.replace(/^_+/, (m) => "0".repeat(m.length));
+        };
+        if (got && /[0-9]/.test(got) && pad(got) === pad(expected)) return { ...result, want: expected, ok: true, reason: "" };
+      }
+    }
+    return result;
+  }
+  const pinned: LegacyField = { ...field, path: () => expected };
+  const result = context.checkField(pinned, caseData, rt, form);
+  if (!result.ok && result.got && matchesExpectedType(field.type, result.got, expected)) {
+    return { ...result, want: expected, ok: true, reason: "" };
+  }
+  return result;
+}
+
+function buildExcelField(old: LegacyField, ef: ExcelFieldData, nodeFields: ExcelFieldData[]): LegacyField {
+  const answers = nodeFields.filter((item) => item.key === ef.key).flatMap((item) => item.a);
+  const tip = ef.note && !ef.tip.includes(ef.note) ? `${ef.tip}（${ef.note}）` : ef.tip;
+  const options = old.type === "select" ? CONTROLLED_OPTIONS(old.opts ?? [], answers) : old.opts;
+  const field: LegacyField = { ...old, label: ef.label, tip, opts: options ?? undefined };
+  (field as LegacyField & { __excel?: ExcelFieldData }).__excel = ef;
+  return field;
+}
+
+/** 按 Excel 节点/字段顺序改造旧引擎生成的节点规格：节点名、岗位、单据、字段名、提示与字段集合都以 Excel 为准。 */
+function effectiveSpecAt(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo = 1,
+): LegacySpec | null {
+  const c = Math.min(3, Math.max(1, caseNo || 1));
+  const key = `${moduleKey}:${projectId}:${nodeIndex}:${c}`;
+  if (effectiveSpecCache.has(key)) return effectiveSpecCache.get(key) ?? null;
+  const ep = excelProjectOf(moduleKey, projectId);
+  const node = ep?.nodes[nodeIndex];
+  const raw = rawProjectOf(moduleKey, projectId);
+  if (!ep || !node || !raw) {
+    effectiveSpecCache.set(key, null);
+    return null;
+  }
+  let orig: LegacySpec | null = null;
+  try {
+    const caseData = patchedCaseFor(moduleKey, projectId, c);
+    orig = loadContext(moduleKey).specOf({ ...raw, case: caseData }, node.src);
+  } catch {
+    orig = null;
+  }
+  if (!orig) {
+    effectiveSpecCache.set(key, null);
+    return null;
+  }
+  const byKey = new Map<string, LegacyField>();
+  for (const field of orig.fields ?? []) {
+    if (!byKey.has(field.key)) byKey.set(field.key, field);
+  }
+  const fields: LegacyField[] = [];
+  for (const ef of node.fields) {
+    const old = byKey.get(ef.key);
+    if (!old) continue;
+    fields.push(buildExcelField(old, ef, node.fields));
+  }
+  const spec: LegacySpec = {
+    ...orig,
+    name: node.name,
+    r: node.role,
+    title: node.doc,
+    fields,
+  };
+  effectiveSpecCache.set(key, spec);
+  return spec;
+}
+
 export function listProjects(moduleKey: TrainingModuleKey): LegacyProject[] {
-  return loadContext(moduleKey).projects;
+  const cached = effectiveProjectsCache.get(moduleKey);
+  if (cached) return cached;
+  const ctx = loadContext(moduleKey);
+  const ep = excelContent().modules[moduleKey]?.projects ?? [];
+  const projects: LegacyProject[] = ep.map((item) => {
+    const raw = ctx.projects.find((project) => project.id === item.id);
+    if (!raw) throw new Error(`实训项目不存在：${moduleKey}:${item.id}`);
+    return {
+      id: item.id,
+      name: item.name,
+      chapter: item.chapter,
+      domain: raw.domain,
+      story: adaptedStoryFor(moduleKey, item.id, 1),
+      case: patchedCaseFor(moduleKey, item.id, 1),
+      quiz: raw.quiz,
+      nodes: item.nodes.map((node) => [node.name, raw.nodes[node.src]?.[1] ?? ""] as [string, string]),
+    };
+  });
+  effectiveProjectsCache.set(moduleKey, projects);
+  return projects;
 }
 
 export function findProject(moduleKey: TrainingModuleKey, projectId: number): LegacyProject | undefined {
-  return loadContext(moduleKey).projects.find((project) => project.id === projectId);
+  return listProjects(moduleKey).find((project) => project.id === projectId);
 }
 
 /**
@@ -221,17 +755,30 @@ export function authAccountsOf(moduleKey: TrainingModuleKey): {
   };
 }
 
-/** 按套次派生案例：套次 1 为教材原案例，2/3 由确定性算法换要素。 */
+/** 按套次取案例：套次 1/2/3 的案例答案全部来自 Excel，故事文案同步替换案例要素。 */
 export function projectForCase(moduleKey: TrainingModuleKey, project: LegacyProject, caseNo = 1): LegacyProject {
-  if (!caseNo || caseNo === 1) return project;
-  const variant = buildCaseVariant(
-    (project.case ?? {}) as Record<string, unknown>,
-    (project.story ?? {}) as Record<string, unknown>,
-    moduleKey,
-    project.id,
-    caseNo,
-  );
-  return { ...project, case: variant.case, story: variant.story };
+  const c = Math.min(3, Math.max(1, caseNo || 1));
+  if (!excelProjectOf(moduleKey, project.id)) {
+    if (!caseNo || caseNo === 1) return project;
+    const variant = buildCaseVariant(
+      (project.case ?? {}) as Record<string, unknown>,
+      (project.story ?? {}) as Record<string, unknown>,
+      moduleKey,
+      project.id,
+      caseNo,
+    );
+    return { ...project, case: variant.case, story: variant.story };
+  }
+  const key = `${moduleKey}:${project.id}:${c}`;
+  const cached = variantProjectCache.get(key);
+  if (cached) return cached;
+  const variant: LegacyProject = {
+    ...project,
+    case: patchedCaseFor(moduleKey, project.id, c),
+    story: adaptedStoryFor(moduleKey, project.id, c),
+  };
+  variantProjectCache.set(key, variant);
+  return variant;
 }
 
 /** 随堂检验题：第 1/2 套取基础题库，第 3 套取 3 道基础 + 2 道情景应用；round 为重做轮次。 */
@@ -243,11 +790,11 @@ export function quizOf(
   round = 0,
 ): LegacyQuizQuestion[] | null {
   const context = loadContext(moduleKey);
-  const project = context.projects.find((item) => item.id === projectId);
+  const project = listProjects(moduleKey).find((item) => item.id === projectId);
   const node = project?.nodes[nodeIndex];
   if (!project || !node) return null;
   const type = node[1];
-  const own = project.quiz?.[type];
+  const own = rawProjectOf(moduleKey, projectId)?.quiz?.[type];
   const base = own && own.length ? own : context.quiz?.[type];
   if (!base || !base.length) return null;
   let h = 0;
@@ -323,11 +870,11 @@ export function publicSpec(
   caseNo = 1,
 ): TrainingNodeSpec | null {
   const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = listProjects(moduleKey).find((item) => item.id === projectId);
   if (!baseProject || nodeIndex < 0 || nodeIndex >= baseProject.nodes.length) return null;
-  const project = projectForCase(moduleKey, baseProject, caseNo);
-  const spec = context.specOf(project, nodeIndex);
-  // 单据名称优先取节点自带标题，其次取单据字典（DOCS）里的正式名称，
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  if (!spec) return null;
+  // 单据名称优先取节点自带标题（Excel 的「单据」列），其次取单据字典（DOCS）里的正式名称，
   // 最后才退回节点类型代码；避免页面上出现 custP / openP 这类内部代码。
   const docTitle = context.docs?.[spec.d ?? ""]?.title ?? "";
   const document = spec.title || docTitle || (/[\u4e00-\u9fa5]/.test(spec.d ?? "") ? spec.d : "") || "";
@@ -346,13 +893,11 @@ export function publicSpec(
 
 /** 项目各节点的办理岗位，与 publicSpec 同源；用于判定流程中的跨岗位接力点。 */
 export function nodeRolesOf(moduleKey: TrainingModuleKey, projectId: number, caseNo = 1): string[] {
-  const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return [];
-  const project = projectForCase(moduleKey, baseProject, caseNo);
   return baseProject.nodes.map((_, index) => {
     try {
-      return (context.specOf(project, index).r ?? "").trim();
+      return (effectiveSpecAt(moduleKey, projectId, index, caseNo)?.r ?? "").trim();
     } catch {
       return "";
     }
@@ -396,20 +941,33 @@ export function materialsOf(
   caseNo = 1,
 ): TrainingMaterialGroup[] {
   const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return [];
   const project = projectForCase(moduleKey, baseProject, caseNo);
-  const spec = context.specOf(project, nodeIndex);
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  if (!spec) return [];
   const caseData = (project.case ?? {}) as Record<string, unknown>;
+  const runRt = withExcelRuntime(moduleKey, projectId, caseNo, rt);
   const groups = new Map<string, TrainingMaterialGroup>();
 
   for (const field of spec.fields ?? []) {
     if (field.type === "pwd2" || field.amKey) continue;
+    const expected = excelAnswerOf(field, caseNo);
     let value = "";
-    try {
-      value = String(context.pick(caseData, rt, field.path as string) ?? "");
-    } catch {
-      value = "";
+    if (expected !== null) {
+      // 资料区展示的取值与判分口径一致：Excel 给出明确答案的栏位直接用该答案（含同路径多答案的跨节点字段）。
+      value = expected;
+    } else {
+      try {
+        value = String(context.pick(caseData, runRt, field.path as string) ?? "");
+      } catch {
+        value = "";
+      }
+      if (!value.trim() && typeof field.path === "string" && field.path.startsWith("rt.")
+        && field.path !== `rt.${field.key}`) {
+        const alt = runRt[field.key];
+        if (alt != null && String(alt).trim() !== "") value = String(alt);
+      }
     }
     if (field.type === "pwd" && !value) value = form[field.key] ?? "";
     const source = field.src || "案例资料";
@@ -689,9 +1247,10 @@ export function caseCardsOf(
   caseNo = 1,
 ): TrainingMaterialGroup[] {
   const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return [];
   const project = projectForCase(moduleKey, baseProject, caseNo);
+  const runRt = withExcelRuntime(moduleKey, projectId, caseNo, rt);
   const caseData = asRecord(project.case) ?? {};
   const cards: TrainingMaterialGroup[] = [];
   const addCard = (source: string, items: TrainingMaterialGroup["items"]) => {
@@ -722,8 +1281,8 @@ export function caseCardsOf(
     const tellerRows = tellerAuthItems(context);
     if ([...Object.keys(acct), ...Object.keys(biz)].some((key) => /voucherType|chequeType/.test(key))) {
       const stock =
-        stockOfValue(context, context.pick(caseData, rt, "acct.voucherType")) ??
-        stockOfValue(context, context.pick(caseData, rt, "acct.chequeType")) ??
+        stockOfValue(context, context.pick(caseData, runRt, "acct.voucherType")) ??
+        stockOfValue(context, context.pick(caseData, runRt, "acct.chequeType")) ??
         context.stock?.["902"];
       if (stock) tellerRows.push({ label: "凭证号段", value: `${stock.name}：${stock.start} – ${stock.end}` });
     }
@@ -786,7 +1345,7 @@ export function caseCardsOf(
     ]);
   }
 
-  addCard("本笔记账数据（系统生成，可直接抄录）", runtimeItemsOf(context, moduleKey, rt));
+  addCard("本笔记账数据（系统生成，可直接抄录）", runtimeItemsOf(context, moduleKey, runRt));
   return cards;
 }
 
@@ -821,7 +1380,8 @@ interface CaseParty {
 function partyOf(key: CaseParty["key"], source: unknown, accounts: unknown[]): CaseParty | null {
   if (!source || typeof source !== "object") return null;
   const data = source as Record<string, unknown>;
-  const name = String(data.cn ?? data.name ?? "").trim();
+  const rawName = String(data.cn ?? data.name ?? "").trim();
+  const name = rawName.includes("→") ? rawName.split("→")[0].trim() : rawName;
   if (!name) return null;
   const ids = new Set<string>();
   for (const holder of [data, ...accounts]) {
@@ -863,16 +1423,11 @@ export function customerOf(
   caseNo = 1,
   materials: TrainingMaterialGroup[] = [],
 ): string | null {
-  const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return null;
   const project = projectForCase(moduleKey, baseProject, caseNo);
-  let spec: LegacySpec;
-  try {
-    spec = context.specOf(project, nodeIndex);
-  } catch {
-    return null;
-  }
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  if (!spec) return null;
   const parties = collectParties((project.case ?? {}) as Record<string, unknown>);
   if (INTERNAL_NODE.test(spec.name ?? "")) return null;
   const names = new Set(parties.map((party) => party.name));
@@ -994,14 +1549,17 @@ export function evaluateNode(input: {
   quizCount?: number;
 }): NodeEvaluation | null {
   const context = loadContext(input.moduleKey);
-  const baseProject = context.projects.find((item) => item.id === input.projectId);
+  const caseNo = input.caseNo ?? 1;
+  const baseProject = findProject(input.moduleKey, input.projectId);
   if (!baseProject) return null;
-  const project = projectForCase(input.moduleKey, baseProject, input.caseNo ?? 1);
-  const spec = context.specOf(project, input.nodeIndex);
+  const project = projectForCase(input.moduleKey, baseProject, caseNo);
+  const spec = effectiveSpecAt(input.moduleKey, input.projectId, input.nodeIndex, caseNo);
+  if (!spec) return null;
   const caseData = (project.case ?? {}) as Record<string, unknown>;
+  const runRt = withExcelRuntime(input.moduleKey, input.projectId, caseNo, input.rt);
 
   const fields: EvaluatedField[] = (spec.fields ?? []).map((field) => {
-    const result = context.checkField(field, caseData, input.rt, input.form);
+    const result = checkEffectiveField(context, field, caseData, runRt, input.form, caseNo);
     // 未填写的栏位不记为作答错误：误点提交不应留下错误记录。
     const raw = String(input.form[field.key] ?? "").trim();
     const filled = field.type === "amtCells" ? /[0-9]/.test(raw) : raw.length > 0;
@@ -1142,14 +1700,16 @@ export function answerKeyOf(
   rt: Record<string, unknown> = {},
 ): Record<string, string> {
   const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return {};
   const project = projectForCase(moduleKey, baseProject, caseNo);
-  const spec = context.specOf(project, nodeIndex);
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  if (!spec) return {};
   const caseData = (project.case ?? {}) as Record<string, unknown>;
+  const runRt = withExcelRuntime(moduleKey, projectId, caseNo, rt);
   const form: Record<string, string> = {};
   for (const field of spec.fields ?? []) {
-    const result = context.checkField(field, caseData, rt, form);
+    const result = checkEffectiveField(context, field, caseData, runRt, form, caseNo);
     form[field.key] = result.want ?? "";
   }
   return form;
@@ -1259,15 +1819,17 @@ export function nodeSkillIndex(moduleKey: TrainingModuleKey): NodeSkillEntry[] {
   return entries;
 }
 
-export function initialRuntime(moduleKey: TrainingModuleKey, projectId: number, caseNo = 1): Record<string, unknown> {  const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+export function initialRuntime(moduleKey: TrainingModuleKey, projectId: number, caseNo = 1): Record<string, unknown> {
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return {};
   const project = projectForCase(moduleKey, baseProject, caseNo);
+  let rt: Record<string, unknown> = {};
   try {
-    return context.initRT(project, {});
+    rt = loadContext(moduleKey).initRT(project, {});
   } catch {
-    return {};
+    rt = {};
   }
+  return withExcelRuntime(moduleKey, projectId, caseNo, rt);
 }
 
 export function runCompletion(
@@ -1278,12 +1840,11 @@ export function runCompletion(
   form: Record<string, string>,
   caseNo = 1,
 ) {
-  const context = loadContext(moduleKey);
-  const baseProject = context.projects.find((item) => item.id === projectId);
+  const baseProject = findProject(moduleKey, projectId);
   if (!baseProject) return;
   const project = projectForCase(moduleKey, baseProject, caseNo);
-  const spec = context.specOf(project, nodeIndex);
-  if (typeof spec.prod === "function") {
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  if (spec && typeof spec.prod === "function") {
     try {
       spec.prod(rt, form);
     } catch {

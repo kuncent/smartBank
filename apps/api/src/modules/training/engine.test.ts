@@ -225,7 +225,7 @@ describe("实训内容引擎契约", () => {
         }
       }
     }
-    expect(completed).toBeGreaterThan(1800);
+    expect(completed).toBe(519 * 3);
   });
 
   it("每个节点的普通栏位都有标准答案，且都有随堂检验题", () => {
@@ -379,8 +379,10 @@ describe("实训内容引擎契约", () => {
     for (const moduleKey of MODULES) {
       for (const project of listProjects(moduleKey)) {
         const caseData = (project.case ?? {}) as Record<string, Record<string, unknown> | undefined>;
+        // 同一路径跨节点出现不同 Excel 答案时案例值以「A → B」保留两侧，签署人取任一侧都算本节点客户。
         const names = [caseData.cust?.cn ?? caseData.cust?.name, caseData.corp?.name, caseData.corp2?.name]
-          .map((value) => String(value ?? "").trim())
+          .flatMap((value) => String(value ?? "").split("→"))
+          .map((value) => value.trim())
           .filter(Boolean);
         for (let index = 0; index < project.nodes.length; index += 1) {
           const nodeName = project.nodes[index][0];
@@ -526,7 +528,7 @@ describe("案例情景资料卡（原型口径）", () => {
     expect(after?.items.map((item) => item.value)).toEqual(["1001234853", "200000123272000"]);
   });
 
-  it("60 项实训 607 个节点按标准答案逐节点办结，全部通过", () => {
+  it("60 项实训 519 个节点按标准答案逐节点办结，全部通过", () => {
     let projects = 0;
     let nodes = 0;
     for (const moduleKey of MODULES) {
@@ -553,7 +555,7 @@ describe("案例情景资料卡（原型口径）", () => {
       }
     }
     expect(projects).toBe(60);
-    expect(nodes).toBe(607);
+    expect(nodes).toBe(519);
   });
 
   it("右侧资料卡不缺表单信息：全部字段的答案都能在卡片中找到（系统推算 / 手工书写类除外）", () => {

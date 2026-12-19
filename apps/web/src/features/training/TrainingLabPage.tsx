@@ -274,6 +274,20 @@ function FieldControl({
       </div>
     );
   }
+  if (field.type === "area") {
+    return (
+      <textarea
+        id={controlId}
+        value={value ?? ""}
+        disabled={disabled}
+        rows={2}
+        aria-required={required || undefined}
+        aria-describedby={describedBy}
+        placeholder="按案例资料逐字录入"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
   // 口令类字段用文本框 + 掩码显示：浏览器会把 type="password" 的表单当登录表单，
   // 弹窗卸载后弹出「保存密码」气泡并抢走整页输入。
   const masked = field.type === "pwd" || field.type === "pwd2";
