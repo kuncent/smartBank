@@ -239,7 +239,7 @@ const PROJECTS = [
     req: ['通知存款起存金额 5 万元，支取须提前通知，未按通知支取按活期计息。', '支取通知登记后不得直接修改，须取消后重新通知；通知取消后本次通知作废。', '无预约支取不需选择预约编号，利息按活期计算。']
   },
   cust: { cn: '吴忠善', en: 'WU ZHONGSHAN', sex: 'F 女', nation: '16 佤族', idType: '11 身份证', idNo: '357844197704224722', birth: '1977-04-22', issue: '彭城市大鹏新区公安局', vFrom: '2024-04-22', vTo: '2044-04-22', resident: '1 是', risk: '1 低', addrH: '彭城市大鹏新区建设路 12 号', addrC: '彭城市大鹏新区建设路 12 号 6 栋 903', phone: '19834550989' },
-  acct: { customerNo: '1001234671', account: '200000123250301', currency: 'CNY 人民币', cashFlag: 'C 钞户', acctNature: '02 个人储蓄户', acctClass: 'I 类户', voucherType: '904 金卡(IC卡)', drawType: '4 密码', pwd: '268480', notice: '901 一天', interestRate: '0.80' },
+  acct: { customerNo: '1001234671', account: '200000123268000', currency: 'CNY 人民币', cashFlag: 'C 钞户', acctNature: '02 个人储蓄户', acctClass: 'I 类户', voucherType: '904 金卡(IC卡)', drawType: '4 密码', pwd: '268480', notice: '901 一天', interestRate: '0.80' },
   biz: { kind: '通知存款', deposit: '2407559', withdraw: '2407559', reserveAmt: '52721', reserveDate: '2026-11-27', days: '1 天', source: '01 现金', feeType: 'F 免费', reason: '家中急事，临时用款' },
   note: '客户资料、密码、金额、通知金额取自原项目八案例（B:2406-2424）；通知存款账号与客户号由本流程建档、开立节点生成。通知支取日期按一天通知存款「提前一日」修正为业务日次日 2026-11-27。'
 },

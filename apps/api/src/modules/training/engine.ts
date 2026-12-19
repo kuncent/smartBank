@@ -242,7 +242,6 @@ const patchedCaseCache = new Map<string, Record<string, unknown>>();
 const adaptedStoryCache = new Map<string, string | Record<string, unknown>>();
 const effectiveSpecCache = new Map<string, LegacySpec | null>();
 const origNodeFieldsCache = new Map<string, Array<Map<string, LegacyField>>>();
-const runtimeOverlayCache = new Map<string, Record<string, string>>();
 
 /** 某项目各节点在旧引擎里的原始字段表：用于把 Excel 字段答案映射回案例路径与资料卡取值。 */
 function origNodeFieldMaps(moduleKey: TrainingModuleKey, projectId: number): Array<Map<string, LegacyField>> {
@@ -397,41 +396,25 @@ function patchedCaseFor(moduleKey: TrainingModuleKey, projectId: number, caseNo:
   return base;
 }
 
-/** Excel 中给出明确答案、且旧字段来自运行态（rt.*）的项：覆盖运行态取值。 */
-function excelRuntimeOverlay(moduleKey: TrainingModuleKey, projectId: number, caseNo: number): Record<string, string> {
-  const c = Math.min(3, Math.max(1, caseNo || 1));
-  const key = `${moduleKey}:${projectId}:${c}`;
-  const cached = runtimeOverlayCache.get(key);
-  if (cached) return cached;
-  const ep = excelProjectOf(moduleKey, projectId);
-  const out: Record<string, string> = {};
-  if (ep) {
-    const maps = origNodeFieldMaps(moduleKey, projectId);
-    ep.nodes.forEach((node, nodeIndex) => {
-      const map = maps[nodeIndex];
-      if (!map) return;
-      for (const ef of node.fields) {
-        const answer = ef.a[c - 1];
-        if (!answer || answer === "—") continue;
-        const old = map.get(ef.key);
-        if (!old || typeof old.path !== "string" || !old.path.startsWith("rt.")) continue;
-        if (old.type === "amtWords" || old.type === "amtCells" || old.type === "pwd2") continue;
-        out[old.path.slice(3)] = answer;
-      }
-    });
-  }
-  runtimeOverlayCache.set(key, out);
-  return out;
-}
-
+/**
+ * 补全运行态中由案例预置、但旧引擎初始化未带出的键：
+ * 部分项目在 Excel 中省略了开户节点，案例直接给出账号与卡号（acct.account / acct.voucherNo），
+ * 后续冻结、挂失、换卡节点都应读取该初始卡号，而不是再用 Excel 答案覆盖运行态（否则换卡后的新卡号会被旧值覆盖）。
+ */
 function withExcelRuntime(
   moduleKey: TrainingModuleKey,
   projectId: number,
   caseNo: number,
   rt: Record<string, unknown>,
 ): Record<string, unknown> {
-  const overlay = excelRuntimeOverlay(moduleKey, projectId, caseNo);
-  return Object.keys(overlay).length ? { ...(rt ?? {}), ...overlay } : (rt ?? {});
+  const out: Record<string, unknown> = { ...(rt ?? {}) };
+  const caseData = patchedCaseFor(moduleKey, projectId, caseNo);
+  const acct = (caseData.acct ?? {}) as Record<string, unknown>;
+  const text = (value: unknown) => (value == null ? "" : String(value).trim());
+  if (!text(out.account) && text(acct.account)) out.account = text(acct.account);
+  if (!text(out.customerNo) && text(acct.customerNo)) out.customerNo = text(acct.customerNo);
+  if (!text(out.cardNo) && text(acct.voucherNo)) out.cardNo = text(acct.voucherNo);
+  return out;
 }
 
 function storyReplaceDeep<T>(value: T, replacements: Record<string, string>): T {

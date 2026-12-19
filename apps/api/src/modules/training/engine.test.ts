@@ -225,7 +225,7 @@ describe("实训内容引擎契约", () => {
         }
       }
     }
-    expect(completed).toBe(519 * 3);
+    expect(completed).toBe(520 * 3);
   });
 
   it("每个节点的普通栏位都有标准答案，且都有随堂检验题", () => {
@@ -528,7 +528,7 @@ describe("案例情景资料卡（原型口径）", () => {
     expect(after?.items.map((item) => item.value)).toEqual(["1001234853", "200000123272000"]);
   });
 
-  it("60 项实训 519 个节点按标准答案逐节点办结，全部通过", () => {
+  it("60 项实训 520 个节点按标准答案逐节点办结，全部通过", () => {
     let projects = 0;
     let nodes = 0;
     for (const moduleKey of MODULES) {
@@ -555,7 +555,7 @@ describe("案例情景资料卡（原型口径）", () => {
       }
     }
     expect(projects).toBe(60);
-    expect(nodes).toBe(519);
+    expect(nodes).toBe(520);
   });
 
   it("右侧资料卡不缺表单信息：全部字段的答案都能在卡片中找到（系统推算 / 手工书写类除外）", () => {

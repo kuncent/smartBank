@@ -67,27 +67,31 @@ for (const moduleKey of Object.keys(VENDOR)) {
         id: project.projectId,
         name: project.name,
         chapter: project.chapter,
-        nodes: project.nodes.map((node) => {
-          const srcName = SPECIAL[`${moduleKey}:${project.projectId}:${node.name}`] ?? node.name;
-          const src = rawProject.nodes.indexOf(srcName);
-          if (src < 0) throw new Error(`unmapped node ${moduleKey}:${project.projectId}:${node.name}`);
-          return {
-            src,
-            name: node.name,
-            role: node.role,
-            doc: node.doc,
-            fields: node.fields.map((field) => ({
-              label: field.label,
-              key: field.key,
-              ctrl: field.type,
-              mode: field.mode,
-              a: [field.a1, field.a2, field.a3],
-              changed: field.changed === "是",
-              tip: field.tip,
-              note: field.note,
-            })),
-          };
-        }),
+        // Excel 行序在个别项目里与业务流程相反（如支票兑付排在提回借方复核之前、来账排在往账之前），
+        // 统一按旧引擎原型节点序号（src）升序排列，保证节点顺序与故事任务、前置依赖及业务规则一致。
+        nodes: project.nodes
+          .map((node) => {
+            const srcName = SPECIAL[`${moduleKey}:${project.projectId}:${node.name}`] ?? node.name;
+            const src = rawProject.nodes.indexOf(srcName);
+            if (src < 0) throw new Error(`unmapped node ${moduleKey}:${project.projectId}:${node.name}`);
+            return {
+              src,
+              name: node.name,
+              role: node.role,
+              doc: node.doc,
+              fields: node.fields.map((field) => ({
+                label: field.label,
+                key: field.key,
+                ctrl: field.type,
+                mode: field.mode,
+                a: [field.a1, field.a2, field.a3],
+                changed: field.changed === "是",
+                tip: field.tip,
+                note: field.note,
+              })),
+            };
+          })
+          .sort((left, right) => left.src - right.src),
       };
     }),
   };

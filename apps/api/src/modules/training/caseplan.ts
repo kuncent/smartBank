@@ -39,7 +39,10 @@ const CP_SKIP = ["currency", "cashFlag", "acctType", "acctNature", "voucherType"
   "authUser", "creditScore", "nfScore", "totalScore", "workingCap", "newDemand", "creditSuggest", "creditGrade",
   "finalGrade", "foundYear", "termYears", "invDays", "recvDays", "payDays", "staff", "qty", "applyCount", "moveCount",
   "returnCount", "cashCheck", "transferCheck", "voucherBox", "voucherStock", "boxNo", "unitZip", "zip", "houseArea",
-  "propertyArea", "exchArea", "issue", "note"];
+  "propertyArea", "exchArea", "issue", "note",
+  // 重空凭证号、支票号与初始账号必须落在案例库存号段内，不能随机拆数字；各套沿用同一号段，保证起止连续、不越界。
+  "voucherNo", "startNo", "endNo", "moveStart", "moveEnd", "returnStart", "returnEnd", "backStart", "backEnd",
+  "chequeNo", "cashChequeNo", "transferChequeNo", "wdChequeNo", "termChequeNo", "account"];
 
 const CP_IDW = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
 const CP_IDC = "10X98765432";
@@ -65,12 +68,49 @@ function cpPad(n: number, w: number) {
   return String(n).padStart(w, "0");
 }
 
-function cpIdNo(prefix: string, birth: string, rnd: () => number) {
+function cpIdNo(prefix: string, birth: string, rnd: () => number, parity?: number) {
   const b = String(birth || "1990-01-01").replace(/-/g, "");
-  const body = String(prefix || "310101").slice(0, 6) + b + cpPad(100 + Math.floor(rnd() * 899), 3);
+  let seq = 100 + Math.floor(rnd() * 899);
+  // 身份证第 17 位奇数为男、偶数为女；沿用原证件性别位，避免换要素后证件号与性别字段矛盾。
+  if (parity === 0 || parity === 1) {
+    if (seq % 2 !== parity) seq += seq % 2 === 0 ? 1 : -1;
+  }
+  const body = String(prefix || "310101").slice(0, 6) + b + cpPad(seq, 3);
   let s = 0;
   for (let i = 0; i < 17; i += 1) s += Number(body.charAt(i)) * CP_IDW[i];
   return body + CP_IDC.charAt(s % 11);
+}
+
+const CP_USCC_CHARS = "0123456789ABCDEFGHJKLMNPQRTUWXY";
+const CP_USCC_W = [1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28];
+
+/** 统一社会信用代码：保留登记管理部门 + 行政区划前缀，重排中间 9 位并重算校验位。 */
+function cpUscc(old: string, rnd: () => number) {
+  const src = String(old || "").toUpperCase();
+  const head = /^[0-9A-HJ-NPQRTUWXY]{8}$/.test(src) ? src.slice(0, 8) : "91440300";
+  let body = head;
+  for (let i = 0; i < 9; i += 1) body += String(Math.floor(rnd() * 10));
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) sum += CP_USCC_CHARS.indexOf(body.charAt(i)) * CP_USCC_W[i];
+  return body + CP_USCC_CHARS[(31 - (sum % 31)) % 31];
+}
+
+/** 护照：保留原首字母（默认 E），重排 8 位数字。 */
+function cpPassport(old: string, rnd: () => number) {
+  const src = String(old || "");
+  const head = /^[A-Za-z]/.test(src) ? src.charAt(0).toUpperCase() : "E";
+  let out = head;
+  for (let i = 0; i < 8; i += 1) out += String(Math.floor(rnd() * 10));
+  return out;
+}
+
+/** 身份证性别位：沿用原证件性别位；原值不是身份证时按性别字段推断。 */
+function cpIdParity(oldId: string, sex: unknown): number | undefined {
+  if (/^\d{17}[\dXx]$/.test(oldId)) return Number(oldId.charAt(16)) % 2;
+  const text = String(sex ?? "");
+  if (/女|^F/i.test(text)) return 0;
+  if (/男|^M/i.test(text)) return 1;
+  return undefined;
 }
 
 function cpBirthOf(rnd: () => number) {
@@ -214,7 +254,9 @@ export function buildCaseVariant(
   const c = clone(baseCase);
   const map: Record<string, string> = {};
   const factorScale = 0.86 + rnd() * 0.42;
-  const days = caseNo === 2 ? 5 : 12;
+  // 业务日期固定为案例基准日（2026-11-26）：「次日」「10 日内」等业务约束与故事文案都以此为准，
+  // 平移日期会产生与故事矛盾或不在窗口内的日期，因此各套只换人名、金额、证件等要素，不改日期。
+  const days = 0;
   const moneyOn = !/万元|亿元/.test(JSON.stringify(baseStory || {}));
 
   const reg = (ov: unknown, nv: unknown) => {
@@ -283,12 +325,36 @@ export function buildCaseVariant(
       done.birth = true;
       if (/^\d{4}/.test(oldBirth)) reg(oldBirth.slice(0, 4), birth.slice(0, 4));
     }
-    ["idNo", "legalId", "pidNo", "idCard", "taxpayerNo", "legalIdNo"].forEach((k) => {
-      if (typeof o[k] !== "string" || !o[k]) return;
-      const pre = /^\d{6}/.test(o[k] as string) ? (o[k] as string).slice(0, 6) : "310101";
-      const b = birth || cpBirthOf(rnd);
-      setV(o, k, () => cpIdNo(pre, b, rnd));
-      done[k] = true;
+    ["idNo", "legalId", "pidNo", "idCard", "taxpayerNo", "legalIdNo", "lossIdNo", "opId", "appIdNo", "witnessIdNo",
+      "custIdNo", "newIdNo"].forEach((k) => {
+      if (typeof o[k] !== "string" || !(o[k] as string).trim()) return;
+      const oldId = (o[k] as string).trim();
+      const legalKey = k === "legalId" || k === "legalIdNo";
+      const typeText = String(
+        (legalKey ? o.legalIdType : o.idType) ?? (legalKey ? o.legalIdType : o.certType) ?? "",
+      );
+      const isUscc = /营业执照|组织机构|统一社会|税务|登记证/.test(typeText)
+        || (!/身份证|户口|护照/.test(typeText)
+          && /^[0-9A-HJ-NPQRTUWXY]{18}$/.test(oldId.toUpperCase())
+          && /[A-Z]/.test(oldId.toUpperCase().slice(0, 17)));
+      const isPassport = /护照/.test(typeText) || /^[A-Za-z]\d{6,9}$/.test(oldId);
+      if (isUscc) {
+        setV(o, k, () => cpUscc(oldId, rnd));
+        done[k] = true;
+        return;
+      }
+      if (isPassport) {
+        setV(o, k, () => cpPassport(oldId, rnd));
+        done[k] = true;
+        return;
+      }
+      if (/^\d{17}[\dXx]$/.test(oldId)) {
+        const pre = oldId.slice(0, 6);
+        const parity = cpIdParity(oldId, o.sex);
+        const b = birth || cpBirthOf(rnd);
+        setV(o, k, () => cpIdNo(pre, b, rnd, parity));
+        done[k] = true;
+      }
     });
     if (birth) {
       if (typeof o.vFrom === "string") {
@@ -323,6 +389,8 @@ export function buildCaseVariant(
         return;
       }
       if (CP_PWD.indexOf(k) >= 0) {
+        // 确认密码（pwd2 / newPwd2 等）由同步步骤取同节点主密码的新值，不单独随机，避免两次输入不一致。
+        if (/2$/.test(k) && typeof o[k.slice(0, -1)] === "string") return;
         setV(o, k, () => cpPad(Math.floor(rnd() * 1000000), 6));
         return;
       }
@@ -362,6 +430,20 @@ export function buildCaseVariant(
   };
 
   walk(c);
+  // 确认密码（pwd2 / newPwd2 等）必须与同节点主密码一致。
+  const syncPwdConfirm = (o: AnyRecord) => {
+    Object.keys(o).forEach((key) => {
+      const val = o[key];
+      if (/2$/.test(key) && /pwd$/i.test(key.slice(0, -1)) && typeof o[key.slice(0, -1)] === "string") {
+        o[key] = o[key.slice(0, -1)];
+      }
+      if (val && typeof val === "object") {
+        if (Array.isArray(val)) val.forEach((item) => item && typeof item === "object" && syncPwdConfirm(item as AnyRecord));
+        else syncPwdConfirm(val as AnyRecord);
+      }
+    });
+  };
+  syncPwdConfirm(c);
   // 跨字段日期约束：展期开始时间须落在「原贷款到期日上个月最后一天」与到期日之间。
   // 全部日期统一平移后一旦跨越月份边界就会越界，必须回到窗口内，否则展期申请节点无法通过。
   const biz = c.biz as AnyRecord | undefined;
