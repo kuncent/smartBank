@@ -242,7 +242,12 @@ export function DebugBridge() {
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
   useEffect(() => {
-    (window as unknown as { __twin?: unknown }).__twin = { scene, camera };
+    const w = window as unknown as { __twin?: { scene?: unknown; camera?: unknown } };
+    w.__twin = { scene, camera };
+    return () => {
+      // 卸载后清空句柄，避免外部读到已销毁画布遗留的旧相机位置（误判成画面还停在大厅）。
+      if (w.__twin?.camera === camera) delete w.__twin;
+    };
   }, [scene, camera]);
   return null;
 }

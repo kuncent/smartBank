@@ -104,6 +104,7 @@ export function TwinShowcasePage() {
   const [sceneSettled, setSceneSettled] = useState(false);
   // 进页时已登录（刷新、直接进 /twin、会话恢复）就直接进大厅；只有在本页登录成功后才播入店运镜。
   const [entered, setEntered] = useState(() => Boolean(user));
+  const [pendingDepart, setPendingDepart] = useState(false);
   const [departing, setDeparting] = useState(false);
   const [hudIn, setHudIn] = useState(false);
   // 大厅镜头是否已经停在机位预设上：模式选择要等视角定格后才弹。
@@ -134,6 +135,11 @@ export function TwinShowcasePage() {
   // 同一块画布：登录态未完成入店前，隐藏大厅看板，只显示登录卡片与室外场景。
   const gate = !user || !entered;
   const authed = Boolean(user);
+  // 定时器与运镜回调里读取最新登录态，避免用旧闭包把已登出的用户拉回大厅。
+  const userRef = useRef(user);
+  userRef.current = user;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   // 已登录时又带 URL Token 进入：以新 Token 的身份为准，避免沿用上一次的旧会话。
   // 未登录时交给登录卡片自动登录，那里能把 Token 失效的原因展示给用户。
@@ -160,12 +166,24 @@ export function TwinShowcasePage() {
     if (gate) setCameraSettled(false);
   }, [gate]);
 
+  // 用户刚选了教学模式、正在跳去 /training：路由提交前（v7_startTransition 下 setMode 先于路由生效，
+  // 中间那一拍 pathname 还是 /twin）不要被下面「教学模式没有 3D 场景」的规则改回仿真模式，
+  // 否则学生点了教学模式却留在大厅。3 秒还没跳走就撤销保护，避免卡在没有仿真面板的「死大厅」。
+  const [leavingToTeaching, setLeavingToTeaching] = useState(false);
+  useEffect(() => {
+    if (!leavingToTeaching) return;
+    const timer = window.setTimeout(() => setLeavingToTeaching(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [leavingToTeaching]);
+
   const chooseMode = (next: TwinMode) => {
     setMode(next);
     writeTwinMode(next);
     setModeDialogOpen(false);
-    if (next === "teaching") navigate("/training");
-    else if (!guideDismissed(user?.id)) setGuidePromptOpen(true);
+    if (next === "teaching") {
+      setLeavingToTeaching(true);
+      navigate("/training");
+    } else if (!guideDismissed(user?.id)) setGuidePromptOpen(true);
   };
 
   // 从实训中心「进入 3D 仿真网点」进来也算选了仿真模式：同样问一次要不要引导。
@@ -356,39 +374,43 @@ export function TwinShowcasePage() {
     return () => cancelAnimationFrame(raf);
   }, [loading]);
 
-  // 只同步地址栏，不触发路由卸载：画布与场景始终保持同一实例。
-  // 选了教学模式的人会跳到网页实训中心，不能把地址栏改回 /twin。
-  const syncTwinUrl = () => {
-    if (mode === "teaching") return;
+  // 地址栏同步统一走 React Router：保留 history.state（idx/key）并同步 Router location，
+  // 不再用原生 history.replaceState(null, ...) 造成地址栏 /twin 而路由仍停在 /login 的错位。
+  // 共享 TwinRouteShell 下 navigate 不会重建画布与场景。
+  const syncTwinUrl = useCallback(() => {
+    if (!userRef.current || modeRef.current === "teaching") return;
     // 入店完成的同一拍里路由可能已经跳走：此时再改地址栏会让人停在错误路径上。
-    const path = window.location.pathname;
-    if (path !== "/login" && path !== "/twin") return;
-    try {
-      window.history.replaceState(null, "", "/twin");
-    } catch {
-      // 忽略无法改写地址的场景。
-    }
-  };
+    if (location.pathname !== "/login" && location.pathname !== "/twin") return;
+    if (location.pathname === "/twin") return;
+    navigate("/twin", { replace: true });
+  }, [location.pathname, navigate]);
 
   // 任何角色登录都播同一段入店运镜，落地后一律留在数字孪生网点：
   // 教师与学生看到的界面一致，只是顶栏多一个「进入教学工作台」入口。
-  const finishEntry = () => {
+  const finishEntry = useCallback(() => {
+    // 已退出登录后到达的迟到回调（运镜到位回调 / 6s / 20s 兜底定时器）一律忽略，绝不拉回大厅。
+    if (!userRef.current) return;
     setEntered(true);
+    setPendingDepart(false);
     setDeparting(false);
     setHudIn(true);
     syncTwinUrl();
-  };
+  }, [syncTwinUrl]);
 
-  // 室内家具与人物在网点页加载时就按需下载（模块级预热）；登录态失效时把就绪标记复位。
+  // 室内家具与人物在网点页加载时就按需下载（模块级预热），挂载后常驻不卸载：
+  // <BankLobbyTwin interior> 恒为 true，且退出登录不再重建画布，所以这个标记描述的是
+  // 「场景里的室内陈设是否已挂载」，与登录态无关。
+  // 不能在退出时把它复位成 false：InteriorReady 只在挂载时通知一次（onReady 是稳定回调），
+  // 复位后没有任何东西会再把它置回 true，重新登录后 viewSettled 永远为假、模式选择框再也不弹。
   const [interiorReady, setInteriorReady] = useState(false);
   const handleInteriorReady = useCallback(() => setInteriorReady(true), []);
-  useEffect(() => {
-    if (!authed) setInteriorReady(false);
-  }, [authed]);
 
   const handleCameraSettled = useCallback(() => setCameraSettled(true), []);
   const [sceneWarmed, setSceneWarmed] = useState(false);
   const handleSceneWarmed = useCallback(() => setSceneWarmed(true), []);
+  // 门外正脸（外壳 + 外景）画出两帧即可露出画布：登录页与退出回到门脸都不用等室内模型预热完。
+  const [facadeReady, setFacadeReady] = useState(false);
+  const handleFacadeReady = useCallback(() => setFacadeReady(true), []);
   // 室内陈设挂载、全场景着色器与贴图预热完之后，再等几帧流畅的渲染才算「场景就绪」：
   // 开屏页、画布与入店运镜都等这一刻，登录后不再有任何加载；按实际渲染帧数等，不用固定延时。
   useEffect(() => {
@@ -421,38 +443,56 @@ export function TwinShowcasePage() {
 
   // 选了教学模式就离开 3D，去网页实训中心；没选过则等入店运镜定格后再弹一次模式选择：
   // 运镜过程中弹窗会盖住镜头，登录后的第一眼应该是进店，而不是一张表单。
+  // 兜底：视角定格（viewSettled）迟迟不到时（个别设备上镜头定格回调或资源进度可能不再触发），
+  // 入店完成后最多再等 6 秒也照常弹出——学生没选模式就关不掉这张弹窗，弹不出来等于把人困在
+  // 没有仿真面板、叫号永久禁用的「死大厅」里。
+  const [settleTimedOut, setSettleTimedOut] = useState(false);
+  useEffect(() => {
+    if (gate || mode || modeDialogOpen) {
+      setSettleTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettleTimedOut(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [gate, mode, modeDialogOpen]);
+
   useEffect(() => {
     if (gate) return;
     if (mode === "teaching") {
+      // 刚选了教学模式、正在跳去 /training：不要把这次选择改回仿真模式。
+      if (leavingToTeaching) return;
       // 教学模式没有 3D 场景：直接访问 /twin 时切到仿真模式并说明去向，不静默把人送走。
       setMode("simulation");
       writeTwinMode("simulation");
       setNotice("当前是教学模式，已切到仿真模式；网页实训请回实训中心。");
       return;
     }
-    if (!mode && viewSettled && entered) setModeDialogOpen(true);
-  }, [gate, mode, navigate, viewSettled, entered]);
+    if (!mode && (viewSettled || settleTimedOut) && entered) setModeDialogOpen(true);
+  }, [gate, mode, navigate, viewSettled, settleTimedOut, entered, leavingToTeaching]);
 
   // 入店运镜起飞前等场景真正稳下来（室内挂载 + 着色器与贴图预热 + 几帧流畅渲染），避免穿门时看到半空的大厅、或被首次编译卡成幻灯片；最多等 12 秒，超时照常起飞。
   // 起飞条件放在 effect 里判断：登录回调拿到的是登录前的旧闭包，不能直接读 sceneSettled。
-  const [pendingDepart, setPendingDepart] = useState(false);
-  const handleDepart = () => {
+  const handleDepart = useCallback(() => {
+    if (!userRef.current) return;
     if (!webgl || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finishEntry();
       return;
     }
     setPendingDepart(true);
-  };
+  }, [webgl, finishEntry]);
 
   // 登录卡片在本页登录成功后发起入店运镜；直接进 /twin（已登录）不重播。
   useEffect(() => {
     if (!authed || entered || pendingDepart || departing) return;
     handleDepart();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authed, entered, pendingDepart, departing]);
+  }, [authed, entered, pendingDepart, departing, handleDepart]);
 
   useEffect(() => {
     if (!pendingDepart) return;
+    if (!authed) {
+      setPendingDepart(false);
+      return;
+    }
     // 任何角色登录都播同一段入店运镜：教师与学生看到的登录过程完全一致。
     if (sceneSettled) {
       setPendingDepart(false);
@@ -461,26 +501,30 @@ export function TwinShowcasePage() {
     }
     const timer = window.setTimeout(() => {
       setPendingDepart(false);
-      setDeparting(true);
+      if (userRef.current) setDeparting(true);
     }, 12000);
     return () => window.clearTimeout(timer);
-  }, [pendingDepart, sceneSettled]);
+  }, [authed, pendingDepart, sceneSettled]);
 
   // 入店运镜异常兜底，避免停在半程。运镜按真实时间推进、单帧步长封顶 0.1 秒，
   // 帧率低于 6 FPS 的设备会放慢而不是跳帧，4.2 秒的运镜在这类设备上要十几秒才走完，兜底留到 20 秒。
   useEffect(() => {
-    if (!departing) return;
-    const timer = window.setTimeout(finishEntry, 20000);
+    if (!departing || !authed) return;
+    const timer = window.setTimeout(() => {
+      if (userRef.current) finishEntry();
+    }, 20000);
     return () => window.clearTimeout(timer);
-  }, [departing]);
+  }, [authed, departing, finishEntry]);
 
   // 兜底：已登录但 6 秒内没起飞（例如设备性能不足），直接进入大厅，避免停在没有界面的场景里。
   // 等资源与运镜途中不重复计时：这两段各自有 4 秒 / 20 秒的兜底。
   useEffect(() => {
-    if (!user || entered || pendingDepart || departing) return;
-    const timer = window.setTimeout(finishEntry, 6000);
+    if (!authed || entered || pendingDepart || departing) return;
+    const timer = window.setTimeout(() => {
+      if (userRef.current) finishEntry();
+    }, 6000);
     return () => window.clearTimeout(timer);
-  }, [user, entered, pendingDepart, departing]);
+  }, [authed, entered, pendingDepart, departing, finishEntry]);
 
   const station = stationOf(entryModule);
   const stationPreset = entryModule === "credit" ? "advisory" : "counter";
@@ -800,6 +844,25 @@ export function TwinShowcasePage() {
       .finally(() => setDiscarding(false));
   };
 
+  // 换人登录 / 退出登录：营业现场不能带进下一个会话。
+  // 画布与场景常驻不卸载之后，useSimulation 的内存状态（客户、时钟、统计）以及本场的存档 id 会跨会话残留：
+  // 下一个账号选完仿真模式会直接看到上一个账号的现场，存档还会带着旧 runId 去写服务端。
+  // 会话身份一变就整体复位；上一次未结算的营业日仍在服务端，重新登录后照常弹「继续上次营业」。
+  const simulationRef = useRef(simulation);
+  simulationRef.current = simulation;
+  const sessionOwner = useRef(user?.id);
+  useEffect(() => {
+    if (sessionOwner.current === user?.id) return;
+    sessionOwner.current = user?.id;
+    runIdRef.current = "";
+    hydratedRun.current = "";
+    declinedRun.current = "";
+    consumedInjections.current.clear();
+    seenBroadcast.current = "";
+    setResumeOpen(false);
+    simulationRef.current.restart();
+  }, [user?.id]);
+
   // 教师注入的事件与广播：直接作用在营业现场。
   const injectEvent = simulation.inject;
   useEffect(() => {
@@ -893,8 +956,30 @@ export function TwinShowcasePage() {
   useEffect(() => {
     if (!user || !entered) return;
     syncTwinUrl();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, entered, mode]);
+  }, [user, entered, mode, location.pathname, syncTwinUrl]);
+
+  // 任何原因变成未登录（主动退出、接口 401 会话失效、切换账号）都统一回到门外登录态：
+  // 复位 entered / departing / pendingDepart，关闭柜台屏幕（否则 frameloop="never" 会冻住门脸镜头）并收起弹窗。
+  useEffect(() => {
+    if (user) return;
+    ssoTokenSwitched.current = false;
+    setEntered(false);
+    setPendingDepart(false);
+    setDeparting(false);
+    setHudIn(false);
+    setCameraSettled(false);
+    setCounterPhase("idle");
+    setScreenAnchor(null);
+    setRoleSwitch(null);
+    setRolePicker(null);
+    setPresetId("overview");
+    setModeDialogOpen(false);
+    setGuidePromptOpen(false);
+    setGuideOpen(false);
+    setResumeOpen(false);
+    setLeavingToTeaching(false);
+    if (location.pathname === "/twin") navigate("/login", { replace: true });
+  }, [user, location.pathname, navigate]);
 
   const preset = cameraPresets.find((item) => item.id === presetId) ?? cameraPresets[0];
   // 大厅对所有身份呈现一致：职位按实训总评走，身份差异只体现在功能入口上。
@@ -923,13 +1008,14 @@ export function TwinShowcasePage() {
           interior
           onInteriorReady={handleInteriorReady}
           onSceneWarmed={handleSceneWarmed}
+          onFacadeReady={handleFacadeReady}
           onCameraSettled={handleCameraSettled}
           onStationSelect={(moduleKey) => {
             if (counterPhase === "idle" || counterPhase === "hold") startModuleEntry(moduleKey);
           }}
           gate={gate ? { departing, onArrived: finishEntry } : undefined}
-          // 场景稳下来之前不露出画布，避免先闪一下浅蓝天空。
-          reveal={sceneSettled}
+          // 门脸态等外景画出两帧即可露出；入店后的室内大厅仍等全场景稳下来，避免闪半成品场景。
+          reveal={sceneSettled || (gate && facadeReady)}
           counterEntry={
             !gate && counterPhase !== "idle"
               ? {
@@ -1002,14 +1088,9 @@ export function TwinShowcasePage() {
           <button
             className="twin-ghost"
             onClick={() => {
-              // 退出时把场景与镜头恢复到初始入店状态，避免带着上次视角回到登录页。
-              setEntered(false);
-              setDeparting(false);
-              setHudIn(false);
-              setCounterPhase("idle");
-              setScreenAnchor(null);
-              setPresetId("overview");
-              void logout().then(() => navigate("/login", { replace: true }));
+              // logout 同步清空会话；user 变化触发的复位 effect 统一把镜头与场景恢复到门外初始状态。
+              void logout();
+              navigate("/login", { replace: true });
             }}
           >
             退出登录

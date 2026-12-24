@@ -6,6 +6,28 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 /** 会话失效标记：接口返回 401 时写入，登录页读一次就清掉，用来提示「登录已过期」。 */
 export const SESSION_EXPIRED_KEY = "smartbank_session_expired";
 
+/**
+ * 会话失效事件（可取消）：AuthProvider 监听后调用 preventDefault 并同步清空 React session，
+ * 由路由在 SPA 内跳回登录页；没有监听者接管时才回退到整页刷新。
+ */
+export const SESSION_EXPIRED_EVENT = "smartbank:session-expired";
+
+/**
+ * 会话结束同步键（跨同源上下文：顶层窗口 ↔ 柜台电脑里的同源 iframe、多个浏览器标签页）。
+ * localStorage 变更只会向「其他」同源 window 派发原生 storage 事件，不会通知发起变更的 window 自身。
+ * 因此先写入带原因与时间戳的标记、再删 token/session（storage 事件按写入顺序派发），
+ * 其他上下文收到 token/session 被删的通知时即可据此同步 React session，并区分是否需要提示「登录已过期」。
+ */
+export const SESSION_SYNC_KEY = "smartbank_session_end";
+
+export function publishSessionEnd(reason: "logout" | "expired") {
+  try {
+    localStorage.setItem(SESSION_SYNC_KEY, JSON.stringify({ reason, at: Date.now() }));
+  } catch {
+    // 隐私模式下写不进存储时，仅当前窗口退出。
+  }
+}
+
 /** 只读会话失效标记：StrictMode 下初始化函数会被调用两次，这里不能带副作用。 */
 export function readSessionExpired() {
   try {
@@ -171,7 +193,7 @@ let redirectingToLogin = false;
  * 草稿与「已核对资料」按账号分区存放：会话失效或主动登出时只清当前账号的键，
  * 共用机房换人登录不会把上一个人的表单带进来。
  */
-function clearAccountScopedStorage() {
+export function clearAccountScopedStorage() {
   try {
     const raw = localStorage.getItem("smartbank_session");
     const user = raw ? (JSON.parse(raw) as { user?: { username?: string; id?: string } } | null)?.user : null;
@@ -189,9 +211,17 @@ function clearAccountScopedStorage() {
   }
 }
 
-/** 接口返回未登录时清理本地会话并回到登录页；登录接口自身的 401 交给表单提示。 */
+/** 接口返回未登录时清理本地会话并回到登录页；登录与主动登出接口自身的 401 不算会话失效。 */
 function handleUnauthorized(path: string) {
-  if (path.startsWith("/api/auth/login")) return;
+  if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/logout")) return;
+  // 已退出后，登出前发出的在途请求迟到返回 401：不要再次写「登录已过期」或重复踢出。
+  try {
+    if (!localStorage.getItem("smartbank_token") && !localStorage.getItem("smartbank_session")) return;
+  } catch {
+    // 存储不可用时继续走清理逻辑。
+  }
+  // 先广播「会话失效」原因（同源柜台 iframe 内的 401 也要让顶层窗口同步退出），再删本地键。
+  publishSessionEnd("expired");
   clearAccountScopedStorage();
   localStorage.removeItem("smartbank_token");
   localStorage.removeItem("smartbank_session");
@@ -203,6 +233,12 @@ function handleUnauthorized(path: string) {
   } catch {
     // 隐私模式下写不进会话存储：只跳转，不提示。
   }
+  // 交给 AuthProvider 清 React session（SPA 跳转，保留同一块 3D 画布）；未被接管才整页刷新。
+  let handledByApp = false;
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    handledByApp = !window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true }));
+  }
+  if (handledByApp) return;
   if (redirectingToLogin) return;
   redirectingToLogin = true;
   // 嵌入形态下只跳转自身：跳顶层窗口会把宿主平台页面整个顶掉。

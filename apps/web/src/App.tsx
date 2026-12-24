@@ -60,6 +60,33 @@ function useHome() {
   return { home: "/teacher", label: "返回教师工作台" };
 }
 
+/**
+ * `/login` 与 `/twin` 共用的 3D 网点外壳：路由切换时保持同一个 TwinShowcasePage 与 <Canvas> 实例，
+ * 退出登录只把镜头切回门外正脸，不再销毁重建整块画布（也就不会在重建途中卡在大厅机位）。
+ * 未登录访问 `/twin` 仍在 SPA 内重定向到 `/login`。
+ */
+function TwinRouteShell() {
+  const { user } = useAuth();
+  const location = useLocation();
+  const { home, label } = useHome();
+  // 重定向必须作为兄弟节点渲染，不能用「return <Navigate /> 替换 TwinShowcasePage」：
+  // logout 的 setSession(null) 是紧急更新，navigate("/login") 在 v7_startTransition 下稍后提交；
+  // 若替换渲染，中间那一拍（user 已 null、location 仍是 /twin）会把 TwinShowcasePage 与 Canvas 卸载重建。
+  return (
+    <>
+      {!user && location.pathname !== "/login" ? <Navigate to="/login" replace /> : null}
+      {/* 同样不能用按 pathname 作 key 的 RouteErrorBoundary：/login ↔ /twin 换路径会连带卸载画布。 */}
+      <AppErrorBoundary
+        area={user ? "数字孪生网点" : "登录"}
+        home={user ? home : "/login"}
+        homeLabel={user ? label : "回到登录页"}
+      >
+        <TwinShowcasePage />
+      </AppErrorBoundary>
+    </>
+  );
+}
+
 /** 404：说明去向并给出可点击的返回入口，不再静默跳到 3D 网点或教师首页。 */
 function NotFoundPage() {
   const location = useLocation();
@@ -95,8 +122,10 @@ export default function App() {
         <Route path="/" element={<Navigate to={{ pathname: "/login", search: window.location.search, hash: window.location.hash }} replace />} />
         {/* 登录卡片就在网点页里（同一块画布）：开屏页把模型、着色器与贴图全部预热完才掀幕，
             登录后直接播入店运镜，不再有第二次加载。 */}
-        <Route path="/login" element={<RouteErrorBoundary area="登录" home="/login" homeLabel="回到登录页"><TwinShowcasePage key="login" /></RouteErrorBoundary>} />
-        <Route path="/twin" element={<RequireAuth><RouteErrorBoundary area="数字孪生网点" home={home}><TwinShowcasePage key="twin" /></RouteErrorBoundary></RequireAuth>} />
+        <Route element={<TwinRouteShell />}>
+          <Route path="/login" element={null} />
+          <Route path="/twin" element={null} />
+        </Route>
         <Route element={<RequireAuth><RouteErrorBoundary area="实训中心" home={trainingHome}><Outlet /></RouteErrorBoundary></RequireAuth>}>
           <Route path="/training" element={<TrainingHubPage />} />
           <Route path="/training/reinforce" element={<ReinforcePage />} />

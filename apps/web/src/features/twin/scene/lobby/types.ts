@@ -63,6 +63,8 @@ export interface Props {
   onInteriorReady?: () => void;
   /** 全场景着色器与贴图预热完成：此后渲染不再有首次编译的卡顿。 */
   onSceneWarmed?: () => void;
+  /** 门外正脸（外壳 + 外景）已经实际渲染出帧：门脸登录态可据此提前露出画布，不必等室内模型全部预热完。 */
+  onFacadeReady?: () => void;
   /** 大厅镜头已经停在机位预设上（视角定格）：模式选择等界面据此决定何时弹出。 */
   onCameraSettled?: () => void;
 }

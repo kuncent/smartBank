@@ -1,5 +1,5 @@
-﻿import { Suspense, useEffect, useMemo } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+﻿import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, Environment, OrbitControls, useGLTF, useProgress } from "@react-three/drei";
 import { Bloom, EffectComposer, SSAO, Vignette } from "@react-three/postprocessing";
 import * as THREE from "three";
@@ -44,6 +44,7 @@ export function BankLobbyTwin({
   onInteriorReady,
   onCameraSettled,
   onSceneWarmed,
+  onFacadeReady,
 }: Props) {
   const profile = qualityProfiles[tier];
   const overview = cameraPresets.find((item) => item.id === "overview") ?? cameraPresets[0];
@@ -112,9 +113,11 @@ export function BankLobbyTwin({
           走廊与洽谈区的环境亮度由半球光与 HDRI 环境光补足。 */}
       <pointLight position={[0, 3.4, 6]} intensity={tier === "performance" ? 3.8 : 4.6} distance={20} color="#d8ebff" />
       <pointLight position={[7.5, 3.2, -4.5]} intensity={tier === "performance" ? 2.6 : 3.2} distance={14} color="#e8f2ff" />
-      {/* 外壳与室内陈设分成两个 Suspense：室内模型还在加载时，大厅的地面、墙体与品牌墙不会跟着消失。 */}
+      {/* 外壳、外景与室内陈设分成独立 Suspense：室内模型还在加载时，门外正脸与大厅外壳照常渲染。 */}
       <Suspense fallback={null}>
         <TwinShell tier={tier} theater={theater} flying={flying} />
+        <BankExterior tier={tier} shadows={profile.shadows} departing={gate?.departing ?? false} inside={!gate} />
+        <FacadeReady onReady={onFacadeReady} />
       </Suspense>
       <Suspense fallback={null}>
         {interior ? (
@@ -124,7 +127,6 @@ export function BankLobbyTwin({
           </>
         ) : null}
       </Suspense>
-      <BankExterior tier={tier} shadows={profile.shadows} departing={gate?.departing ?? false} inside={!gate} />
       {gate ? null : (
         // 柜台机位是贴着柜台往里看的视角，工位牌会顶在画面边缘只剩半截，直接收起。
         <StationBeacons
@@ -184,6 +186,33 @@ export function BankLobbyTwin({
       <DebugBridge />
     </Canvas>
   );
+}
+
+/**
+ * 外壳与外景 Suspense 就绪后再数两帧真实渲染，确认画面上确实画出了银行正脸，再通知页面揭开画布。
+ * 不等室内家具与全场景预热（那在软件渲染或低配机上要数秒到十几秒，期间画布透明会露出深蓝底色）。
+ */
+function FacadeReady({ onReady }: { onReady?: () => void }) {
+  const invalidate = useThree((state) => state.invalidate);
+  const frames = useRef(0);
+  const notified = useRef(false);
+
+  useEffect(() => {
+    invalidate();
+  }, [invalidate]);
+
+  useFrame(() => {
+    if (notified.current) return;
+    frames.current += 1;
+    if (frames.current >= 2) {
+      notified.current = true;
+      onReady?.();
+      return;
+    }
+    invalidate();
+  });
+
+  return null;
 }
 
 /**

@@ -194,9 +194,9 @@
 .gate-notice {
   padding: 9px 11px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: var(--ink-soft, #c9d6e6);
+  background: var(--accent-soft, #e8f3fb);
+  border: 1px solid var(--accent-line, #cfe4f7);
+  color: var(--ink-2, #16304b);
   font-size: 12px;
 }
 

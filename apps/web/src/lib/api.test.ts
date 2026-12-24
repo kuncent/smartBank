@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiRequest, csvCell } from "./api";
+import { ApiError, apiRequest, csvCell, readSessionExpired, SESSION_EXPIRED_EVENT, SESSION_SYNC_KEY } from "./api";
 
 describe("CSV 导出", () => {
   it("普通值原样输出", () => {
@@ -33,8 +33,27 @@ async function rejected(promise: Promise<unknown>): Promise<ApiError> {
 }
 
 describe("接口错误分层", () => {
+  let localStore: Record<string, string>;
+  let sessionStore: Record<string, string>;
+
   beforeEach(() => {
-    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+    localStore = {
+      smartbank_token: "token-active",
+      smartbank_session: JSON.stringify({ token: "token-active", user: { username: "2023010101", id: "u1" } }),
+    };
+    sessionStore = {};
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => localStore[key] ?? null,
+      setItem: (key: string, value: string) => { localStore[key] = String(value); },
+      removeItem: vi.fn((key: string) => { delete localStore[key]; }),
+      key: (index: number) => Object.keys(localStore)[index] ?? null,
+      get length() { return Object.keys(localStore).length; },
+    });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => sessionStore[key] ?? null,
+      setItem: (key: string, value: string) => { sessionStore[key] = String(value); },
+      removeItem: (key: string) => { delete sessionStore[key]; },
+    });
     vi.stubGlobal("window", { top: undefined, location: { pathname: "/app", replace: vi.fn() } });
   });
 
@@ -98,6 +117,46 @@ describe("接口错误分层", () => {
     expect(error.kind).toBe("unauthorized");
     expect(localStorage.removeItem).toHaveBeenCalledWith("smartbank_token");
     expect(window.location.replace).toHaveBeenCalledWith("/login");
+    // 通知其他同源上下文（柜台 iframe / 多标签页）同步退出
+    expect(JSON.parse(localStore[SESSION_SYNC_KEY]).reason).toBe("expired");
+  });
+
+  it("主动登出接口自身的 401 不算会话失效，不清会话不跳转", async () => {
+    mockFetch(401, { message: "登录已失效" });
+    const error = await rejected(apiRequest("/api/auth/logout", { method: "POST" }));
+    expect(error.kind).toBe("unauthorized");
+    expect(localStorage.removeItem).not.toHaveBeenCalled();
+    expect(readSessionExpired()).toBe(false);
+    expect(window.location.replace).not.toHaveBeenCalled();
+  });
+
+  it("已经退出登录后迟到的在途 401 被忽略，不再写「登录已过期」标记", async () => {
+    localStore = {};
+    mockFetch(401, { message: "登录已失效" });
+    await rejected(apiRequest("/api/training/overview"));
+    expect(readSessionExpired()).toBe(false);
+    expect(window.location.replace).not.toHaveBeenCalled();
+  });
+
+  it("401 通知 AuthProvider 接管（preventDefault）时不再整页跳转，且只派发一次会话失效", async () => {
+    const listeners = new Set<EventListener>();
+    const target = new EventTarget();
+    target.addEventListener(SESSION_EXPIRED_EVENT, (event) => {
+      (event as CustomEvent).preventDefault();
+      listeners.add(event.type as unknown as EventListener);
+    });
+    const win = {
+      top: undefined,
+      location: { pathname: "/twin", replace: vi.fn() },
+      dispatchEvent: (event: Event) => target.dispatchEvent(event),
+    };
+    vi.stubGlobal("window", win);
+    mockFetch(401, { message: "登录已失效，请重新登录" });
+    await rejected(apiRequest("/api/training/overview"));
+    expect(localStore.smartbank_token).toBeUndefined();
+    expect(readSessionExpired()).toBe(true);
+    expect(listeners.size).toBe(1);
+    expect(win.location.replace).not.toHaveBeenCalled();
   });
 
   it("带业务 code 的 401 只提示原因，不清会话不跳登录页", async () => {

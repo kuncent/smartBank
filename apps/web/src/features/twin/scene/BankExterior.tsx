@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
@@ -165,15 +165,13 @@ export function BankExterior({
         )),
       )}
 
-      {/* 外景灯光：进店后室内机位卸载。三盏灯都只照室外与入口，对室内的贡献每盏不超过 3%，
-          透过玻璃看到的室外也只暗约 3%；但前向渲染下每盏灯都要参与全场景标准材质的逐片元计算。 */}
-      {inside ? null : (
-        <>
-          <pointLight position={[0, 3.85, 12.3]} intensity={1.8} distance={11} color="#dfeeff" />
-          {rich ? <pointLight position={[5.6, 3.3, 11.2]} intensity={1.2} distance={8} color="#cfe4f8" /> : null}
-          <pointLight position={[0, 1.1, 1]} intensity={0.4} distance={6} color="#dfe9f5" />
-        </>
-      )}
+      {/* 外景灯光：进店后用 intensity=0 关闭而不是卸载。
+          Three.js 增删点光源会改变 lights 数量，触发全场景所有标准材质同步重编译 shader——
+          低配核显与软渲染下进出店会因此卡住数秒到十几秒（连门脸镜头也被堵在原地）。
+          光源常驻、只调强度：进出店与退出登录零重编译，门脸镜头立即复位。 */}
+      <pointLight position={[0, 3.85, 12.3]} intensity={inside ? 0 : 1.8} distance={11} color="#dfeeff" />
+      {rich ? <pointLight position={[5.6, 3.3, 11.2]} intensity={inside ? 0 : 1.2} distance={8} color="#cfe4f8" /> : null}
+      <pointLight position={[0, 1.1, 1]} intensity={inside ? 0 : 0.4} distance={6} color="#dfe9f5" />
 
       <ContactShadows
         position={[0, CONTACT_SHADOW_Y, 13.4]}
@@ -314,10 +312,47 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
   });
   const arrivedRef = useRef(onArrived);
   arrivedRef.current = onArrived;
+  const departingRef = useRef(departing);
+  departingRef.current = departing;
+  const arriveTimer = useRef<number | null>(null);
+
+  const clearArriveTimer = useCallback(() => {
+    if (arriveTimer.current !== null) {
+      window.clearTimeout(arriveTimer.current);
+      arriveTimer.current = null;
+    }
+  }, []);
+
+  /**
+   * 立即把镜头放回门外正脸并终止未完成的入店运镜。
+   * 退出登录时 GateFlight 常常因为 gate 一直为 true 而原地复用（不会卸载重挂），
+   * 若不在 !departing 时主动复位，flight.active/done 会残留，镜头继续飞进大厅并永久停在大厅机位。
+   */
+  const resetToFacade = useCallback(() => {
+    clearArriveTimer();
+    flight.current.active = false;
+    flight.current.done = false;
+    flight.current.elapsed = 0;
+    flight.current.curve = null;
+    idle.current = 0;
+    look.current.set(0, 3.4, 10);
+    camera.position.set(0, 2.4, 31);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(look.current);
+    camera.updateMatrixWorld();
+    invalidate();
+  }, [camera, clearArriveTimer, invalidate]);
 
   useEffect(() => {
     invalidate();
-  }, [invalidate]);
+    return clearArriveTimer;
+  }, [invalidate, clearArriveTimer]);
+
+  // 用 layout effect 在浏览器绘制与任何异步编译前就同步把镜头放回正脸，确保第一帧画出的就是门脸。
+  useLayoutEffect(() => {
+    if (!departing) resetToFacade();
+    else clearArriveTimer();
+  }, [departing, resetToFacade, clearArriveTimer]);
 
   useEffect(() => {
     if (!departing || flight.current.active) return;
@@ -337,40 +372,50 @@ export function GateFlight({ departing, onArrived }: { departing: boolean; onArr
   }, [departing, camera, invalidate, overview, up]);
 
   useFrame((_, delta) => {
-    if (flight.current.active) {
-      if (flight.current.done) return;
-      // 按真实时钟推进：掉帧时运镜仍按 4.2 秒走完，不会被钳制的帧间隔拖成忽快忽慢的慢动作；
-      // 单帧最多前进 0.25 秒，切后台回来时也不会瞬移到终点。
-      const real = (performance.now() - flight.current.startedAt) / 1000;
-      flight.current.elapsed = Math.min(ENTRY_FLIGHT_TOTAL, Math.min(real, flight.current.elapsed + 0.25));
-      // 整段只有一条缓动：按弧长取点，路点疏密不再影响速度。
-      if (flight.current.curve) {
-        flight.current.curve.getPointAt(flightProgress(flight.current.elapsed), camera.position);
-      }
-      // 视角按四元数插值，在收尾前转完，最后一段只平移。
-      camera.quaternion.slerpQuaternions(
-        flight.current.startQuat,
-        flight.current.endQuat,
-        flightLookBlend(flight.current.elapsed),
-      );
-      if (flight.current.elapsed < ENTRY_FLIGHT_TOTAL) {
-        invalidate();
+    // 取消飞行 / 退出登录后，同一帧内也不允许再沿旧轨迹往大厅飞。
+    if (!departingRef.current) {
+      if (flight.current.active || flight.current.done) {
+        resetToFacade();
         return;
       }
-      flight.current.done = true;
-      window.setTimeout(() => arrivedRef.current(), 240);
+      // 未登录时的缓慢推镜，6 秒后停在正门前，避免持续占用 GPU。
+      if (idle.current >= 1) return;
+      idle.current = Math.min(1, idle.current + Math.min(delta, 0.1) / 6);
+      const eased = 1 - Math.pow(1 - idle.current, 2);
+      camera.position.set(0, 2.4 - 0.24 * eased, 31 - 1.9 * eased);
+      target.set(0, 3.4 - 0.3 * eased, 10);
+      camera.lookAt(target);
+      look.current.copy(target);
+      if (idle.current < 1) invalidate();
       return;
     }
 
-    // 未登录时的缓慢推镜，6 秒后停在正门前，避免持续占用 GPU。
-    if (idle.current >= 1) return;
-    idle.current = Math.min(1, idle.current + delta / 6);
-    const eased = 1 - Math.pow(1 - idle.current, 2);
-    camera.position.set(0, 2.4 - 0.24 * eased, 31 - 1.9 * eased);
-    target.set(0, 3.4 - 0.3 * eased, 10);
-    camera.lookAt(target);
-    look.current.copy(target);
-    if (idle.current < 1) invalidate();
+    if (!flight.current.active || flight.current.done) return;
+    // 按真实时钟推进：掉帧时运镜仍按 4.2 秒走完，不会被钳制的帧间隔拖成忽快忽慢的慢动作；
+    // 单帧最多前进 0.25 秒，切后台回来时也不会瞬移到终点。
+    const real = (performance.now() - flight.current.startedAt) / 1000;
+    flight.current.elapsed = Math.min(ENTRY_FLIGHT_TOTAL, Math.min(real, flight.current.elapsed + 0.25));
+    // 整段只有一条缓动：按弧长取点，路点疏密不再影响速度。
+    if (flight.current.curve) {
+      flight.current.curve.getPointAt(flightProgress(flight.current.elapsed), camera.position);
+    }
+    // 视角按四元数插值，在收尾前转完，最后一段只平移。
+    camera.quaternion.slerpQuaternions(
+      flight.current.startQuat,
+      flight.current.endQuat,
+      flightLookBlend(flight.current.elapsed),
+    );
+    if (flight.current.elapsed < ENTRY_FLIGHT_TOTAL) {
+      invalidate();
+      return;
+    }
+    flight.current.done = true;
+    clearArriveTimer();
+    arriveTimer.current = window.setTimeout(() => {
+      arriveTimer.current = null;
+      // 到达前的 240ms 内如果已经退出登录，绝不再触发入店完成回调。
+      if (departingRef.current) arrivedRef.current();
+    }, 240);
   });
 
   return null;
