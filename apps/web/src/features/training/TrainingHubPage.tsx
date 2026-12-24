@@ -76,9 +76,9 @@ type ModuleKey = TwinModuleKey;
 
 /** 三套案例：与实训页的案例卡片同名同序，切换后整页按该套次显示进度。 */
 const caseTabs = [
-  { no: 1 as const, label: "教学案例", hint: "教材原案例 · 提示与重置开放" },
-  { no: 2 as const, label: "练习案例", hint: "同情境换要素 · 独立练习" },
-  { no: 3 as const, label: "考试案例", hint: "再次换要素 · 关闭提示与重置" },
+  { no: 1 as const, label: "教学案例", hint: "教材原案例 · 作答可用提示" },
+  { no: 2 as const, label: "练习案例", hint: "换要素练习 · 作答可用提示" },
+  { no: 3 as const, label: "考试案例", hint: "独立作答无提示 · 提交后给解析" },
 ] as const;
 
 const NAV: V9NavItem[] = [
@@ -107,9 +107,8 @@ const BRACE_CRESCENT =
 const BRACE_TAIL = "L500 224";
 
 /**
- * 某个模块在某一套次下的整体进度：优先用成绩口径（同名同类型节点去重），
- * 没有成绩明细时按可见项目的套次进度汇总——与原关卡页的案例选项卡同一口径；
- * 节点总数只有成绩口径是去重的，目录合计对不上，置空由界面显示「—」。
+ * 某个模块在某一套次下的整体进度：优先用成绩接口明细，成绩未返回该套次明细（未加载或混合套次）时
+ * 用目录里可见项目的节点数汇总分母。两种口径都不按名称去重，分母一致，不会跳变。
  */
 function caseSummaryOf(
   catalog: TrainingCatalog | undefined,
@@ -120,25 +119,30 @@ function caseSummaryOf(
 ) {
   const fromScores = scores?.modules.find((item) => item.moduleKey === moduleKey)?.caseScores?.find((item) => item.caseNo === caseNo);
   if (fromScores) {
-    return { weight: fromScores.weight, score: fromScores.score, doneNodes: fromScores.doneNodes, nodeCount: fromScores.nodeCount, scored: true };
+    return {
+      weight: fromScores.weight,
+      score: fromScores.score,
+      ability: fromScores.ability,
+      doneNodes: fromScores.doneNodes,
+      nodeCount: fromScores.nodeCount as number | null,
+      scored: true,
+    };
   }
   const module = catalog?.modules.find((item) => item.key === moduleKey);
-  const rows = (module?.projects ?? [])
-    .filter((project) => role !== "student" || project.visible !== false)
-    .map((project) => project.cases?.find((item) => item.caseNo === caseNo));
+  const visibleList = (module?.projects ?? []).filter((project) => role !== "student" || project.visible !== false);
+  const rows = visibleList.map((project) => project.cases?.find((item) => item.caseNo === caseNo));
   return {
     weight: module?.caseWeights?.[caseNo - 1] ?? 0,
     score: 0,
+    ability: 0,
     doneNodes: rows.reduce((sum, row) => sum + (row?.doneNodes ?? 0), 0),
-    // 目录里的节点数是未去重的原始合计，和去重口径对不上：成绩没给这套案例的明细时（未加载 / 混合套次）
-    // nodeCount 一律置空、界面显示「—」，不拿 22/152 这类与总分母对不上的大数占位。
-    nodeCount: null,
+    nodeCount: visibleList.reduce((sum, project) => sum + project.nodeCount, 0) as number | null,
     // 成绩接口没给这套案例的分数时只有进度：不能拿 0 分当成绩展示。
     scored: false,
   };
 }
 
-/** 节点比值文案：成绩未加载、节点数口径未知时显示「—」，不拿未去重的合计数占位。 */
+/** 节点比值文案：仅当节点总数确实未知（null）时显示「—」。 */
 const nodeRatioText = (done: number, total: number | null) => (total === null ? "—" : `${done}/${total}`);
 
 /* ---------- 冷启动：确认进入后的即时反馈层 ----------
@@ -271,9 +275,9 @@ const LevelRow = memo(function LevelRow({
           ))}
         </div>
       </div>
-      <div className="ct-score">
-        <b>{doneNodes > 0 ? score : "—"}</b>
-        <span>得分</span>
+      <div className="ct-score" title="项目累计分 = 本套次各节点有效得分之和 ÷ 本项目节点总数（未提交节点按 0 分计）；不是已做节点的平均分">
+        <b>{doneNodes > 0 || score > 0 ? score : "—"}</b>
+        <span>项目累计分</span>
       </div>
       <div className="ct-act">
         <button
@@ -282,11 +286,17 @@ const LevelRow = memo(function LevelRow({
           // 教师设为禁止操作的项目直接关掉入口：点进去只会被准入弹层再拒一次。
           disabled={frozen || project.operable === false}
           title={
-            frozen ? "课堂已冻结，暂时不能办理" : project.operable === false ? "教师已禁止操作该项目，暂时不能办理" : undefined
+            frozen
+              ? "课堂已冻结，暂时不能办理"
+              : project.operable === false
+                ? "教师已禁止操作该项目，暂时不能办理"
+                : done
+                  ? "本实训全部节点已提交，可回看解析或在实训页顶部「刷分重练」"
+                  : undefined
           }
           onClick={() => onEnter(project)}
         >
-          {done ? "再次练习" : doing ? "继续实训" : "进入实训"}
+          {done ? "复盘 / 刷分" : doing ? "继续实训" : "进入实训"}
           <ArrowRight />
         </button>
       </div>
@@ -458,7 +468,7 @@ export function TrainingHubPage() {
   const overallScore = scoresData?.overall ?? 0;
   const grade = scoresData?.grade ?? "—";
   const composition = scoresData?.composition ?? { completion: 0, ability: 0 };
-  // 完成节点与分母走成绩口径（同名同类型节点去重）；分母在成绩未加载时用目录里已去重的 totals。
+  // 完成节点与分母均按布置范围内全部节点计数（不按名称去重）；成绩未加载时用目录合计兜底。
   const countedModules = useMemo(
     () => (scoresData?.modules ?? []).filter((item) => item.counted !== false),
     [scoresData],
@@ -466,7 +476,6 @@ export function TrainingHubPage() {
   const totalNodes = scoresData
     ? countedModules.reduce((sum, item) => sum + item.nodeCount, 0)
     : catalogQuery.data?.totals.nodes ?? 0;
-  // 完成度与分母同口径：只算已启用模块里的可见项目。
   const scopedProjects = useMemo(
     () =>
       (catalogQuery.data?.modules ?? [])
@@ -477,16 +486,19 @@ export function TrainingHubPage() {
   const doneNodes = scoresData
     ? countedModules.reduce((sum, item) => sum + item.doneNodes, 0)
     : scopedProjects.reduce((sum, project) => sum + project.doneNodes, 0);
-  // 成绩未加载时目录里的办结数没有去重，和去重分母不是一个口径：指标卡的分子先显示「—」，
-  // 不先亮出大数、成绩回来再跳成去重值。
   const countedDoneNodes = scoresData ? doneNodes : null;
   const totalProjects = catalogQuery.data?.totals.projects ?? 0;
   const doneProjects = useMemo(
     () => scopedProjects.filter((project) => project.nodeCount > 0 && project.doneNodes >= project.nodeCount).length,
     [scopedProjects],
   );
-  // 没有任何办结记录时不显示「0 分 · 不合格」：区分未开始与已评定。
-  const started = doneNodes > 0 || (scoresData?.composition?.simulationRuns ?? 0) > 0;
+  // 有无证据以成绩接口为准：刷分中途本轮尚未重交节点时，历史成绩仍在，不能误显示「未开始」。
+  const examRuns = scoresData?.composition?.examRuns ?? 0;
+  const simulationRuns = scoresData?.composition?.simulationRuns ?? 0;
+  const hasEvidence =
+    Boolean(scoresData?.modules.some((item) => item.counted !== false && (item.hasEvidence ?? item.doneNodes > 0))) ||
+    examRuns > 0;
+  const started = scoresData ? hasEvidence : doneNodes > 0 || simulationRuns > 0;
   // 与成绩页同一口径：没开始不显示等级，未达合格线显示「进行中」。
   const scoreState = !started ? "未开始" : overallScore >= 60 ? grade : "进行中";
   const rank = overallScore >= 85 ? "业务经理" : overallScore >= 60 ? "业务员" : "实习生";
@@ -752,22 +764,23 @@ export function TrainingHubPage() {
   }
 
   const caseLabel = caseTabs[viewCase - 1].label;
-  // 本模块的得分算式：混合套次不加权，其余按三套案例的分数与权重展开。
+  const currentCaseSummary = caseSummaries[viewCase - 1];
+  // 本模块的得分算式：混合套次不加权，其余按开放套次的归一化权重展开；单套累计分 = 节点得分之和 ÷ 模块节点总数。
   const calcText = currentModule.mixed
-    ? "混合套次：按各项目实际套次汇总，不加权"
+    ? `本模块累计分 = 各项目按实际套次计入的节点得分之和 ÷ 本模块节点总数 ${currentModule.totalNodes ?? "—"}（未提交按 0 分，不按名称去重）`
     : currentModule.caseScores.length === 3
-      ? `得分 = 教学 ${currentModule.caseScores[0].score}×${currentModule.caseScores[0].weight}% + 练习 ${currentModule.caseScores[1].score}×${currentModule.caseScores[1].weight}% + 考试 ${currentModule.caseScores[2].score}×${currentModule.caseScores[2].weight}%`
-      : "得分 = 已办结节点得分合计 ÷ 本模块去重节点数";
+      ? `本模块分 = 教学累计分 ${currentModule.caseScores[0].score}×${currentModule.caseScores[0].weight}% + 练习累计分 ${currentModule.caseScores[1].score}×${currentModule.caseScores[1].weight}% + 考试累计分 ${currentModule.caseScores[2].score}×${currentModule.caseScores[2].weight}%`
+      : `本套累计分 = 该套节点得分之和 ÷ 本模块节点总数 ${currentModule.totalNodes ?? "—"}`;
   const scoreNote = overviewQuery.isPending
     ? "正在读取成绩…"
     : started
-      ? `加权完成度 ${composition.completion}%${isStudent ? ` · 班级排名 ${rankText}` : ""}`
+      ? `加权完成度 ${composition.completion}%${isStudent ? ` · 排名 ${rankText}` : ""}`
       : "未开始";
-  // 加权完成度的口径只在真正显示它的时候挂提示，避免「正在读取 / 未开始」时给出无关说明。
   const scoreNoteTip =
     overviewQuery.isPending || !started
       ? undefined
-      : "加权完成度：各模块完成度按教师设定的模块权重加权，模块内按三次案例权重加权（混合套次按各项目实际套次）";
+      : `课程总评：有实训成绩的模块累计分按模块权重加权得教学分（教学累计分含未提交按 0 分的节点），与仿真考核日最高分按设定比例合成（未产生证据的分量不计权）。已提交节点均分 ${composition.ability} 分（只算已提交/已计分节点，未提交不计入均分分母）。加权完成度 ${composition.completion}%：各模块提交完成度按模块权重加权。`;
+  const hubAbilityText = currentCaseSummary?.scored ? `${currentCaseSummary.ability}` : "—";
 
   return (
     <V9Shell
@@ -776,7 +789,7 @@ export function TrainingHubPage() {
       leftPill={{
         icon: <RotateCcw />,
         title: "错题强化",
-        sub: "没办结的节点与未掌握的技能点",
+        sub: "错题重练攻克与薄弱技能点巩固",
         to: "/training/reinforce",
       }}
       rightPill={{
@@ -840,7 +853,7 @@ export function TrainingHubPage() {
         </div>
       ) : null}
 
-      {/* 第一段：我的进度。口径与成绩页一致（同名节点去重），不按各项目相加。 */}
+      {/* 第一段：我的进度。口径与成绩页一致（模块累计分含未提交按 0 分，节点不去重），不按各项目分简单平均。 */}
       <div className="v9-kpis hb-kpis">
         <section className="v9-card v9-kpi">
           <span className="v9-tile is-green" aria-hidden="true">
@@ -855,9 +868,9 @@ export function TrainingHubPage() {
             </div>
             <div
               className="v9-nt"
-              title={`${user?.name ?? "实训学员"} · ${user?.className ?? "未分班"} · 当前职位 ${rank}`}
+              title={`${user?.name ?? "实训学员"} · ${user?.className ?? "未分班"} · 当前职位 ${rank} · ${scoreNoteTip ?? ""}`}
             >
-              {user?.className ?? "未分班"} · 当前职位 {rank}
+              {user?.className ?? "未分班"} · 职位 {rank}
             </div>
           </div>
           <div className="v9-val">
@@ -876,15 +889,15 @@ export function TrainingHubPage() {
         </section>
         <section
           className="v9-card v9-kpi"
-          title="节点完成率 = 已办结去重节点 ÷ 布置范围内去重节点数；按各项目实际套次统计，同名同类型节点只计一次；考试案例办结的节点不计入；不随下方所选套次变化"
+          title="节点完成率 = 已提交节点数 ÷ 布置范围内节点总数；按各项目当前套次统计（每个节点独立计数、不按名称去重），不随下方所选套次切换变化"
         >
           <span className="v9-tile is-blue" aria-hidden="true">
             <ListChecks />
           </span>
           <div className="v9-tx">
             <div className="v9-lab">完成节点</div>
-            <div className="v9-nt" title="考试案例办结的节点不计入；按各项目实际套次统计，同名同类型节点只计一次">
-              同名同类型节点只计一次（按实际套次）
+            <div className="v9-nt" title="按各项目当前套次统计，模块内每个节点都计入分母，不按同名去重">
+              按实际套次统计（节点不去重）
             </div>
           </div>
           <div className="v9-val">
@@ -1005,19 +1018,23 @@ export function TrainingHubPage() {
               ]}
               hub={
                 <>
-                  <small>{domainLabel}</small>
-                  <b>{domainTotal}</b>
-                  <span>个关卡</span>
+                  <small>{caseLabel.replace("案例", "")}累计分</small>
+                  <b>{currentCaseSummary?.scored ? currentCaseSummary.score : "—"}</b>
+                  <span>均分 {hubAbilityText} 分</span>
                 </>
               }
             />
           </div>
           {/* 选中项回显：一行一项，与轮盘两环同一口径；悬停某一段时对应行高亮。 */}
           <ol className="hb-echo">
-            <li className={clsx(hot.ring === "cases" && "is-hot")}>
+            <li
+              className={clsx(hot.ring === "cases" && "is-hot")}
+              title={`圆心数字含义：${caseLabel}累计分 = 本模块该套次各节点有效得分之和 ÷ 本模块节点总数（未提交按 0 分计）；已做均分只算已提交节点，未提交不计入均分分母。领域关卡总数见下方「已展示 X / Y」`}
+            >
               <i className="hb-dot is-green" aria-hidden="true" />
               <span>套次</span>
               <b>{caseLabel}</b>
+              <em>{currentCaseSummary?.scored ? `${currentCaseSummary.score} 分` : "—"}</em>
             </li>
             <li className={clsx(hot.ring === "mods" && "is-hot")}>
               <i className="hb-dot" aria-hidden="true" />
@@ -1030,9 +1047,9 @@ export function TrainingHubPage() {
           <div className="hb-cases" aria-label="套次进度">
             {caseTabs.map((tab) => {
               const summary = caseSummaries[tab.no - 1];
-              // 成绩没回来前节点数口径未知：分母置空，界面显示「—」，不拿未去重的合计数占位。
+              // 成绩没回来前先用目录汇总的分母（同为未去重的全部节点数），分母不跳变。
               const total = summary?.nodeCount ?? null;
-              const done = Math.min(summary?.doneNodes ?? 0, total ?? 0);
+              const done = total !== null ? Math.min(summary?.doneNodes ?? 0, total) : 0;
               const percent = total ? Math.round((done / total) * 100) : 0;
               const open = caseOpen(tab.no);
               return (
@@ -1044,7 +1061,7 @@ export function TrainingHubPage() {
                   aria-disabled={open ? undefined : true}
                   title={
                     open
-                      ? `${tab.label} · 权重 ${summary?.weight ?? 0}% · 节点完成率 ${nodeRatioText(done, total)}（同名同类型节点只计一次）`
+                      ? `${tab.label} · ${tab.hint} · 权重 ${summary?.weight ?? 0}% · 累计分 ${summary?.scored ? `${summary.score} 分` : "—"}（该套节点得分之和 ÷ 本模块节点总数，未提交按 0 分） · 已提交节点 ${nodeRatioText(done, total)}`
                       : caseClosedText(tab.no)
                   }
                   onClick={() => selectCase(tab.no)}
@@ -1056,7 +1073,7 @@ export function TrainingHubPage() {
                     </em>
                   </div>
                   <div className="hb-case-ft">
-                    <span>{open ? `节点完成率 ${nodeRatioText(done, total)}` : "暂未开放"}</span>
+                    <span>{open ? `已提交 ${nodeRatioText(done, total)}` : "暂未开放"}</span>
                   </div>
                   <span className="hb-case-bar" aria-hidden="true">
                     <i style={{ width: `${percent}%` }} />
@@ -1157,7 +1174,13 @@ export function TrainingHubPage() {
                 <span className="ct-calc">{calcText}</span>
               </summary>
               <p>
-                得分口径：单套案例的模块分 = 已办结节点得分合计 ÷ 本模块去重节点数（同名同类型节点只计一次，未办结按 0 分）；统一套次时，三套案例按教师设定的权重加权得到模块分。
+                得分口径（名词统一，不再混用）：
+                ① 项目累计分（关卡行右侧）= 该项目在当前套次下的节点有效得分之和 ÷ 本项目节点总数（未提交按 0 分）；
+                ② 单套模块累计分（圆心与套次卡）= 本模块可见项目的节点有效得分之和 ÷ 本模块节点总数（未提交按 0 分，同名节点各算各的、不去重）；
+                ③ 已做均分（圆心下方「均分」与成绩页能力分）= 已提交（含已有历史成绩）节点得分之和 ÷ 已计分节点数，未提交不计入分母；
+                ④ 本模块分：未单独指定项目套次时按开放套次归一化后的权重对三套累计分加权；有项目被指定套次（混合套次）时不加权，直接按各项目实际套次汇总；
+                ⑤ 课程总评：有实训成绩的模块累计分按模块权重加权得教学分，与仿真考核日最高分按设定比例合成，无成绩证据的分量不计权。
+                所有案例提交后统一给出正确答案与解析（考试案例仅作答中不提供提示）；单节点提交后锁定，完成整个实训后可整体刷分重练。
               </p>
             </details>
 

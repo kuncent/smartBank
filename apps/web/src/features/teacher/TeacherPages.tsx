@@ -457,7 +457,7 @@ function GradingNodeCard({ node }: { node: GradingNode }) {
                 </td>
                 <td>{field.submitted ? field.got || "（空）" : <span className="muted">未提交</span>}</td>
                 <td>{field.want || "—"}</td>
-                <td>{field.submitted ? <Badge tone={field.ok ? "success" : "danger"}>{field.ok ? "正确" : "驳回"}</Badge> : "—"}</td>
+                <td>{field.submitted ? <Badge tone={field.ok ? "success" : "danger"}>{field.ok ? "正确" : "错误"}</Badge> : "—"}</td>
                 <td className="grading-reason">{field.reason || "—"}</td>
               </tr>
             ))}
@@ -702,8 +702,8 @@ export function TeacherPage() {
               <span className="v9-pill is-brand">已办结节点</span>
             </div>
             {/* 口径与成绩单的模块分不同：这里只算已办结节点，写清楚避免两个数对不上。 */}
-            <div className="v9-nt" style={{ whiteSpace: "normal" }} title="按已办结节点（同名同类型只计一次），未办结的节点不计入">
-              按已办结节点（同名同类型只计一次）
+            <div className="v9-nt" style={{ whiteSpace: "normal" }} title="按本轮已提交节点计算（模块内节点不去重），未提交的节点不计入分母">
+              按本轮已提交节点平均（不去重）
             </div>
           </div>
           <div className="v9-val">
@@ -875,7 +875,7 @@ export function TeacherPage() {
       <section className="v9-card">
         <div className="v9-hd">
           <b>共性差错字段</b>
-          <span className="t9-hd-sub">按全班驳回次数排序，可直接用于课堂讲评</span>
+          <span className="t9-hd-sub">按全班答错次数排序，可直接用于课堂讲评</span>
           <span className="t9-hd-end">
             <span className={issues.length ? "v9-pill is-doing" : "v9-pill is-idle"}>{issues.length} 项</span>
           </span>
@@ -887,13 +887,13 @@ export function TeacherPage() {
                 <span className="issue-dot high" />
                 <strong>{issue.label}</strong>
                 <p>
-                  驳回 {issue.count} 次 · 涉及 {issue.students} 名学生
+                  答错 {issue.count} 次 · 涉及 {issue.students} 名学生
                 </p>
               </div>
             ))}
           </div>
         ) : (
-          <EmptyState icon={<FileCheck2 size={30} />} title="暂无共性差错" description="学生提交全部通过后可在此查看高频驳回字段。" />
+          <EmptyState icon={<FileCheck2 size={30} />} title="暂无共性差错" description="学生提交全部正确，暂无高频错字段；学生出现填写差错后会自动汇总到这里。" />
         )}
       </section>
 
@@ -948,7 +948,7 @@ function sortValue(student: TrainingStudent, key: SortKey): number | string {
 const sortableColumns: Array<{ key: SortKey; label: string; className?: string; hint?: string }> = [
   { key: "name", label: "学生" },
   { key: "progress", label: "实训进度" },
-  { key: "avgNodeScore", label: "节点平均分", hint: "按已办结节点（同名同类型只计一次），未办结的节点不计入" },
+  { key: "avgNodeScore", label: "节点平均分", hint: "按本轮已提交节点计算（不去重），未提交的节点不计入" },
   { key: "attempts", label: "提交 / 提示" },
   { key: "quiz", label: "随堂检验" },
   { key: "pendingHandoffs", label: "待接力" },
@@ -1188,7 +1188,7 @@ export function TeacherStudentsPage() {
       <section className="v9-card">
         {/* 成绩口径常驻一行：节点平均分与模块分算法不同，只靠表头悬停看不全。 */}
         <p className="t9-table-note">
-          节点平均分按已办结节点（同名同类型只计一次）计算，未办结的节点不计入；模块分 = 能力分 × 完成度，三次案例按权重加权，未做的案例计 0。
+          节点平均分按本轮已提交节点（不去重）计算，未提交的节点不计入；模块分 = 该模块各套累计分按开放套次权重加权（混合套次按项目实际套次汇总，未提交节点按 0 分计入累计分）。
         </p>
         <div className={students.length ? "t9-table-wrap is-paged" : "t9-table-wrap"}>
           <table className="data-table teacher-table">
@@ -1346,7 +1346,7 @@ export function TeacherStudentsPage() {
               </div>
               <div className="student-profile-stats">
                 <div>
-                  <span title="按已办结节点（同名同类型只计一次），未办结的节点不计入">节点平均分</span>
+                  <span title="按本轮已提交节点计算（不去重），未提交的节点不计入">节点平均分</span>
                   <strong>{selected.avgNodeScore}</strong>
                 </div>
                 <div>
@@ -1365,11 +1365,11 @@ export function TeacherStudentsPage() {
                 </div>
               </div>
               {/* 节点平均分与下面的模块分口径不同，两个数放在一起必须写清楚算法，否则对不上账。 */}
-              <p className="muted">节点平均分按已办结节点（同名同类型只计一次）计算，未办结的节点不计入。</p>
+              <p className="muted">节点平均分按本轮已提交节点（不去重）计算，未提交的节点不计入。</p>
 
               <section className="detail-section">
                 <h3>各模块进度</h3>
-                <p className="muted">模块分 = 能力分 × 完成度；三次案例按权重加权，未做的案例计 0。</p>
+                <p className="muted">模块分 = 模块累计分按开放套次权重加权（混合套次按项目实际套次汇总）</p>
                 {selected.modules.map((module) => (
                   <div key={module.moduleKey} style={{ marginBottom: 10 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
@@ -1377,7 +1377,7 @@ export function TeacherStudentsPage() {
                         {module.name}
                         {module.enabled ? "" : "（未开放）"}
                       </span>
-                      <span title="模块分 = 能力分 × 完成度；三次案例按权重加权，未做的案例计 0">
+                      <span title="模块分 = 模块累计分按开放套次权重加权（混合套次按项目实际套次汇总）；三次案例按权重加权，未做的案例计 0">
                         {module.doneNodes}/{module.nodeCount} · {module.score} 分
                       </span>
                     </div>
@@ -1387,15 +1387,15 @@ export function TeacherStudentsPage() {
               </section>
 
               <section className="detail-section">
-                <h3>高频驳回字段</h3>
+                <h3>高频错字段</h3>
                 {selected.weakFields.length ? (
                   selected.weakFields.map((field) => (
                     <p key={field.label}>
-                      {field.label} · 驳回 {field.count} 次
+                      {field.label} · 答错 {field.count} 次
                     </p>
                   ))
                 ) : (
-                  <p className="muted">暂无驳回记录。</p>
+                  <p className="muted">暂无字段差错记录。</p>
                 )}
               </section>
 
@@ -1565,13 +1565,13 @@ export function TeacherReviewPage() {
     downloadCsv(exportFileName(data.classes.map((item) => item.name), "班级复盘报告"), [
       ["班级人数", data.summary.students],
       ["课程总评均分（缺考不计入，保留 1 位小数）", data.summary.averageScore.toFixed(1)],
-      ["节点平均分（按已办结节点加权）", data.summary.averageNodeScore],
+      ["节点平均分（按本轮已提交节点加权）", data.summary.averageNodeScore],
       ["平均完成度", `${data.summary.completionRate}%`],
       ["累计提交", data.summary.submissions],
       ["提示使用", data.summary.hints],
       ["待接力单", data.summary.pendingHandoffs],
       [],
-      ["共性差错字段", "驳回次数", "涉及学生"],
+      ["共性差错字段", "答错次数", "涉及学生"],
       ...issues.map((issue) => [issue.label, issue.count, issue.students]),
       [],
       ["姓名", "学号", "班级", "进度", "节点平均分", "提交", "提示", "状态"],
@@ -1723,7 +1723,7 @@ export function TeacherReviewPage() {
                     <p>
                       节点平均分 {student.avgNodeScore} 分 · 提交 {student.attempts} 次 · 提示 {student.hints} 项
                       {student.resets ? ` · 重置 ${student.resets} 次` : ""}
-                      {student.weakFields[0] ? ` · 高频驳回「${student.weakFields[0].label}」` : ""}
+                      {student.weakFields[0] ? ` · 高频错项「${student.weakFields[0].label}」` : ""}
                     </p>
                     <span>
                       {student.className} · 已办结 {student.doneNodes}/{student.totalNodes} 节点
@@ -1777,7 +1777,7 @@ export function TeacherReviewPage() {
                     <span className="issue-dot high" />
                     <strong>{issue.label}</strong>
                     <p>
-                      驳回 {issue.count} 次 · {issue.students} 名学生
+                      答错 {issue.count} 次 · {issue.students} 名学生
                     </p>
                   </div>
                 ))}
@@ -1785,7 +1785,7 @@ export function TeacherReviewPage() {
             ) : (
               <EmptyState
                 icon={<FileCheck2 size={30} />}
-                title="暂无高频驳回字段"
+                title="暂无高频错字段"
                 description="学生提交全部通过后，这里会列出可直接用作讲评提纲的共性差错。"
               />
             )}
@@ -1806,7 +1806,7 @@ export function TeacherReviewPage() {
               <EmptyState
                 icon={<BookOpenCheck size={30} />}
                 title="暂无高频差错，暂不建议讲评"
-                description="本班还没有高频驳回字段；出现共性差错后，这里会给出讲评建议。"
+                description="本班还没有高频错字段；出现共性差错后，这里会给出讲评建议。"
               />
             )}
             <button type="button" className="v9-btn is-sm" onClick={() => navigate("/teacher/training")}>

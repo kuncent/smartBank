@@ -50,9 +50,9 @@ const levelLabels: Record<MasteryLevel, string> = { none: "未掌握", basic: "�
 
 /** 等级依据：与 domain 的 masteryOf 同一口径；接口只下发等级，判定细则在详情条里说明。 */
 const levelBasis: Record<MasteryLevel, string> = {
-  none: "该技能点还没有提交证据，或提交的节点一次都没有办结。",
-  basic: "有办结记录，但通过率、首次通过率与有效分尚未同时达标。",
-  skilled: "通过率 ≥ 80%、首次通过率 ≥ 60%，且有效分（按尝试次数打折后的平均分）≥ 80。",
+  none: "该技能点还没有提交证据，或所练节点最近一次提交均未零错误满分。",
+  basic: "已有满分节点，但满分率（≥80%）、首次即满分占比（≥60%）与最近提交均分（≥80）尚未同时达标。",
+  skilled: "满分率（零错误满分节点占比）≥ 80%、首次提交即满分占比 ≥ 60%，且各节点最近提交的平均得分 ≥ 80。",
 };
 
 /** 掌握度计数：学生列的汇总行与矩阵共用同一套等级顺序。 */
@@ -434,7 +434,7 @@ export function TeacherClassroomPage() {
             <span><i className="tc-dot-red" />红线技能</span>
           </div>
         </div>
-        <p className="tc-desc">学生 × 技能点：未掌握 / 基本 / 熟练，基于提交证据（尝试次数、首次通过、有效分）计算。</p>
+        <p className="tc-desc">学生 × 技能点：未掌握 / 基本 / 熟练，按每个节点最近一次正式提交证据（满分、首次即满分、得分均值）计算，不按尝试次数打折。</p>
         {masteryQuery.isLoading ? (
           <p className="tc-empty">正在加载掌握度矩阵…</p>
         ) : masteryQuery.isError ? (

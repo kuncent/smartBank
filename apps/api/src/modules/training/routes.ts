@@ -5,6 +5,7 @@ import {
   trainingAuthorizeSchema,
   trainingHandoffSchema,
   trainingHintSchema,
+  trainingRestartProjectSchema,
   trainingReuseSchema,
   trainingRoleSwitchSchema,
   type TrainingHintInput,
@@ -369,10 +370,12 @@ function guardFrozen(
   return false;
 }
 
-/** 教师与管理员始终看完整判分明细；学生端默认只给错因（reason）。 */
-function feedbackOf(access: AccessResolution): TrainingDisplayMode {
-  if (!access.gated) return "full";
-  return access.project.feedback ?? "reason";
+/**
+ * 全站统一口径：所有案例（含考试案例）提交后均下发正确答案与解析（恒为 full）；
+ * 考试案例的区别只在作答中关闭提示（字段 tip 置空、提示接口 403、不展示提示入口），不再按档位裁剪解析。
+ */
+function feedbackOf(): TrainingDisplayMode {
+  return "full";
 }
 
 function projectCaseOf(access: AccessResolution): 1 | 2 | 3 {
@@ -424,23 +427,15 @@ function guardCaseOpen(
 }
 
 /**
- * 判分明细下发：节点一次性提交，提交后错误处须给出正确答案与解析，不再按档位隐藏应有值。
- * 教师与学生在读回时使用同一份完整明细（含正确答案 want 与错因 reason）。
+ * 判分明细下发：所有案例提交后统一给出正确答案（want）与解析（reason），教师与学生在读回时口径一致。
+ * 保留函数入口便于集中维护下发规则。
  */
-function maskRecords(
-  records: TrainingFieldResult[],
-  _feedback?: TrainingDisplayMode,
-  _attempts?: Record<string, number>,
-  _caseNo?: number,
-): TrainingFieldResult[] {
+function maskRecords(records: TrainingFieldResult[]): TrainingFieldResult[] {
   return records;
 }
 
-/** 随堂检验判分明细：提交后即下发正确答案与解析，错误题给出正确解析。 */
-function maskQuizResult<T extends { correct: number; explanation: string; attempts: number }>(
-  questions: T[],
-  _options?: { feedback: TrainingDisplayMode; caseNo: number; teacher: boolean },
-): T[] {
+/** 随堂检验判分明细：提交后统一给出正确答案（correct）与解析（explanation）。 */
+function maskQuizResult<T extends { correct: number; explanation: string; attempts: number }>(questions: T[]): T[] {
   return questions;
 }
 
@@ -633,7 +628,7 @@ const CONTENT_VERSION: Partial<Record<TrainingModuleKey, Record<number, number>>
   itl: { 1: 4, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 3, 8: 3, 9: 3, 10: 3, 11: 3, 12: 3, 13: 3 },
 };
 
-/** 内容基线：按 Excel 三套案例全量重建（60 项目 / 519 节点 / 5095 字段），旧内容作答进度全部作废。 */
+/** 内容基线：按 Excel 三套案例全量重建（60 项目 / 520 节点 / 5109 字段），旧内容作答进度全部作废。 */
 const CONTENT_REBUILD_BASE = 100;
 
 export function contentVersionOf(moduleKey: TrainingModuleKey, projectId: number) {
@@ -817,11 +812,14 @@ function buildNodeOutlines(
   });
 }
 
-/** 节点展示得分：已办结按有效成绩口径取分，办理中显示最近一次判分。 */
+/** 节点展示得分：按有效成绩口径取分；刷分中途尚未重交的节点沿用已有历次成绩口径分，不清零。 */
 function nodeDisplayScore(node: StoredTrainingNode | undefined, mode: TrainingEffectiveScoreMode) {
   if (!node) return 0;
-  if (!node.done) return node.score ?? 0;
-  return effectiveScoreFromHistory(node.scoreHistory, node.score ?? 0, mode);
+  if (node.done) return effectiveScoreFromHistory(node.scoreHistory, node.score ?? 0, mode);
+  if (Array.isArray(node.scoreHistory) && node.scoreHistory.length > 0) {
+    return effectiveScoreFromHistory(node.scoreHistory, 0, mode);
+  }
+  return node.score ?? 0;
 }
 
 /** 记录一次办结得分：首次 / 平均 / 最高有效成绩都从历次办结得分里取。 */
@@ -837,7 +835,10 @@ function projectScoreOf(
   mode: TrainingEffectiveScoreMode = "first",
 ) {
   if (!record || !totalNodes) return 0;
-  const sum = record.nodes.reduce((total, node) => total + (node?.done ? nodeDisplayScore(node, mode) : 0), 0);
+  const sum = record.nodes.reduce(
+    (total, node) => total + (node?.done || (node?.scoreHistory?.length ?? 0) > 0 ? nodeDisplayScore(node, mode) : 0),
+    0,
+  );
   return Math.round(sum / totalNodes);
 }
 
@@ -1010,7 +1011,7 @@ function composeCatalog(
           operable: access.project.operable,
           caseNo: access.caseNo,
           caseLocked: access.gated && Boolean(access.project.caseNo),
-          feedback: feedbackOf(access),
+          feedback: feedbackOf(),
           exportAllowed: access.project.exportAllowed ?? true,
         };
       }),
@@ -1019,7 +1020,7 @@ function composeCatalog(
   return {
     modules,
     // 分母只算布置范围：已启用模块里的可见项目，未开放的模块不计入，学生才可能做到 100%。
-    // 节点分母与成绩口径一致（按「名称 + 单据类型」去重），成绩加载前后显示的总数不再跳变。
+    // 节点分母与成绩口径一致（模块内所有可见项目的节点全部计入、不按名称去重），成绩加载前后总数不跳变。
     totals: {
       projects: modules
         .filter((module) => module.enabled)
@@ -1053,6 +1054,8 @@ function visibleProjectsOf(moduleKey: TrainingModuleKey, moduleSetting: Training
 
 interface ModuleSnapshot {
   doneNodes: number;
+  /** 计入成绩分的节点数（含刷分中途尚未重交但已有历史成绩的节点）。 */
+  scoredNodes: number;
   nodeCount: number;
   scoreSum: number;
   score: number;
@@ -1072,8 +1075,8 @@ function nodeKeyOf(node: [string, string]) {
 }
 
 /**
- * 某套次下的模块快照：所有项目的全部节点都计入，办结节点按有效得分累加，未办结按 0 分计。
- * 模块分 = 节点分之和 ÷ 节点总数；完成度 = 已办结节点 ÷ 节点总数；能力分 = 已办结节点平均分。
+ * 某套次下的模块快照：所有项目的全部节点都计入，有成绩的节点（本轮已提交或已有历次成绩）按有效得分累加，未提交且无历史按 0 分计。
+ * 模块分 = 节点分之和 ÷ 节点总数；完成度 = 本轮已提交节点 ÷ 节点总数；能力分 = 已计分节点平均分。
  * 知识分统计所有已提交随堂检验的平均正确率，节点是否办结不影响（与类型文档一致）。
  * caseOf 用来决定每个项目取哪一套案例（统一套次或混合态的实际套次）。
  */
@@ -1085,6 +1088,7 @@ function moduleSnapshotOf(
 ): ModuleSnapshot {
   let nodeCount = 0;
   let doneNodes = 0;
+  let scoredNodes = 0;
   let scoreSum = 0;
   let quizRight = 0;
   let quizTotal = 0;
@@ -1093,8 +1097,9 @@ function moduleSnapshotOf(
     project.nodes.forEach((_, index) => {
       const state = nodes.get(`${moduleKey}:${project.id}@${caseNo}:${index}`);
       nodeCount += 1;
-      if (state?.done) {
-        doneNodes += 1;
+      if (state?.done) doneNodes += 1;
+      if (state && (state.done || state.hasHistory)) {
+        scoredNodes += 1;
         scoreSum += state.score;
       }
       // 已提交检验（quizTotal > 0）即计入知识分：字段未全对、节点未办结时也不漏。
@@ -1106,12 +1111,13 @@ function moduleSnapshotOf(
   }
   return {
     doneNodes,
+    scoredNodes,
     nodeCount,
     scoreSum,
     // 中间量保留精度，只在最终输出时取一位小数：逐层四舍五入会把小比例得分在乘上案例/模块权重后抹成 0。
     score: nodeCount ? scoreSum / nodeCount : 0,
     completion: nodeCount ? (doneNodes / nodeCount) * 100 : 0,
-    ability: doneNodes ? scoreSum / doneNodes : 0,
+    ability: scoredNodes ? scoreSum / scoredNodes : 0,
     quizRight,
     quizTotal,
   };
@@ -1169,7 +1175,7 @@ function fieldLabelsOf(moduleKey: TrainingModuleKey, projectId: number, nodeInde
 /**
  * 成绩口径（总评可达）：
  * - 分母只算「本班已启用模块 × 可见项目 × 实际套次」里的节点，模块内所有节点都计入、不去重；
- * - 模块分 = 节点分之和 ÷ 模块节点总数；完成度 = 已办结节点 ÷ 节点总数；能力分 = 已办结节点平均分；
+ * - 模块分 = 节点分之和 ÷ 模块节点总数；完成度 = 已提交节点 ÷ 节点总数；能力分 = 已计分节点平均分；
  * - 仿真得分只取考核日结算的最高分；没有证据的分量不计入，按有效占比归一化。
  */
 export function buildScores(
@@ -1217,8 +1223,8 @@ export function buildScores(
       let projectScoreSum = 0;
       project.nodes.forEach((_, index) => {
         const state = nodes.get(`${meta.key}:${project.id}@${caseNo}:${index}`);
-        if (state?.done) {
-          projectDone += 1;
+        if (state?.done) projectDone += 1;
+        if (state && (state.done || state.hasHistory)) {
           projectScoreSum += state.score;
         }
       });
@@ -1228,8 +1234,8 @@ export function buildScores(
         let caseScoreSum = 0;
         project.nodes.forEach((_, index) => {
           const state = nodes.get(`${meta.key}:${project.id}@${caseNo}:${index}`);
-          if (state?.done) {
-            caseDone += 1;
+          if (state?.done) caseDone += 1;
+          if (state && (state.done || state.hasHistory)) {
             caseScoreSum += state.score;
           }
         });
@@ -1291,9 +1297,7 @@ export function buildScores(
       knowledge = Math.round(weighted((item) => item.knowledge));
     }
 
-    const hasEvidence = caseScores
-      ? caseScores.some((item) => item.doneNodes > 0)
-      : [...nodes.entries()].some(([key, state]) => key.startsWith(`${meta.key}:`) && state.done);
+    const hasEvidence = [...nodes.entries()].some(([key, state]) => key.startsWith(`${meta.key}:`) && (state.done || state.hasHistory));
     moduleScores.push({
       moduleKey: meta.key,
       name: meta.name,
@@ -1654,9 +1658,8 @@ export async function trainingRoutes(
     const quizRound = node?.quiz?.round ?? 0;
     const quizQuestions = quizOf(moduleKey, id, nodeIndex, caseNo, quizRound) ?? [];
     const quizState = node?.quiz ?? { done: false, score: 0, picks: {}, attempts: {}, round: 0 };
-    const feedback = feedbackOf(access);
-    const teacher = !access.gated;
-    // 判分明细不入库：按题库与已存作答重算；首交只回正误与考点，复盘轮次才下发解析。
+    const feedback = feedbackOf();
+    // 判分明细不入库：按题库与已存作答重算；提交后所有案例统一下发正确答案与解析。
     const quizResult = quizState.done
       ? maskQuizResult(
           reviewQuiz({
@@ -1668,7 +1671,6 @@ export async function trainingRoutes(
             attempts: quizState.attempts ?? {},
             round: quizRound,
           })?.questions ?? [],
-          { feedback, caseNo, teacher },
         )
       : undefined;
     // 考试案例（第 3 套）必须本人独立完成：既不沿用成绩，也不迁随堂检验状态。
@@ -1679,6 +1681,12 @@ export async function trainingRoutes(
       : { blocked: false };
 
     const specScoreMode = normalizeEffectiveScoreMode(access.settings.effectiveScoreMode);
+    const allDone = project.nodes.length > 0 && doneNodesOf(record) >= project.nodes.length;
+    const maxHistory = record ? record.nodes.reduce((max, item) => Math.max(max, item?.scoreHistory?.length ?? 0), 0) : 0;
+    const hasAnyHistory = maxHistory > 0;
+    const inRestartRound = hasAnyHistory && !allDone;
+    // scoreHistory 只在每次提交时追加、重开时原样保留，因此其长度即已完成轮数（旧数据无历史但已全办结按 1 轮计）。
+    const completedRounds = maxHistory || (allDone ? 1 : 0);
     const payload: TrainingProjectSpec = {
       moduleKey,
       id,
@@ -1692,6 +1700,12 @@ export async function trainingRoutes(
       openCases: openCasesOf(access),
       readOnly: access.gated && !access.project.operable,
       feedback,
+      scoreMode: specScoreMode,
+      rounds: {
+        completed: completedRounds,
+        inProgress: inRestartRound,
+        canRestart: allDone && !(access.gated && !access.project.operable) && isCaseOpen(access.openCases, caseNo),
+      },
       exportAllowed: access.project.exportAllowed ?? true,
       nodeCount: project.nodes.length,
       nodes: buildNodeOutlines(repository, userKey, moduleKey, id, caseNo, project.nodes, record, project.name, specScoreMode),
@@ -1701,7 +1715,13 @@ export async function trainingRoutes(
       form: clientForm,
       hints: Object.keys(node?.hints ?? {}),
       attempts: node?.attempts ?? {},
-      nodeState: { done: Boolean(node?.done), score: nodeDisplayScore(node, specScoreMode), tries: node?.tries ?? 0, resets: node?.resets ?? 0 },
+      nodeState: {
+        done: Boolean(node?.done),
+        score: nodeDisplayScore(node, specScoreMode),
+        lastScore: node?.score ?? 0,
+        tries: node?.tries ?? 0,
+        resets: node?.resets ?? 0,
+      },
       quiz: quizQuestions.map((question, index) => ({
         index,
         tag: question.s ?? "",
@@ -1734,7 +1754,7 @@ export async function trainingRoutes(
                 : {}),
           },
       quizResult,
-      submittedRecords: maskRecords(Object.values(node?.records ?? {}), feedback, node?.attempts ?? {}, caseNo),
+      submittedRecords: maskRecords(Object.values(node?.records ?? {})),
       progress: {
         doneNodes: doneNodesOf(record),
         score: projectScoreOf(record, project.nodes.length, specScoreMode),
@@ -1782,7 +1802,6 @@ export async function trainingRoutes(
     if (!guardFrozen(reply, repository, request.user)) return;
     const caseNo = studentCaseOf(access, requestedCase);
     if (!guardCaseOpen(reply, access, caseNo)) return;
-    const feedback = feedbackOf(access);
     const submitScoreMode = normalizeEffectiveScoreMode(access.settings.effectiveScoreMode);
 
     const userKey = userKeyOf(request);
@@ -1981,19 +2000,78 @@ export async function trainingRoutes(
       projectScore: projectScoreOf(record, project.nodes.length, submitScoreMode),
       attempts: node.tries,
       errors,
-      records: maskRecords(Object.values(node.records), feedback, node.attempts, caseNo),
+      records: maskRecords(Object.values(node.records)),
       ...(quizHolder.value
         ? {
             quiz: {
               score: quizHolder.value.right,
               right: quizHolder.value.right,
               total: quizHolder.value.total,
-              questions: maskQuizResult(quizHolder.value.questions, { feedback, caseNo, teacher: !access.gated }),
+              questions: maskQuizResult(quizHolder.value.questions),
             },
           }
         : {}),
     };
     return payload;
+  });
+
+  /**
+   * 整实训刷分重开：仅当本套次下全部节点都已提交后开放。
+   * 重开会清空本轮各节点作答、运行期与接力单并回到从头按序办理，但完整保留各节点 scoreHistory；
+   * 单个小节点在未重开前仍然锁定，不可单独重复提交。历次成绩按教师设定的首次 / 平均 / 最高口径计入。
+   */
+  app.post("/api/training/restart", async (request, reply) => {
+    const parsed = trainingRestartProjectSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "重开参数无效" });
+    const { module: moduleKey, projectId, caseNo: requestedCase } = parsed.data;
+    const project = findProject(moduleKey, projectId);
+    if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+
+    const access = resolveAccess(repository, identity, request.user, moduleKey, projectId);
+    if (!guardOperable(reply, access)) return;
+    if (!guardFrozen(reply, repository, request.user)) return;
+    const caseNo = studentCaseOf(access, requestedCase);
+    if (!guardCaseOpen(reply, access, caseNo)) return;
+
+    const userKey = userKeyOf(request);
+    const restartScoreMode = normalizeEffectiveScoreMode(access.settings.effectiveScoreMode);
+    let failure: string | null = null;
+    let completedRounds = 0;
+    repository.transaction(() => {
+      const record = readProject(repository, userKey, moduleKey, projectId, caseNo);
+      const doneCount = doneNodesOf(record);
+      if (!record || project.nodes.length === 0 || doneCount < project.nodes.length) {
+        failure =
+          doneCount === 0
+            ? "本实训尚未开始，无需刷分重开"
+            : `本实训还有 ${project.nodes.length - doneCount} 个节点未提交，完成全部节点后才能整体刷分`;
+        return;
+      }
+      completedRounds = Math.max(1, ...record.nodes.map((node) => node?.scoreHistory?.length ?? 0));
+      record.nodes = record.nodes.map((node) => {
+        const history = Array.isArray(node?.scoreHistory) && node.scoreHistory.length > 0 ? [...node.scoreHistory] : [node?.score ?? 0];
+        return { ...emptyNode(), scoreHistory: history };
+      });
+      record.rt = initialRuntime(moduleKey, projectId, caseNo);
+      record.updatedAt = new Date().toISOString();
+      record.contentVersion = contentVersionOf(moduleKey, projectId);
+      clearHandoffs(repository, userKey, moduleKey, projectId, caseNo);
+      repository.saveProject(userKey, caseNo, record);
+      recordSnapshot(repository, userKey, moduleKey, projectId, caseNo, project.nodes.length, record, restartScoreMode);
+    });
+    if (failure) return reply.code(409).send({ message: failure });
+
+    appendAudit(repository, {
+      actorId: userKey,
+      actorName: request.user?.name ?? "学生",
+      actorRole: request.user?.role ?? "student",
+      action: "重开实训刷分",
+      classId: writeClassId(request),
+      moduleKey,
+      projectId,
+      detail: `重开「${project.name}」开始第 ${completedRounds + 1} 轮刷分（已完成 ${completedRounds} 轮，保留历次成绩）`,
+    });
+    return { ok: true, caseNo, completedRounds, nextRound: completedRounds + 1, scoreMode: restartScoreMode };
   });
 
   /**

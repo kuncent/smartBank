@@ -41,31 +41,74 @@ export interface ReinforceVariant {
   url: string;
 }
 
+export interface ReinforcePracticeField {
+  key: string;
+  label: string;
+  type: string;
+  opts?: string[];
+  got: string;
+}
+
+export interface ReinforcePracticeQuiz {
+  index: number;
+  question: string;
+  options: string[];
+  picked: number | null;
+}
+
+export interface ReinforcePracticeResult {
+  allRight: boolean;
+  resolvedAt: string | null;
+  practiceCount: number;
+  fields: Array<{ key: string; label: string; got: string; ok: boolean; want: string; reason: string }>;
+  quiz: Array<{
+    index: number;
+    question: string;
+    options: string[];
+    picked: number;
+    correct: number;
+    ok: boolean;
+    explanation: string;
+  }>;
+}
+
 export interface ReinforceItem {
   moduleKey: TrainingModuleKey;
   projectId: number;
   projectName: string;
   nodeIndex: number;
   nodeName: string;
-  /** 重做时实际使用的套次（班级当前指定）；与 failedCaseNo 不同说明教师换过套次。 */
+  /** 错题所在套次：锁定为原失败套次（与 failedCaseNo 相同），不会跳到班级当前套次的未解锁节点。 */
   caseNo: number;
   /** 错题产生时的套次。 */
   failedCaseNo: number;
+  /** 原失败套次当前是否可回看（关闭套次或教师锁定其他套次时为 false，沙盒重练不受影响）。 */
+  canViewOriginal: boolean;
   failedAt: string;
+  /** 最近一次正式提交的错字段（reason 已脱敏，不含正确答案；提交重练后才下发正确答案）。 */
   failedFields: Array<{ key: string; label: string; reason: string }>;
-  /** 未办结原因：todo=录入表单还没提交过；fields=字段还有差错；quiz=字段已全对、只差随堂检验；flow=流程或岗位环节没走完。 */
-  blocker: "todo" | "fields" | "quiz" | "flow";
+  /** 错题沙盒重练用的错字段列表（含控件类型与上次填写值，不含正确答案）。 */
+  practiceFields: ReinforcePracticeField[];
+  /** 错题沙盒重练用的错题目列表（不含正确答案）。 */
+  practiceQuiz: ReinforcePracticeQuiz[];
+  /** 最近一次在沙盒重练中全部答对的时间；未修复为 null。 */
+  resolvedAt: string | null;
+  /** 沙盒重练累计提交次数。 */
+  practiceCount: number;
+  /** 待强化原因：fields=最近提交有字段差错；quiz=字段已全对、只差随堂检验错题。 */
+  blocker: "fields" | "quiz";
   /** 已提交的随堂检验成绩；未提交为 null。 */
   quiz: { right: number; total: number } | null;
   skills: Array<{ id: string; name: string }>;
-  /** 重做原节点的跳转链接。 */
+  /** 原答卷只读回看的跳转链接（指向失败套次 failedCaseNo）。 */
   url: string;
-  /** pending=待强化；fixed=原节点已办结。 */
+  /** pending=最近一次提交仍有错且尚未重练全对；fixed=沙盒重练已全部答对（若之后正式提交再错会回到 pending）。 */
   status: "pending" | "fixed";
-  /** 被驳回的提交次数（字段有差错或检验没达标）。 */
+  /** 最近该节点正式提交中有差错的次数（100−错误处数 < 100）。 */
   reviewCount: number;
-  /** 该节点未办结的提交总次数（含「字段全对、只差检验」这种不算失败的提交）。 */
+  /** 该节点正式提交总次数。 */
   submitCount: number;
+  /** 兼容字段，已不再按间隔重复排期（恒为 0 / 空串 / !fixed）。 */
   intervalDays: number;
   nextReviewAt: string;
   due: boolean;

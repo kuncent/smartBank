@@ -393,7 +393,7 @@ export function StudentReportPage() {
             <Layers />
           </span>
           <b id="sr-modules">模块与项目</b>
-          <span className="rf-hd-note">同名同类型节点只算一次：办结任一实例即计入；模块分按三次案例权重加权后计入课程总评。</span>
+          <span className="rf-hd-note">模块累计分 = 节点有效得分之和 ÷ 本模块节点总数（未提交按 0 分、不去重）；未指定套次时按开放套次权重加权后计入课程总评。</span>
         </div>
         {overviewQuery.isPending ? (
           <p className="rf-empty" role="status" aria-live="polite">
@@ -472,7 +472,7 @@ export function StudentReportPage() {
                       </button>
                       <div id={bodyId} className="sr-module-body" hidden={!open}>
                         <small className="sr-module-note">
-                          综合能力分 {module.ability} · 本次已办结 {ratioText(module.doneNodes, module.nodeCount)} 个去重节点 · 检验正确率{" "}
+                          已做均分 {module.ability} · 本轮已提交 {ratioText(module.doneNodes, module.nodeCount)} 个节点（不去重） · 检验正确率{" "}
                           {module.knowledge}%
                         </small>
                         {module.caseScores?.length ? (

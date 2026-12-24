@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountToCells, amountToChinese } from "./amount";
+import { amountToCells, amountToChinese, pasteToAmtCells } from "./amount";
 
 describe("金额大写", () => {
   it("整数与角分", () => {
@@ -38,5 +38,26 @@ describe("金额分位格", () => {
 
   it("负数取绝对值", () => {
     expect(amountToCells("-1234.56")).toBe("123456");
+  });
+});
+
+describe("分位格粘贴解析", () => {
+  it("粘贴分位格文本时不放大 100 倍", () => {
+    expect(pasteToAmtCells("· · · 5 2 7 2 1 0 0")).toBe("___5272100");
+    expect(pasteToAmtCells("· 2 4 0 7 5 5 9 0 0")).toBe("_240755900");
+    expect(pasteToAmtCells("___5272100")).toBe("___5272100");
+    expect(pasteToAmtCells("5 2 7 2 1 0 0")).toBe("___5272100");
+    expect(pasteToAmtCells("５２７２１．００")).toBe("___5272100");
+  });
+
+  it("粘贴普通元金额时换算到分位", () => {
+    expect(pasteToAmtCells("52,721.00")).toBe("___5272100");
+    expect(pasteToAmtCells("52721")).toBe("___5272100");
+    expect(pasteToAmtCells("¥1,234.56")).toBe("____123456");
+  });
+
+  it("空值与非法文本返回空串", () => {
+    expect(pasteToAmtCells("")).toBe("");
+    expect(pasteToAmtCells("abc")).toBe("");
   });
 });

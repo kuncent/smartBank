@@ -141,8 +141,8 @@ export interface TrainingModuleSetting {
 export type TrainingHandoffMode = "switch" | "peer" | "teacher";
 
 /**
- * 学生有效成绩口径：同一节点多次办结时如何取分。
- * first=取首次办结得分；average=取历次办结平均分；best=取历次办结最高分。
+ * 学生有效成绩口径：同一节点在整实训刷分中多次提交时如何取分。
+ * first=取首次提交得分；average=取历次提交平均分；best=取历次提交最高分。
  */
 export type TrainingEffectiveScoreMode = "first" | "average" | "best";
 
@@ -371,7 +371,12 @@ export interface TrainingProjectSpec {
   openCases: TrainingCaseNo[];
   /** 学生端只读（教师设为“仅可见”）或教师预览。 */
   readOnly: boolean;
+  /** 恒为 "full"：所有案例提交后统一给出正确答案与解析（考试案例仅作答中关闭提示）。 */
   feedback: TrainingDisplayMode;
+  /** 学生有效成绩口径（首次 / 平均 / 最高），整实训刷分后按该口径取历次成绩。 */
+  scoreMode?: TrainingEffectiveScoreMode;
+  /** 整实训刷分轮次信息：completed=已完成轮数；inProgress=有新一轮刷分正在进行（未全部提交完）；canRestart=当前是否可重开刷分。 */
+  rounds?: { completed: number; inProgress: boolean; canRestart: boolean };
   exportAllowed: boolean;
   nodeCount: number;
   nodes: TrainingNodeOutline[];
@@ -382,7 +387,7 @@ export interface TrainingProjectSpec {
   form: Record<string, string>;
   hints: string[];
   attempts: Record<string, number>;
-  nodeState: { done: boolean; score: number; tries: number; resets?: number };
+  nodeState: { done: boolean; score: number; lastScore?: number; tries: number; resets?: number };
   quiz: TrainingQuizQuestion[];
   quizState: TrainingQuizState;
   quizResult?: TrainingQuizResultQuestion[];
@@ -413,9 +418,9 @@ export interface TrainingFieldResult {
   ok: boolean;
   score: number;
   reason: string;
-  /** 应有值；考试案例或关闭解析时不下发 */
+  /** 应有值（正确答案）：提交后对所有案例统一下发。 */
   want?: string;
-  /** 该字段累计答错次数：判分系数按「第几次答对」计，改对别的字段不会牵连已对的字段。 */
+  /** 该字段累计答错次数：用于错题统计与复盘。 */
   wrongs?: number;
 }
 

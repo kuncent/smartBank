@@ -72,3 +72,34 @@ export function amountToCells(input: string | number): string {
   if (!Number.isFinite(cents)) return "";
   return String(cents);
 }
+
+const CELL_PLACEHOLDER = /[_·•･・∙]/;
+const SINGLE_CELL_TOKEN = /^[0-9_·•･・∙]$/;
+
+/**
+ * 分位格粘贴解析：返回固定 10 格字符串（空位用 "_" 表示，末位为「分」）。
+ * - 粘贴分位格文本（如「· 2 4 0 7 5 5 9 0 0」「___5272100」「5 2 7 2 1 0 0」）时按格位原样落位，不再乘 100；
+ * - 粘贴普通金额（如「52,721.00」「52721」「¥1,234.56」）时按元换算到分位，右对齐补 "_" 到 10 格；
+ * - 无法解析时返回空串（调用方不改动原值）。
+ */
+export function pasteToAmtCells(input: string): string {
+  const normalized = String(input ?? "")
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 65248))
+    .replace(/[．。]/g, ".")
+    .trim();
+  if (!normalized) return "";
+
+  const compact = normalized.replace(/\s+/g, "");
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  const isSpacedCells = tokens.length >= 2 && tokens.every((token) => SINGLE_CELL_TOKEN.test(token));
+  const isPlaceholderCells = CELL_PLACEHOLDER.test(compact) && !/[.,]/.test(compact) && /^[0-9_·•･・∙]+$/.test(compact);
+
+  if (isSpacedCells || isPlaceholderCells) {
+    const chars = (isSpacedCells ? tokens.join("") : compact).replace(/[_·•･・∙]/g, "_");
+    return chars.slice(-10).padStart(10, "_");
+  }
+
+  const digits = amountToCells(normalized);
+  if (!digits) return "";
+  return digits.slice(-10).padStart(10, "_");
+}

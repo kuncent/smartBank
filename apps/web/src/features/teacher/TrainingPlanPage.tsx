@@ -7,7 +7,6 @@ import type {
   TrainingAuditLog,
   TrainingCaseNo,
   TrainingCatalog,
-  TrainingDisplayMode,
   TrainingEffectiveScoreMode,
   TrainingHandoffMode,
   TrainingModuleKey,
@@ -108,9 +107,9 @@ const handoffModeLabels: Record<TrainingHandoffMode, { title: string; hint: stri
 };
 
 const effectiveScoreModeLabels: Record<TrainingEffectiveScoreMode, { title: string; hint: string }> = {
-  first: { title: "首次成绩", hint: "同一节点多次办结时，取第一次办结得分" },
-  average: { title: "平均成绩", hint: "取该节点历次办结得分的平均值" },
-  best: { title: "最高成绩", hint: "取该节点历次办结得分中的最高分" },
+  first: { title: "首次成绩", hint: "整实训刷分产生多轮成绩时，取第 1 轮提交得分" },
+  average: { title: "平均成绩", hint: "取该节点历次刷分提交得分的平均值" },
+  best: { title: "最高成绩", hint: "取该节点历次刷分提交得分的最高分" },
 };
 
 type TriState = "on" | "off" | "mixed";
@@ -130,13 +129,12 @@ function resolvedProject(settings: TrainingSettings | undefined, moduleKey: Trai
   return {
     visible: true,
     operable: true,
-    feedback: "reason",
     exportAllowed: true,
     ...projectSettingOf(settings, moduleKey, projectId),
   };
 }
 
-/** 与默认值一致的设置不落库，避免计划里堆积冗余键。 */
+/** 与默认值一致的设置不落库，避免计划里堆积冗余键。提交后解析全站统一给，不再落 feedback 配置。 */
 function cleanProjectSetting(setting: TrainingProjectSetting): TrainingProjectSetting | null {
   const next: TrainingProjectSetting = {
     visible: setting.visible,
@@ -144,14 +142,8 @@ function cleanProjectSetting(setting: TrainingProjectSetting): TrainingProjectSe
   };
   // 项目级套次只有「锁定」一种语义：显式选了第几套就落库，没选就是跟随第一个已开放套次。
   if (setting.caseNo) next.caseNo = setting.caseNo;
-  if (setting.feedback && setting.feedback !== "reason") next.feedback = setting.feedback;
   if (setting.exportAllowed === false) next.exportAllowed = false;
-  const isDefault =
-    next.visible &&
-    next.operable &&
-    next.caseNo === undefined &&
-    next.feedback === undefined &&
-    next.exportAllowed === undefined;
+  const isDefault = next.visible && next.operable && next.caseNo === undefined && next.exportAllowed === undefined;
   return isDefault ? null : next;
 }
 
@@ -695,7 +687,7 @@ export function TeacherTrainingPlanPage() {
     );
   };
 
-  /** 学生有效成绩口径：同一节点多次办结时按首次 / 平均 / 最高取分。 */
+  /** 学生有效成绩口径：整实训刷分产生多轮成绩时按首次 / 平均 / 最高取分。 */
   const setEffectiveScoreMode = (mode: TrainingEffectiveScoreMode) => {
     applyToSelected((settings) => {
       settings.effectiveScoreMode = mode;
@@ -823,13 +815,6 @@ export function TeacherTrainingPlanPage() {
       (classId) => projectSettingOf(localSettings[classId], activeModule, projectId)?.caseNo ?? "follow",
     );
     if (!values.length) return "follow";
-    return values.every((value) => value === values[0]) ? values[0] : null;
-  };
-
-  const projectFeedbackTri = (projectId: number) => {
-    const values = selectedClassIds.map(
-      (classId) => resolvedProject(localSettings[classId], activeModule, projectId).feedback ?? "reason",
-    );
     return values.every((value) => value === values[0]) ? values[0] : null;
   };
 
@@ -1106,7 +1091,7 @@ export function TeacherTrainingPlanPage() {
               title="教学案例默认开放，不可关闭"
             >
               <span>{caseLabels[1]}</span>
-              <small>默认开放 · 提示与重置开放</small>
+              <small>教材原案例 · 作答可用提示 · 提交后给解析</small>
               <em>已开放</em>
             </button>
             <button
@@ -1118,7 +1103,7 @@ export function TeacherTrainingPlanPage() {
               onClick={() => togglePracticeCase(!openCases.includes(2))}
             >
               <span>{caseLabels[2]}</span>
-              <small>独立练习 · 开放后同时开放教学与练习案例</small>
+              <small>换要素练习 · 作答可用提示 · 开放后同时开放教学案例</small>
               <em>{openCases.includes(2) ? "已开放" : "未开放"}</em>
             </button>
             <button
@@ -1130,7 +1115,7 @@ export function TeacherTrainingPlanPage() {
               onClick={() => toggleExamCase(!openCases.includes(3))}
             >
               <span>{caseLabels[3]}</span>
-              <small>关闭提示与重置 · 开放后三套案例全部开放</small>
+              <small>独立作答无提示 · 提交后给解析 · 开放后三套全部开放</small>
               <em>{openCases.includes(3) ? "已开放" : "未开放"}</em>
             </button>
           </div>
@@ -1429,12 +1414,13 @@ export function TeacherTrainingPlanPage() {
             <button onClick={() => patchSelectedProjects({ visible: true, operable: true })}>开放</button>
             <button onClick={() => patchSelectedProjects({ visible: true, operable: false })}>仅可见</button>
             <button onClick={() => patchSelectedProjects({ visible: false })}>隐藏</button>
-            <button onClick={() => patchSelectedProjects({ visible: true, operable: true, caseNo: undefined, feedback: "reason", exportAllowed: true })}>
+            <button onClick={() => patchSelectedProjects({ visible: true, operable: true, caseNo: undefined, exportAllowed: true })}>
               恢复全部开放
             </button>
           </div>
           <div className="tp-toolbar-group">
             <select
+              aria-label="案例包批量设置"
               defaultValue=""
               onChange={(event) => {
                 const value = event.target.value;
@@ -1450,20 +1436,7 @@ export function TeacherTrainingPlanPage() {
               <option value="3">第 3 次 · 考试</option>
             </select>
             <select
-              defaultValue=""
-              onChange={(event) => {
-                const value = event.target.value as TrainingDisplayMode | "";
-                if (!value) return;
-                patchSelectedProjects({ feedback: value });
-                event.target.value = "";
-              }}
-            >
-              <option value="">解答档位批量…</option>
-              <option value="reason">只给错因</option>
-              <option value="full">含答案与解析</option>
-              <option value="verdict">仅正误</option>
-            </select>
-            <select
+              aria-label="导出权限批量设置"
               defaultValue=""
               onChange={(event) => {
                 const value = event.target.value;
@@ -1489,7 +1462,7 @@ export function TeacherTrainingPlanPage() {
                 <th>可见</th>
                 <th>可操作</th>
                 <th>案例套包</th>
-                <th>提交后</th>
+                <th title="所有案例提交后统一给出正确答案与解析；考试案例作答中不提供提示">提交后解析</th>
                 <th>导出</th>
               </tr>
             </thead>
@@ -1498,7 +1471,6 @@ export function TeacherTrainingPlanPage() {
                 const visibleTri = projectTri(project.id, "visible");
                 const operableTri = projectTri(project.id, "operable");
                 const caseValue = projectCaseTri(project.id);
-                const feedbackValue = projectFeedbackTri(project.id);
                 const exportValue = projectExportTri(project.id);
                 const setting = resolvedProject(localSettings[selectedClassIds[0]], activeModule, project.id);
                 const caseLocked = projectSettingOf(localSettings[selectedClassIds[0]], activeModule, project.id)?.caseNo !== undefined;
@@ -1578,21 +1550,8 @@ export function TeacherTrainingPlanPage() {
                         <option value="3">第 3 次 · 考试</option>
                       </select>
                     </td>
-                    <td>
-                      <select
-                        className="tp-select"
-                        value={feedbackValue ?? "mixed"}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          if (value === "mixed") return;
-                          patchProject(project.id, { feedback: value as TrainingDisplayMode });
-                        }}
-                      >
-                        {feedbackValue === null ? <option value="mixed">部分不同</option> : null}
-                        <option value="reason">只给错因</option>
-                        <option value="full">含答案与解析</option>
-                        <option value="verdict">仅正误</option>
-                      </select>
+                    <td title="所有案例提交后统一给出正确答案与解析（考试案例作答中不提供提示），此项全站统一不可单独关闭">
+                      <span className="tp-muted">统一给解析</span>
                     </td>
                     <td>
                       <button
@@ -1626,12 +1585,16 @@ export function TeacherTrainingPlanPage() {
             </button>
           </span>
         </div>
-        <p className="tp-desc">节点按扣分制计分（每栏 / 每题 1 分，答错扣 1 分，提示不扣分）；成绩只算布置范围：模块分 = 能力分 × 加权完成度，同名同类型节点只算一次；三次案例按权重加权，未做的案例计 0；仿真只计考核日。</p>
+        <p className="tp-desc">
+          计分与刷分口径：节点扣分制（满分 100，每错 1 栏 / 1 题扣 1 分，最低 0 分），所有案例提交后统一给出正确答案与解析（考试案例作答中不提供提示，其余案例提示不扣分）。单个小节点提交后锁定，完成一整个实训后可整体「刷分重练」；多轮成绩按下方「学生有效成绩口径」计入。模块累计分 = 该套节点有效得分之和 ÷ 本模块节点总数（未提交按 0 分，不按名称去重）；统一套次时三套累计分按开放套次归一化后的权重加权，混合套次按各项目实际套次汇总；仿真只计考核日最高分。
+        </p>
 
         <div className="tp-score-pref">
           <div className="tp-score-pref-head">
             <b>学生有效成绩口径</b>
-            <span>同一节点多次办结时按所选口径计入成绩；未单独设置时默认「首次成绩」，修改后随「保存并发布」生效。</span>
+            <span>
+              单节点提交后锁定；完成整个实训后刷分重练产生的多轮成绩按所选口径计入（首次 = 第 1 轮成绩，平均 = 历次均值，最高 = 历次最高）。默认「首次成绩」，修改后随「保存并发布」生效。
+            </span>
           </div>
           <div className="tp-score-modes" role="group" aria-label="学生有效成绩口径">
             {(["first", "average", "best"] as const).map((mode) => (

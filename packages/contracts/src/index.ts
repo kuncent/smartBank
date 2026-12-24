@@ -136,7 +136,7 @@ export const trainingProjectSettingSchema = z.object({
   visible: z.boolean(),
   operable: z.boolean(),
   caseNo: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-  /** full=含正确答案；reason=只给错因（同一字段第 2 次仍错才给答案）；verdict=仅正误。 */
+  /** 兼容历史配置保留字段，不再影响下发：所有案例提交后统一给出正确答案与解析。 */
   feedback: z.enum(["full", "reason", "verdict"]).optional(),
   exportAllowed: z.boolean().optional(),
 });
@@ -147,6 +147,23 @@ export const trainingReuseSchema = z.object({
   projectId: z.number().int().min(1),
   nodeIndex: z.number().int().min(0),
   caseNo: trainingCaseNoSchema,
+});
+
+/** 整实训刷分重开：仅在本套次全部节点都已提交后可调用，保留历次成绩。 */
+export const trainingRestartProjectSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  caseNo: trainingCaseNoSchema,
+});
+
+/** 错题强化沙盒重练：只提交做错的栏位与题目，判分不改动正式实训成绩。 */
+export const trainingReinforcePracticeSchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  answers: z.record(z.string(), z.string().max(500)).default({}),
+  picks: z.record(z.string(), z.number().int().min(0).max(9)).default({}),
 });
 
 export const trainingModuleSettingSchema = z.object({
@@ -177,7 +194,7 @@ export const trainingSettingsSchema = z
       itl: z.number().min(0).max(100),
     }),
     handoffMode: trainingHandoffModeSchema.default("switch"),
-    /** 学生有效成绩口径：同一节点多次办结时取首次 / 平均 / 最高。 */
+    /** 学生有效成绩口径：整实训刷分产生多轮提交时，同一节点取首次 / 平均 / 最高成绩。 */
     effectiveScoreMode: z.enum(["first", "average", "best"]).default("first"),
     allowMaterialCopy: z.boolean().default(true),
     // 开放套次：教学恒开，练习 / 考试按累计规则归一化（见下方 transform），历史数据缺失时默认只有教学。
@@ -259,5 +276,7 @@ export type TrainingHintInput = z.infer<typeof trainingHintSchema>;
 export type TrainingHandoffInput = z.infer<typeof trainingHandoffSchema>;
 export type TrainingRoleSwitchInput = z.infer<typeof trainingRoleSwitchSchema>;
 export type TrainingReuseInput = z.infer<typeof trainingReuseSchema>;
+export type TrainingRestartProjectInput = z.infer<typeof trainingRestartProjectSchema>;
+export type TrainingReinforcePracticeInput = z.infer<typeof trainingReinforcePracticeSchema>;
 export type TrainingSettingsInput = z.infer<typeof trainingSettingsSchema>;
 export type TeacherTrainingSettingsInput = z.infer<typeof teacherTrainingSettingsSchema>;

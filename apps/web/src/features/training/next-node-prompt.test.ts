@@ -50,6 +50,6 @@ describe("下一节点提示固定在中间栏底部", () => {
     expect(promptAt).toBeGreaterThan(quizAt);
     expect(casePanelAt).toBeGreaterThan(promptAt);
     expect(source.split("下一节点　→").length - 1).toBe(1);
-    expect(source.split("<b>✓ 本节点已提交，得分").length - 1).toBe(1);
+    expect(source.split("<b>✓ 本节点已提交，本次得分").length - 1).toBe(1);
   });
 });

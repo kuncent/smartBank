@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   BookX,
@@ -8,11 +8,12 @@ import {
   CircleDot,
   CircleX,
   Download,
+  Eye,
   FileText,
   House,
   ListChecks,
   PenLine,
-  Play,
+  Send,
   ShieldAlert,
   Shuffle,
   Sparkles,
@@ -20,29 +21,25 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { V9Shell, type V9NavItem } from "../../components/V9Shell";
-import type { TrainingCaseNo } from "@smartbank/domain";
-import { trainingTargetHref } from "@smartbank/domain";
-import { downloadCsv, exportFileName, formatTime } from "../../lib/api";
+import { pasteToAmtCells } from "@smartbank/domain";
+import { apiRequest, downloadCsv, exportFileName, formatTime, studentErrorText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { fetchMastery, fetchReinforce, type ReinforceItem, type SkillRow } from "./lesson-api";
+import { useDialogA11y } from "../twin/use-dialog-a11y";
+import {
+  fetchMastery,
+  fetchReinforce,
+  type ReinforceItem,
+  type ReinforcePracticeResult,
+  type SkillRow,
+} from "./lesson-api";
 import "./reinforce.css";
 
-/** 错题池默认先渲染一屏，其余按「加载更多」展开：再多也不能把待重做的节点藏起来。 */
+/** 错题池默认先渲染一屏，其余按「加载更多」展开。 */
 const REINFORCE_PAGE = 6;
 
-/**
- * 重做地址：直接进实训页对应节点与重做套次（与消息 / 辅导任务的目标地址同一套）。
- * 岗位不符由实训页就地弹选岗处理，不再先绕回关卡列表。
- */
-const redoHref = (item: Pick<ReinforceItem, "moduleKey" | "projectId" | "nodeIndex" | "projectName" | "nodeName" | "caseNo">) =>
-  trainingTargetHref({
-    moduleKey: item.moduleKey,
-    projectId: item.projectId,
-    nodeIndex: item.nodeIndex,
-    projectName: item.projectName,
-    nodeName: item.nodeName,
-    caseNo: item.caseNo as TrainingCaseNo,
-  });
+const AMT_CELL_LABELS = ["千万", "百万", "十万", "万", "千", "百", "十", "元", "角", "分"];
+
+const optionLetter = (index: number) => String.fromCharCode(65 + index);
 
 /** 学生端导航：实训页面没有独立路由，从关卡列表进入一个项目后才存在。 */
 const NAV: V9NavItem[] = [
@@ -60,10 +57,10 @@ interface QueryState {
   error: unknown;
 }
 
-/** 错题池分区：待强化（默认）与已修复。已修复条目排在前面会把待办藏起来，所以按状态分开看。 */
+/** 错题池分区：待强化（默认）与已修复。 */
 type ReinforceTab = "pending" | "fixed";
 
-/** 设计过的空态：图标 + 结论 + 一句说明（+ 可选动作），不拿一行纯文本悬在空白里。 */
+/** 设计过的空态：图标 + 结论 + 一句说明（+ 可选动作）。 */
 function BlankState({ icon, title, desc, action }: { icon: ReactNode; title: string; desc: string; action?: ReactNode }) {
   return (
     <div className="rf-blank" role="status" aria-live="polite">
@@ -97,14 +94,305 @@ function stateNote(query: QueryState, loadingText: string, errorText: string) {
 
 const caseLabel = (caseNo: number) => (caseNo === 1 ? "教学" : caseNo === 2 ? "练习" : "考试");
 
-/** 未办结原因文案：字段全对时要说清还差随堂检验，不能笼统归到「流程没走完」。 */
-function blockerText(item: ReinforceItem, passLine: number) {
-  if (item.blocker === "todo") return "这个节点的录入表单还没提交过：先把字段填齐提交，再做随堂检验。";
-  if (item.blocker !== "quiz") return "本次提交没有字段级差错，多半是流程或岗位环节没走完。";
-  const line = Math.round(passLine * 100);
-  return item.quiz
-    ? `字段已全部核对无误；随堂检验答对 ${item.quiz.right}/${item.quiz.total}，未达 ${line}% 合格线，重做本组检验即可办结。`
-    : `字段已全部核对无误；提交随堂检验并达到 ${line}% 正确率即可办结。`;
+/** 分位格单格修改：返回固定 10 格（空位为 _）的字符串。 */
+function updateAmtCell(current: string, index: number, raw: string): string {
+  const chars = (current || "").replace(/[^0-9_]/g, "").slice(-10).padStart(10, "_").split("");
+  const digit = raw.replace(/\D/g, "").slice(-1);
+  chars[index] = digit || "_";
+  return chars.join("");
+}
+
+/**
+ * 错题沙盒重练弹窗：
+ * - 只重练最近一次正式提交做错的字段与题目，初始留空主动回忆，不预先泄露正确答案；
+ * - 提交后统一给出正确答案与解析，全部答对即写入「已修复」，不改动正式成绩与提交记录。
+ */
+function PracticeDialog({ item, onClose }: { item: ReinforceItem; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [picks, setPicks] = useState<Record<string, number>>({});
+  const [result, setResult] = useState<ReinforcePracticeResult | null>(null);
+  const [errorText, setErrorText] = useState("");
+
+  const handleClose = () => {
+    void queryClient.invalidateQueries({ queryKey: ["training-reinforce"] });
+    onClose();
+  };
+  const panelRef = useDialogA11y(true, handleClose);
+
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
+  const practice = useMutation({
+    mutationFn: () =>
+      apiRequest<ReinforcePracticeResult>("/api/training/reinforce/practice", {
+        method: "POST",
+        body: JSON.stringify({
+          module: item.moduleKey,
+          projectId: item.projectId,
+          nodeIndex: item.nodeIndex,
+          caseNo: item.failedCaseNo,
+          answers,
+          picks,
+        }),
+      }),
+    onSuccess: (data) => {
+      setResult(data);
+      setErrorText("");
+      void queryClient.invalidateQueries({ queryKey: ["training-reinforce"] });
+    },
+    onError: (err) => {
+      setErrorText(studentErrorText(err));
+    },
+  });
+
+  const fieldResults = useMemo(
+    () => new Map((result?.fields ?? []).map((field) => [field.key, field])),
+    [result?.fields],
+  );
+  const quizResults = useMemo(
+    () => new Map((result?.quiz ?? []).map((question) => [question.index, question])),
+    [result?.quiz],
+  );
+
+  const setAnswer = (key: string, value: string) => {
+    setAnswers((current) => ({ ...current, [key]: value }));
+  };
+
+  return (
+    <div
+      className="rf-pmask"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) handleClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="rf-pmodal"
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rf-pmodal-title"
+      >
+        <header className="rf-pm-head">
+          <div>
+            <h2 id="rf-pmodal-title">错题重练 · {item.nodeName}</h2>
+            <p>
+              {item.projectName} · {caseLabel(item.failedCaseNo)}案例 · 沙盒练习，不改动正式成绩与提交记录
+            </p>
+          </div>
+          <button type="button" className="v9-btn is-sm" onClick={handleClose} aria-label="关闭错题重练弹窗">
+            关闭 ✕
+          </button>
+        </header>
+
+        <div className="rf-pm-body">
+          <div className="rf-pm-tip">
+            请独立订正下列错项（初始留空供主动回忆，上方灰色小字是你上次提交的填写）。提交后统一给出正确答案与解析；全部答对即标记「已修复」。
+          </div>
+
+          {result ? (
+            result.allRight ? (
+              <div className="rf-pm-result is-ok" role="status" aria-live="polite">
+                <CheckCheck size={18} aria-hidden />
+                <div>
+                  <b>太棒了，错项已全部答对，已标记为「已修复」！</b>
+                  <span>
+                    这是第 {result.practiceCount} 次沙盒重练；正式成绩与提交记录保持不变。若之后整实训刷分再次出错，会重新进入待强化。
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rf-pm-result is-warn" role="status" aria-live="polite">
+                <div>
+                  <b>本次重练还有错项未答对（正确答案与解析已标在下方）</b>
+                  <span>可以直接对照解析在本窗口修改后再提交一次，全部答对即自动转为「已修复」。</span>
+                </div>
+              </div>
+            )
+          ) : null}
+
+          {item.practiceFields.length ? (
+            <section className="rf-pm-section" aria-label="错字段重练">
+              <h3>错字段重练（{item.practiceFields.length} 项）</h3>
+              {item.practiceFields.map((field) => {
+                const graded = fieldResults.get(field.key);
+                const chars = (answers[field.key] ?? "").replace(/[^0-9_]/g, "").slice(-10).padStart(10, "_");
+                return (
+                  <div key={field.key} className={`rf-pfield ${graded ? (graded.ok ? "is-ok" : "is-no") : ""}`}>
+                    <div className="rf-pfield-head">
+                      <b>{field.label}</b>
+                      {graded ? (
+                        <span className={`v9-pill ${graded.ok ? "is-done" : "is-danger"}`}>
+                          {graded.ok ? "回答正确" : "仍需订正"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <small className="rf-pfield-last">上次填写：{field.got || "（空）"}</small>
+
+                    {field.type === "amtCells" ? (
+                      <div
+                        className="rf-cells"
+                        role="group"
+                        aria-label={field.label}
+                        onPaste={(event) => {
+                          const text = event.clipboardData.getData("text");
+                          const cells = pasteToAmtCells(text);
+                          if (cells) {
+                            event.preventDefault();
+                            setAnswer(field.key, cells);
+                          }
+                        }}
+                      >
+                        {AMT_CELL_LABELS.map((label, index) => (
+                          <label key={label}>
+                            <span>{label}</span>
+                            <input
+                              inputMode="numeric"
+                              maxLength={1}
+                              value={chars[index] === "_" ? "" : chars[index]}
+                              onChange={(event) => {
+                                setAnswer(field.key, updateAmtCell(chars, index, event.target.value));
+                                if (event.target.value.trim()) {
+                                  const next = event.currentTarget.parentElement?.parentElement?.querySelectorAll("input")[index + 1];
+                                  next?.focus();
+                                }
+                              }}
+                              aria-label={`${field.label} ${label}位`}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    ) : field.type === "select" && field.opts?.length ? (
+                      <select
+                        value={answers[field.key] ?? ""}
+                        onChange={(event) => setAnswer(field.key, event.target.value)}
+                        aria-label={field.label}
+                      >
+                        <option value="">请选择…</option>
+                        {field.opts.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={answers[field.key] ?? ""}
+                        placeholder="请输入正确答案"
+                        autoComplete="off"
+                        onChange={(event) => setAnswer(field.key, event.target.value)}
+                        aria-label={field.label}
+                      />
+                    )}
+
+                    {graded ? (
+                      <div className={`rf-pfix ${graded.ok ? "is-ok" : "is-no"}`}>
+                        <p>
+                          <span>本次填写：{graded.got || "空"}</span>
+                          {!graded.ok ? <b>正确答案：{graded.want || "—"}</b> : null}
+                        </p>
+                        <p className="rf-pfix-reason">{graded.reason || "请对照案例资料核对该栏位。"}</p>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </section>
+          ) : null}
+
+          {item.practiceQuiz.length ? (
+            <section className="rf-pm-section" aria-label="错题检验重练">
+              <h3>随堂检验错题重练（{item.practiceQuiz.length} 题）</h3>
+              {item.practiceQuiz.map((question) => {
+                const graded = quizResults.get(question.index);
+                const chosen = picks[String(question.index)];
+                return (
+                  <div key={question.index} className={`rf-pquiz ${graded ? (graded.ok ? "is-ok" : "is-no") : ""}`}>
+                    <p className="rf-pquiz-q">
+                      <span>{question.index + 1}.</span>
+                      {question.question}
+                    </p>
+                    <small className="rf-pfield-last">
+                      上次选择：
+                      {question.picked !== null && question.picked >= 0
+                        ? `${optionLetter(question.picked)}. ${question.options[question.picked] ?? ""}`
+                        : "（未作答）"}
+                    </small>
+                    <div className="rf-pquiz-opts">
+                      {question.options.map((option, optionIndex) => {
+                        const isPicked = chosen === optionIndex || (graded ? graded.picked === optionIndex : false);
+                        const isCorrect = graded ? graded.correct === optionIndex : false;
+                        const isWrong = graded ? graded.picked === optionIndex && !graded.ok : false;
+                        return (
+                          <button
+                            key={optionIndex}
+                            type="button"
+                            className={`${isPicked ? "is-picked" : ""} ${isCorrect ? "is-correct" : ""} ${
+                              isWrong ? "is-wrong" : ""
+                            }`}
+                            onClick={() => setPicks((current) => ({ ...current, [String(question.index)]: optionIndex }))}
+                          >
+                            <span>{optionLetter(optionIndex)}</span>
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {graded ? (
+                      <div className={`rf-pfix ${graded.ok ? "is-ok" : "is-no"}`}>
+                        <p>
+                          {!graded.ok ? (
+                            <b>
+                              正确答案：{optionLetter(graded.correct)}. {question.options[graded.correct]}
+                            </b>
+                          ) : (
+                            <span>回答正确</span>
+                          )}
+                        </p>
+                        <p className="rf-pfix-reason">{graded.explanation || "本题暂无解析。"}</p>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </section>
+          ) : null}
+
+          {errorText ? (
+            <div className="v9-alert is-danger" role="alert">
+              <span>重练提交失败：{errorText}</span>
+            </div>
+          ) : null}
+        </div>
+
+        <footer className="rf-pm-foot">
+          <small>提示：只判本次列出的错项，其余已答对的字段不受影响；提交后按统一口径给解析。</small>
+          <div className="rf-pm-foot-btns">
+            <button type="button" className="v9-btn" onClick={handleClose}>
+              {result ? "完成并关闭" : "取消"}
+            </button>
+            <button
+              type="button"
+              className="v9-btn is-primary"
+              disabled={practice.isPending}
+              onClick={() => practice.mutate()}
+            >
+              <Send size={14} aria-hidden />
+              {practice.isPending ? "判分中..." : result ? "再次提交重练" : "提交重练"}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
 }
 
 /** 学生端：错题强化池与技能点掌握度。 */
@@ -113,12 +401,11 @@ export function ReinforcePage() {
   const { user } = useAuth();
   const [itemLimit, setItemLimit] = useState(REINFORCE_PAGE);
   const [tab, setTab] = useState<ReinforceTab>("pending");
+  const [practiceItem, setPracticeItem] = useState<ReinforceItem | null>(null);
   const reinforceQuery = useQuery({ queryKey: ["training-reinforce"], queryFn: () => fetchReinforce() });
   const masteryQuery = useQuery({ queryKey: ["training-mastery"], queryFn: fetchMastery });
 
   const items = reinforceQuery.data?.items ?? [];
-  const passLine = reinforceQuery.data?.passLine ?? 0.6;
-  // 分区计数与分区列表都取自当前列表数据，不另发请求、不改数据口径。
   const pendingItems = items.filter((item) => item.status !== "fixed");
   const fixedItems = items.filter((item) => item.status === "fixed");
   const visibleItems = tab === "fixed" ? fixedItems : pendingItems;
@@ -130,38 +417,36 @@ export function ReinforcePage() {
     void masteryQuery.refetch();
   };
 
-  // 导出留痕：错题强化池按「节点 → 差错字段 → 复习安排」落成 CSV，文件名沿用平台名与日期。
+  // 导出留痕：错题池按「节点 → 出错套次 → 错因与重练进度」导出 CSV。
   const exportPool = () => {
     const header = [
       "项目",
       "节点",
-      "案例套次",
+      "出错套次",
       "状态",
-      "未办结原因",
-      "失败次数",
-      "最近失败时间",
-      "下次复习时间",
-      "差错字段",
+      "正式提交次数",
+      "其中有错次数",
+      "沙盒重练次数",
+      "最近出错时间",
+      "重练修复时间",
+      "差错字段与错因提示",
+      "错题数",
       "技能点",
       "学生",
       "导出时间",
     ];
-    const blockerLabel: Record<ReinforceItem["blocker"], string> = {
-      todo: "录入表单还没提交",
-      fields: "字段还有差错",
-      quiz: "只差随堂检验",
-      flow: "流程或岗位环节没走完",
-    };
     const rows = items.map((item) => [
       item.projectName,
       item.nodeName,
-      `失败于${caseLabel(item.failedCaseNo)}案例，重做按${caseLabel(item.caseNo)}案例`,
+      `${caseLabel(item.failedCaseNo)}案例`,
       item.status === "fixed" ? "已修复" : "待强化",
-      item.status === "fixed" ? "" : blockerLabel[item.blocker],
+      item.submitCount,
       item.reviewCount,
+      item.practiceCount,
       formatTime(item.failedAt),
-      formatTime(item.nextReviewAt),
+      item.resolvedAt ? formatTime(item.resolvedAt) : "",
       item.failedFields.map((field) => `${field.label}：${field.reason || "未通过核对"}`).join(" / "),
+      item.practiceQuiz.length,
       item.skills.map((skill) => skill.name).join("、"),
       user?.name ?? "学生",
       new Date().toLocaleString("zh-CN", { hour12: false }),
@@ -190,7 +475,9 @@ export function ReinforcePage() {
     >
       <div className="rf-head">
         <h1>把错的地方补回来</h1>
-        <p>这里汇总你最近没办结的节点与尚未掌握的技能点；重做同一节点时，首次提交即办结才计入首次通过率。</p>
+        <p>
+          这里汇总最近一次正式提交仍有差错的节点（含表单栏位与随堂检验）。点「重练错题」在沙盒里独立订正错项、不改正式成绩；想整体再练一遍刷分，可在完成一整个实训后使用实训页顶部的「刷分重练」。
+        </p>
       </div>
 
       {hasError ? (
@@ -209,7 +496,7 @@ export function ReinforcePage() {
           </span>
           <b id="rf-pool">错题强化池</b>
           <span className="rf-hd-note">
-            按间隔重复安排复习：第 1 次隔天、第 2 次隔 3 天、第 3 次起隔 7 天；也可以换一个同技能点的变式节点练。
+            按节点最近一次正式提交判定：错项在沙盒重练中全部答对即转为「已修复」；之后若正式提交再错会回到「待强化」。
           </span>
           <button type="button" className="v9-btn is-sm rf-export" onClick={exportPool} disabled={!items.length}>
             <Download />
@@ -219,7 +506,6 @@ export function ReinforcePage() {
         {stateNote(reinforceQuery, "正在整理错题…", "错题强化池加载失败")}
         {reinforceQuery.isLoading || reinforceQuery.isError ? null : (
           <>
-            {/* 分段页签：默认落在「待强化」，已修复的条目不会再把待办压在下面。 */}
             <div className="rf-tabs" role="tablist" aria-label="错题强化池分区">
               <button
                 type="button"
@@ -260,8 +546,8 @@ export function ReinforcePage() {
                         <CheckCheck />
                       </span>
                     }
-                    title="当前没有待强化的节点"
-                    desc="办结过的节点会按间隔重复安排复习，到复习时间会重新出现在这里。"
+                    title="当前没有待强化的错题"
+                    desc="所有正式提交过的节点最近一次都零差错，或错题已在沙盒重练中全部答对。继续加油！"
                     action={
                       <button type="button" className="v9-btn is-primary is-sm" onClick={() => navigate("/training")}>
                         <House />
@@ -276,8 +562,8 @@ export function ReinforcePage() {
                         <ListChecks />
                       </span>
                     }
-                    title="还没有已修复的节点"
-                    desc="重做并办结错题节点后，会在这里留下修复记录，可以随时再练一次。"
+                    title="还没有已修复的错题"
+                    desc="点待强化卡片上的「重练错题」，把列出的错字段与错题全部答对后，就会在这里留下修复记录。"
                   />
                 )
               ) : (
@@ -294,34 +580,44 @@ export function ReinforcePage() {
                             <span className={`v9-pill ${item.status === "fixed" ? "is-done" : "is-danger"}`}>
                               {item.status === "fixed" ? "已修复" : "待强化"}
                             </span>
+                            <span className="v9-pill is-idle">原出错套次：{caseLabel(item.failedCaseNo)}案例</span>
                           </div>
                           <small>
-                            {item.projectName} · 失败于{caseLabel(item.failedCaseNo)}案例 · {formatTime(item.failedAt)} ·{" "}
-                            {item.reviewCount > 0 ? `失败 ${item.reviewCount} 次` : `提交 ${item.submitCount} 次，未被驳回`}
+                            {item.projectName} · 出错于{caseLabel(item.failedCaseNo)}案例 · {formatTime(item.failedAt)} · 正式提交{" "}
+                            {item.submitCount} 次（其中有错 {item.reviewCount} 次）
                           </small>
-                          <small className="rf-case">重做按{caseLabel(item.caseNo)}案例进行</small>
                           <small className="rf-review">
                             {item.status === "fixed"
-                              ? "已修复：原节点已办结"
-                              : item.due
-                                ? `已到复习时间（每 ${item.intervalDays} 天一次）`
-                                : `下次复习：${formatTime(item.nextReviewAt)}`}
+                              ? `已修复：沙盒重练全部答对${item.resolvedAt ? `（${formatTime(item.resolvedAt)}）` : ""}${
+                                  item.practiceCount ? ` · 累计重练 ${item.practiceCount} 次` : ""
+                                }`
+                              : item.practiceCount > 0
+                                ? `待强化：已重练 ${item.practiceCount} 次，最近一次尚未全对`
+                                : `待强化：待订正 ${item.practiceFields.length} 个错字段${
+                                    item.practiceQuiz.length ? `、${item.practiceQuiz.length} 道错题` : ""
+                                  }`}
                           </small>
                         </div>
                         <span className="rf-item-actions">
                           <button
                             type="button"
                             className="v9-btn is-primary is-sm"
-                            onClick={() => navigate(redoHref(item))}
+                            onClick={() => setPracticeItem(item)}
                           >
-                            {item.status === "fixed" ? <Play /> : <PenLine />}
-                            {item.status === "fixed" ? "再练一次" : "重做该节点"}
+                            <PenLine />
+                            {item.status === "fixed" ? "重新自测" : "重练错题"}
                           </button>
+                          {item.canViewOriginal !== false ? (
+                            <button type="button" className="v9-btn is-sm" onClick={() => navigate(item.url)}>
+                              <Eye />
+                              查看原答卷
+                            </button>
+                          ) : null}
                           {item.variant ? (
                             <button
                               type="button"
                               className="v9-btn is-sm"
-                              onClick={() => navigate(redoHref(item.variant!))}
+                              onClick={() => navigate(item.variant!.url)}
                             >
                               <Shuffle />
                               练变式：{item.variant.nodeName}
@@ -329,7 +625,7 @@ export function ReinforcePage() {
                           ) : null}
                         </span>
                       </div>
-                      {item.status === "fixed" ? null : item.failedFields.length ? (
+                      {item.failedFields.length ? (
                         <ul className="rf-failed">
                           {item.failedFields.slice(0, 6).map((field) => (
                             <li key={field.key}>
@@ -338,12 +634,18 @@ export function ReinforcePage() {
                             </li>
                           ))}
                           {item.failedFields.length > 6 ? (
-                            <li className="rf-more">还有 {item.failedFields.length - 6} 项差错，重做时在录入页逐项核对</li>
+                            <li className="rf-more">
+                              还有 {item.failedFields.length - 6} 项差错，点「重练错题」逐条作答后查看正确答案与解析
+                            </li>
                           ) : null}
                         </ul>
-                      ) : (
-                        <p className="rf-empty rf-blocker">{blockerText(item, passLine)}</p>
-                      )}
+                      ) : null}
+                      {item.practiceQuiz.length ? (
+                        <p className="rf-quizwrong">
+                          随堂检验待订正：{item.practiceQuiz.map((question) => `第 ${question.index + 1} 题`).join("、")}（共{" "}
+                          {item.practiceQuiz.length} 题，正确答案与解析在重练提交后给出）
+                        </p>
+                      ) : null}
                       <div className="rf-tags">
                         {item.skills.map((skill) => (
                           <span key={skill.id} className="v9-pill is-brand">
@@ -371,7 +673,9 @@ export function ReinforcePage() {
             <Sparkles />
           </span>
           <b id="rf-mastery">技能点掌握度</b>
-          <span className="rf-hd-note">熟练 = 通过率、首次通过率与有效分同时达标；重做次数越多，有效分折扣越大。</span>
+          <span className="rf-hd-note">
+            熟练 = 零错误满分率 ≥ 80%、首次提交即满分占比 ≥ 60%，且各节点最近提交均分 ≥ 80（每个节点按最近一次提交计，不打折扣）。
+          </span>
         </div>
 
         {stateNote(masteryQuery, "正在统计技能点掌握度…", "技能点掌握度加载失败")}
@@ -382,7 +686,7 @@ export function ReinforcePage() {
                 <ListChecks />
               </span>
               <div className="v9-tx">
-                <div className="v9-lab">提交证据</div>
+                <div className="v9-lab">技能练习覆盖</div>
               </div>
               <div className="v9-val">
                 <b>{summary.attempts}</b>
@@ -453,7 +757,9 @@ export function ReinforcePage() {
                       <b>{skill.name}</b>
                       {skill.redline ? <em className="v9-pill is-danger">红线</em> : null}
                       <small>
-                        {skill.attempts ? `练过 ${skill.attempts} 个节点 · 办结 ${skill.passed} 个 · 有效分 ${skill.avgScore}` : "尚未练过"}
+                        {skill.attempts
+                          ? `练过 ${skill.attempts} 个节点 · 满分 ${skill.passed} 个 · 均分 ${skill.avgScore}`
+                          : "尚未练过"}
                       </small>
                     </div>
                     <span className={`v9-pill ${levelPill[skill.level]}`}>{skill.levelLabel}</span>
@@ -464,6 +770,8 @@ export function ReinforcePage() {
           ))}
         </div>
       </section>
+
+      {practiceItem ? <PracticeDialog item={practiceItem} onClose={() => setPracticeItem(null)} /> : null}
     </V9Shell>
   );
 }

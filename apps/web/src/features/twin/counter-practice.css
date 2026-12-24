@@ -1953,6 +1953,267 @@
 
 /* ---------- 驳回明细 ---------- */
 
+/* ---------- 提交后就地解析、吸顶批改摘要与整实训刷分横幅 ---------- */
+
+/* 字段格内就地解析：跨标签列 + 填写列两格，浅红底左红条，正确答案与解析同屏可见。 */
+.cp-fieldfix {
+  grid-column: 1 / -1;
+  padding: 8px 12px 9px;
+  border-top: 1px dashed #f4c6cb;
+  border-left: 3px solid #d92d20;
+  background: #fff6f7;
+  line-height: 1.55;
+}
+
+.cp-fieldfix-vals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  font-size: 12px;
+}
+
+.cp-fieldfix-got {
+  color: #b42318;
+  text-decoration: line-through;
+  text-decoration-color: rgba(180, 35, 24, 0.45);
+}
+
+.cp-fieldfix-want {
+  color: #067647;
+  font-weight: 700;
+}
+
+.cp-fieldfix-reason {
+  margin: 4px 0 0;
+  color: #4b3a3c;
+  font-size: 12px;
+}
+
+.cp-fieldfix-reason b {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fde3e6;
+  color: #b42318;
+  font-size: 11px;
+}
+
+.cp-onlywrong-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 14px 16px;
+  background: #fff;
+  color: #475467;
+  font-size: 12px;
+}
+
+/* 吸顶批改条：挂在 .cp-col-mid（overflow-y:auto）内、单据正上方，向下滚动时吸顶在列顶部。 */
+.cp-gradbar {
+  position: sticky;
+  top: -2px;
+  z-index: 30;
+  border: 1px solid #bcd9f2;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 6px 20px rgba(16, 54, 92, 0.12);
+  backdrop-filter: blur(6px);
+}
+
+.cp-gradbar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+
+.cp-gradbar-score {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.cp-gradbar-score.is-ok {
+  background: #e8f8ef;
+  color: #067647;
+}
+
+.cp-gradbar-score.is-warn {
+  background: #fef3e2;
+  color: #b54708;
+}
+
+.cp-gradbar-meta {
+  color: #475467;
+  font-size: 12px;
+}
+
+.cp-gradbar-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cp-gradbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #cfdfeb;
+  border-radius: 7px;
+  background: #f8fbfe;
+  color: #17517a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cp-gradbar-btn:hover {
+  border-color: #7db9e8;
+  background: #eef7ff;
+}
+
+.cp-gradbar-btn.is-on {
+  border-color: #0a6fb3;
+  background: #0a6fb3;
+  color: #fff;
+}
+
+.cp-gradbar-btn.is-primary {
+  border-color: #0a6fb3;
+  background: #0a6fb3;
+  color: #fff;
+}
+
+.cp-gradbar-btn.is-primary:hover {
+  background: #085a91;
+}
+
+.cp-gradbar-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 10px;
+  right: 10px;
+  max-height: 320px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid #c8ddf0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 14px 32px rgba(16, 54, 92, 0.2);
+}
+
+.cp-gradbar-list li + li {
+  margin-top: 2px;
+}
+
+.cp-gradbar-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #243b53;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cp-gradbar-list button:hover {
+  background: #eef6fd;
+}
+
+.cp-gradbar-list button em {
+  flex: none;
+  color: #0a6fb3;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.cp-quizitem.is-flash {
+  outline: 2px solid rgba(239, 95, 107, 0.85);
+  outline-offset: 3px;
+  animation: cp-field-flash 0.9s ease-in-out 2;
+}
+
+/* 整实训刷分横幅：顶部常驻，明确「单节点锁定、整实训刷分」与计分口径。 */
+.cp-restart-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.cp-restart-banner > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.cp-restart-banner b {
+  font-size: 13px;
+}
+
+.cp-restart-banner.is-ready {
+  border: 1px solid #abefc6;
+  background: linear-gradient(135deg, #f0fdf4, #ecfdf3);
+  color: #175c3a;
+}
+
+.cp-restart-banner.is-ready b {
+  color: #067647;
+}
+
+.cp-restart-banner.is-doing {
+  border: 1px solid #b9dcf5;
+  background: linear-gradient(135deg, #f0f8ff, #e8f4fd);
+  color: #1d4f73;
+}
+
+.cp-restart-banner.is-doing b {
+  color: #0a6fb3;
+}
+
+.cp-restart-banner.is-confirm {
+  border: 1px solid #f5c26b;
+  background: #fffbeb;
+  color: #7a4b01;
+}
+
+.cp-restart-banner.is-confirm b {
+  color: #b54708;
+}
+
+.cp-restart-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-restart-banner .v9-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .cp-reject {
   padding: 12px 14px;
   border: 1px solid #f9c9ce;

@@ -19,7 +19,7 @@ export interface TrainingAttempt {
   kind?: "node" | "quiz" | "backfill";
   /** 判分引擎给出的节点分。 */
   score: number;
-  /** 按尝试次数打折后的有效分。 */
+  /** 计入统计的有效分（提交判分时的节点得分）。 */
   effectiveScore: number;
   done: boolean;
   /** 提交后该节点的累计尝试次数。 */
@@ -27,7 +27,7 @@ export interface TrainingAttempt {
   /** 提交后该节点累计重置次数。 */
   resets?: number;
   hintsUsed: number;
-  /** 提交时判错的字段；want 为服务端真值，只用于脱敏，学生端接口不会原样下发。 */
+  /** 提交时判错的字段；want 为服务端真值，错题池列表只用于脱敏错因、不原样下发，重练提交判分后才下发。 */
   failedFields: Array<{ key: string; label: string; reason: string; want?: string }>;
   /** 随堂检验提交（kind=quiz）时答对的题数与总题数：区分「检验没达标」与「只差检验还没做」。 */
   quizRight?: number;

@@ -1,11 +1,14 @@
-﻿import {
+﻿import { trainingReinforcePracticeSchema } from "@smartbank/contracts";
+import {
   classroomSessionOf,
   createClassroomState,
   createTrainingSettings,
   EVENT_TEMPLATES,
   firstOpenCase,
+  isCaseOpen,
   MASTERY_LABELS,
   normalizeEffectiveScoreMode,
+  normalizeOpenCases,
   SKILL_CATEGORIES,
   SKILLS,
   masteryOf,
@@ -20,10 +23,20 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { IdentityRepository } from "../../infrastructure/repositories/identity-repository";
-import { findProject, maskReasonText, nodeSkillIndex, type NodeSkillEntry } from "./engine";
+import {
+  evaluateNode,
+  findProject,
+  initialRuntime,
+  maskReasonText,
+  nodeSkillIndex,
+  publicSpec,
+  reviewQuiz,
+  runCompletion,
+  type NodeSkillEntry,
+} from "./engine";
 import { TrainingRepository, type NodeAggregate } from "./repository";
 import { appendAudit } from "./audit";
-import { buildScores, buildTrainingHandoffs, buildTrainingRank, QUIZ_PASS_LINE } from "./routes";
+import { buildScores, buildTrainingHandoffs, buildTrainingRank, contentVersionOf, QUIZ_PASS_LINE } from "./routes";
 import { guardTeacherClass } from "./teacher-scope";
 
 /* ---------- 技能点、证据与课堂控制 ---------- */
@@ -41,15 +54,15 @@ function classroomForStudent(classroom: ClassroomState, userKey: string): Classr
 }
 
 /**
- * 证据日志里按技能点聚合：每个节点只取最近一次证据（随堂检验补齐办结后，看的是节点最终有没有办结），
- * 尝试次数由 tries 体现——首次通过 = 一次就办结，不会因为「字段提交 + 检验提交」被记成两次尝试。
+ * 证据日志里按技能点聚合：每个节点只取最近一次证据（attempts 入参按 seq 倒序，同毫秒并列时首条即最新 seq），
+ * 首次通过 = 一次提交即零错误通过。
  */
 export function evidenceBySkill(attempts: TrainingAttempt[]): Map<string, SkillEvidence> {
   const latest = new Map<string, TrainingAttempt>();
   for (const attempt of attempts) {
     const key = nodeStateKey(attempt.moduleKey, attempt.projectId, attempt.caseNo, attempt.nodeIndex);
     const current = latest.get(key);
-    if (!current || attempt.at >= current.at) latest.set(key, attempt);
+    if (!current || attempt.at > current.at) latest.set(key, attempt);
   }
   const map = new Map<string, SkillEvidence>();
   for (const attempt of latest.values()) {
@@ -270,82 +283,223 @@ export async function classroomRoutes(
     };
   });
 
+  /** 定位某学生某节点（某套次）的最近一次正式提交证据（attempts 已按 seq 倒序）。 */
+  function latestNodeAttempt(userKey: string, moduleKey: string, projectId: number, caseNo: number, nodeIndex: number) {
+    return repository
+      .attemptsOfUser(userKey)
+      .find(
+        (attempt) =>
+          attempt.kind !== "backfill" &&
+          attempt.kind !== "quiz" &&
+          attempt.moduleKey === moduleKey &&
+          attempt.projectId === projectId &&
+          attempt.caseNo === caseNo &&
+          attempt.nodeIndex === nodeIndex,
+      );
+  }
+
+  /** 沙盒重练判分核心：只重评指定错字段与错题目，不改写任何正式进度与成绩。 */
+  function gradeReinforcePractice(
+    userKey: string,
+    moduleKey: TrainingModuleKey,
+    projectId: number,
+    nodeIndex: number,
+    caseNo: number,
+    answers: Record<string, string>,
+    picks: Record<string, number>,
+  ) {
+    const latestAttempt = latestNodeAttempt(userKey, moduleKey, projectId, caseNo, nodeIndex);
+    if (!latestAttempt) {
+      return { error: "尚未正式提交过该节点，不能提前练习未作答内容" as const, status: 403 };
+    }
+    const record = repository.project(userKey, moduleKey, projectId, caseNo);
+    if (!record || record.contentVersion !== contentVersionOf(moduleKey, projectId)) {
+      return { error: "该节点的作答记录已更新，请先在实训页完成最新一轮提交后再重练" as const, status: 409 };
+    }
+    const storedNode = record.nodes[nodeIndex];
+    if (!storedNode) {
+      return { error: "尚未正式提交过该节点，不能提前练习未作答内容" as const, status: 403 };
+    }
+
+    // 还原本节点正式提交时的运行期上下文（前序节点已记账产物），避免后续节点改动余额等数据导致本题标准答案漂移。
+    const rt = initialRuntime(moduleKey, projectId, caseNo);
+    for (let index = 0; index < nodeIndex; index += 1) {
+      const prev = record.nodes[index];
+      if (prev?.done && prev.form) runCompletion(moduleKey, projectId, index, rt, prev.form, caseNo);
+    }
+
+    const authFieldRe = /(^|\.)(authPwd|authUser|authTeller)$/i;
+    const targetFieldKeys = [...new Set(latestAttempt.failedFields.map((field) => field.key).filter((key) => !authFieldRe.test(key)))];
+    const targetSet = new Set(targetFieldKeys);
+
+    const sandboxForm: Record<string, string> = { ...(storedNode.form ?? {}) };
+    for (const key of targetFieldKeys) sandboxForm[key] = "";
+    for (const [key, value] of Object.entries(answers)) {
+      if (!targetSet.has(key) || authFieldRe.test(key)) continue;
+      sandboxForm[key] = value;
+    }
+    const evaluation = evaluateNode({
+      moduleKey,
+      projectId,
+      nodeIndex,
+      caseNo,
+      form: sandboxForm,
+      attempts: {},
+      hints: {},
+      rt,
+      quizScore: 0,
+      quizCount: 0,
+    });
+    const gradedFields = (evaluation?.fields ?? [])
+      .filter((field) => targetSet.has(field.key))
+      .map((field) => ({
+        key: field.key,
+        label: field.label,
+        got: field.got,
+        ok: field.ok,
+        want: field.want,
+        reason: field.reason,
+      }));
+
+    const storedPicks = storedNode.quiz?.picks ?? {};
+    const targetQuizIndices = storedNode.quiz?.done
+      ? (reviewQuiz({
+          moduleKey,
+          projectId,
+          nodeIndex,
+          caseNo,
+          picks: storedPicks,
+          attempts: {},
+          round: storedNode.quiz?.round ?? 0,
+        })?.questions ?? [])
+          .filter((question) => !question.ok)
+          .map((question) => question.index)
+      : [];
+    const targetQuizSet = new Set(targetQuizIndices);
+    const sandboxPicks: Record<string, number> = { ...storedPicks };
+    for (const index of targetQuizIndices) delete sandboxPicks[String(index)];
+    for (const [key, value] of Object.entries(picks)) {
+      if (targetQuizSet.has(Number(key))) sandboxPicks[key] = value;
+    }
+    const quizReview = targetQuizIndices.length
+      ? reviewQuiz({ moduleKey, projectId, nodeIndex, caseNo, picks: sandboxPicks, attempts: {}, round: storedNode.quiz?.round ?? 0 })
+      : null;
+    const gradedQuiz = (quizReview?.questions ?? [])
+      .filter((question) => targetQuizSet.has(question.index))
+      .map((question) => ({
+        index: question.index,
+        question: question.question,
+        options: question.options,
+        picked: question.picked,
+        correct: question.correct,
+        ok: question.ok,
+        explanation: question.explanation,
+      }));
+
+    return { gradedFields, gradedQuiz, targetFieldKeys, targetQuizIndices };
+  }
+
   /**
-   * 错题强化池：最近失败过的节点 + 尚未掌握的技能点。
-   * 每条错题给出状态（待强化/已修复）、未办结原因、间隔重复的下次复习时间，以及同技能点的变式节点。
+   * 错题强化池：汇总「最近一次正式提交仍有差错（表单字段或随堂检验）」的节点 + 尚未掌握的技能点。
+   * - 待强化（pending）：最近一次提交有错，且尚未在沙盒重练中全部答对（或重练后又错了）；
+   * - 已修复（fixed）：在错题重练里把错项全部答对，且之后没有新的正式提交错误；
+   * - 套次锁定原失败套次 failedCaseNo，不会跳到班级当前套次的未解锁节点。
    */
   app.get("/api/training/reinforce", async (request) => {
     const userKey = userKeyOf(request);
     const classId = request.user?.classId;
     const mode = classScoreMode(repository, classId);
-    const attempts = backfillAttempts(repository, userKey, repository.attemptsOfUser(userKey), request.user?.name ?? "", mode);
-    const rows = masteryRows(attempts);
+    const rawAttempts = repository.attemptsOfUser(userKey);
+    const masteryAttempts = backfillAttempts(repository, userKey, rawAttempts, request.user?.name ?? "", mode);
+    const rows = masteryRows(masteryAttempts);
     const weakSkills = rows.filter((row) => row.attempts > 0 && row.level !== "skilled");
     const states = nodeStatesOf(repository, userKey, mode);
-    const byNode = new Map<string, { latest: TrainingAttempt; latestNode: TrainingAttempt | null; failures: number; submits: number }>();
-    for (const attempt of attempts) {
-      if (attempt.done || attempt.kind === "backfill") continue;
+    const reinforceStates = repository.reinforceStates(userKey);
+
+    // rawAttempts 已按 seq 倒序：每组首条即最近一次正式提交。
+    const byNode = new Map<string, { latest: TrainingAttempt; submits: number; failures: number }>();
+    for (const attempt of rawAttempts) {
+      if (attempt.kind === "backfill" || attempt.kind === "quiz") continue;
       const key = nodeStateKey(attempt.moduleKey, attempt.projectId, attempt.caseNo, attempt.nodeIndex);
-      // 失败只数「被驳回」的提交：字段有差错，或检验没达标。
-      // 「字段全对、只差随堂检验」不是失败——学生一次填对却在池子里看到「失败 1 次」会误以为自己做错了。
-      const rejected =
-        attempt.kind === "quiz"
-          ? attempt.caseNo === 3
-            ? false
-            : attempt.quizTotal
-              ? (attempt.quizRight ?? 0) / attempt.quizTotal < QUIZ_PASS_LINE
-              : true
-          : attempt.failedFields.length > 0;
       const entry = byNode.get(key);
       if (entry) {
         entry.submits += 1;
-        if (rejected) entry.failures += 1;
-        // 字段错因取最近一次「字段提交」：检验失败没有字段明细，不能把上一次的字段错因盖掉。
-        if (!entry.latestNode && attempt.kind !== "quiz") entry.latestNode = attempt;
+        if (!attempt.done) entry.failures += 1;
       } else {
-        byNode.set(key, {
-          latest: attempt,
-          latestNode: attempt.kind === "quiz" ? null : attempt,
-          failures: rejected ? 1 : 0,
-          submits: 1,
-        });
+        byNode.set(key, { latest: attempt, submits: 1, failures: attempt.done ? 0 : 1 });
       }
     }
 
-    const now = Date.now();
+    const settings = repository.classSettings(classId);
+    const openCases = normalizeOpenCases(settings?.openCases);
+    const isStudentAccount = request.user?.role === "student";
+
     const items = [...byNode.entries()].flatMap(([key, entry]) => {
       const attempt = entry.latest;
-      // 重做按班级当前套次进行：学生端接口本就锁定套次，链接与文案必须同源，否则点进去不是同一道题。
-      const { caseNo, available } = assignmentOf(repository, classId, attempt.moduleKey, attempt.projectId);
-      // 教师已下架的项目不再进池：点进去只会得到一条「未对本班开放」的报错。
+      // 最近一次正式提交已无差错（如整实训刷分后全对）→ 不再留在错题池。
+      if (attempt.done) return [];
+      const { available } = assignmentOf(repository, classId, attempt.moduleKey, attempt.projectId);
+      // 教师已下架的项目不进池：点进去只会得到一条「未对本班开放」的报错。
       if (!available) return [];
-      const state = states.get(key);
-      const fixed = Boolean(state?.done);
-      // 历史证据里没有应有值：回查节点当前存档的判分明细；仍拿不到就按未知处理（脱敏时整句删除）。
-      const nodeRecords =
-        repository.project(userKey, attempt.moduleKey, attempt.projectId, attempt.caseNo)?.nodes[attempt.nodeIndex]?.records ?? {};
-      const failedFields = (entry.latestNode?.failedFields ?? []).map((field) => ({
+
+      const failedCaseNo = attempt.caseNo;
+      const failedStateKey = nodeStateKey(attempt.moduleKey, attempt.projectId, failedCaseNo, attempt.nodeIndex);
+      const recState = reinforceStates[failedStateKey];
+      const resolvedAt = recState?.resolvedAt ?? null;
+      const fixed = Boolean(resolvedAt && Date.parse(resolvedAt) >= Date.parse(attempt.at));
+
+      // 「查看原答卷」只在原失败套次当前仍可查看且未被教师锁定到其他套次时提供；沙盒重练不受套次开放限制。
+      const projectSetting = settings?.modules?.[attempt.moduleKey]?.projects?.[String(attempt.projectId)];
+      const caseOpenNow = isStudentAccount
+        ? isCaseOpen(openCases, failedCaseNo) &&
+          (projectSetting?.caseNo === undefined || projectSetting.caseNo === failedCaseNo)
+        : true;
+      const canViewOriginal = Boolean(available && caseOpenNow);
+
+      const record = repository.project(userKey, attempt.moduleKey, attempt.projectId, failedCaseNo);
+      const storedNode = record?.nodes[attempt.nodeIndex];
+      const spec = publicSpec(attempt.moduleKey, attempt.projectId, attempt.nodeIndex, failedCaseNo);
+      const nodeRecords = storedNode?.records ?? {};
+      const failedFields = attempt.failedFields.map((field) => ({
         key: field.key,
         label: field.label,
         reason: maskReasonText(field.reason, field.want ?? nodeRecords[field.key]?.want, field.label),
       }));
-      // 未办结原因：字段还没提交过（只有检验证据）→ todo；字段还有差错 → fields；字段已全对、只差随堂检验 → quiz；其余（流程或岗位）→ flow。
-      // 「提交过」看字段提交证据而不是节点作答次数：空表单不累计作答次数，但它确实留下了字段差错。
-      const quizPassed =
-        Boolean(state) && state!.quizTotal > 0 && (attempt.caseNo === 3 || state!.quizRight / state!.quizTotal >= QUIZ_PASS_LINE);
-      const blocker = !state
-        ? ("flow" as const)
-        : !entry.latestNode
-          ? ("todo" as const)
-          : failedFields.length
-            ? ("fields" as const)
-            : quizPassed
-              ? ("flow" as const)
-              : ("quiz" as const);
-      // 间隔重复：第 1 次失败隔天复习，第 2 次隔 3 天，第 3 次起隔 7 天。
-      const intervalDays = entry.failures >= 3 ? 7 : entry.failures === 2 ? 3 : 1;
-      const failedAt = new Date(attempt.at).getTime();
-      const nextReviewAt = new Date((Number.isFinite(failedAt) ? failedAt : now) + intervalDays * 24 * 60 * 60 * 1000).toISOString();
+
+      const specFields = spec?.fields ?? [];
+      const practiceFields = failedFields.map((field) => {
+        const specField = specFields.find((item) => item.key === field.key);
+        return {
+          key: field.key,
+          label: field.label,
+          type: specField?.type ?? "text",
+          opts: specField?.opts ?? [],
+          got: nodeRecords[field.key]?.got ?? "",
+        };
+      });
+      const wrongQuiz = storedNode?.quiz?.done
+        ? (reviewQuiz({
+            moduleKey: attempt.moduleKey,
+            projectId: attempt.projectId,
+            nodeIndex: attempt.nodeIndex,
+            caseNo: failedCaseNo,
+            picks: storedNode.quiz.picks ?? {},
+            attempts: {},
+            round: storedNode.quiz.round ?? 0,
+          })?.questions ?? [])
+            .filter((question) => !question.ok)
+            .map((question) => ({
+              index: question.index,
+              question: question.question,
+              options: question.options,
+              picked: question.picked,
+            }))
+        : [];
+
+      // 纯历史脏数据（既无错字段也无错题目）不进池。
+      if (!practiceFields.length && !wrongQuiz.length) return [];
+
+      const state = states.get(failedStateKey);
       return [
         {
           moduleKey: attempt.moduleKey,
@@ -353,31 +507,77 @@ export async function classroomRoutes(
           projectName: attempt.projectName,
           nodeIndex: attempt.nodeIndex,
           nodeName: attempt.nodeName,
-          caseNo,
-          failedCaseNo: attempt.caseNo,
+          caseNo: failedCaseNo,
+          failedCaseNo,
+          canViewOriginal,
           failedAt: attempt.at,
           failedFields,
-          blocker,
+          practiceFields,
+          practiceQuiz: wrongQuiz,
+          resolvedAt,
+          practiceCount: recState?.practiceCount ?? 0,
+          blocker: failedFields.length ? ("fields" as const) : ("quiz" as const),
           quiz: state && state.quizTotal > 0 ? { right: state.quizRight, total: state.quizTotal } : null,
           skills: attempt.skills.map((id) => ({ id, name: skillById(id)?.name ?? id })),
-          url: `/training/${attempt.moduleKey}/${attempt.projectId}?node=${attempt.nodeIndex}&case=${caseNo}`,
+          url: `/training/${attempt.moduleKey}/${attempt.projectId}?node=${attempt.nodeIndex}&case=${failedCaseNo}`,
           status: fixed ? ("fixed" as const) : ("pending" as const),
           reviewCount: entry.failures,
           submitCount: entry.submits,
-          intervalDays,
-          nextReviewAt,
-          due: !fixed && new Date(nextReviewAt).getTime() <= now,
+          intervalDays: 0,
+          nextReviewAt: "",
+          due: !fixed,
           variant: fixed ? null : pickVariant(repository, classId, states, attempt),
         },
       ];
     });
-    // 待强化且到期的排最前，已修复的排最后。
+
+    // 待强化在前、已修复在后；同状态内最近出错的排最前。
     items.sort((left, right) => {
-      const rank = (item: (typeof items)[number]) => (item.status === "fixed" ? 2 : item.due ? 0 : 1);
+      const rank = (item: (typeof items)[number]) => (item.status === "fixed" ? 1 : 0);
       return rank(left) - rank(right) || (left.failedAt < right.failedAt ? 1 : -1);
     });
-    // 整池下发：总数、可加载数与实际渲染必须一致，不能在这里静默截断（否则超出部分永远看不到）。
     return { skills: weakSkills, items, total: items.length, passLine: QUIZ_PASS_LINE };
+  });
+
+  /**
+   * 错题沙盒重练：只重练最近一次提交中做错的栏位与题目。
+   * 不改动正式表单、成绩、提交证据；全部答对即写入「已修复」，提交后按统一口径下发正确答案与解析。
+   */
+  app.post("/api/training/reinforce/practice", async (request, reply) => {
+    const parsed = trainingReinforcePracticeSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "重练参数无效" });
+    const { module: moduleKey, projectId, nodeIndex, caseNo, answers, picks } = parsed.data;
+    const project = findProject(moduleKey, projectId);
+    if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+    if (nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
+
+    const userKey = userKeyOf(request);
+    const result = gradeReinforcePractice(userKey, moduleKey, projectId, nodeIndex, caseNo, answers, picks);
+    if ("error" in result && result.error && typeof result.status === "number") {
+      return reply.code(result.status).send({ message: result.error });
+    }
+
+    const { gradedFields, gradedQuiz } = result;
+    if (!gradedFields.length && !gradedQuiz.length) {
+      return reply.code(400).send({ message: "该节点最近一次提交没有需要重练的错题" });
+    }
+    const allRight = gradedFields.every((field) => field.ok) && gradedQuiz.every((question) => question.ok);
+    const now = new Date().toISOString();
+    const key = nodeStateKey(moduleKey, projectId, caseNo, nodeIndex);
+    let practiceCount = 1;
+    let resolvedAt: string | null = null;
+    repository.transaction(() => {
+      const prev = repository.reinforceStates(userKey)[key];
+      practiceCount = (prev?.practiceCount ?? 0) + 1;
+      const next = {
+        practiceCount,
+        lastPracticeAt: now,
+        ...(allRight ? { resolvedAt: now } : {}),
+      };
+      repository.saveReinforceState(userKey, key, next);
+      resolvedAt = allRight ? now : null;
+    });
+    return { allRight, resolvedAt, practiceCount, fields: gradedFields, quiz: gradedQuiz };
   });
 
   /** 课堂控制（学生端轮询）：冻结、广播、注入事件。 */

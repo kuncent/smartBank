@@ -259,7 +259,7 @@ export function TwinShowcasePage() {
     [catalogQuery.data],
   );
   const overallScore = scoresData?.overall ?? 0;
-  // 与实训中心同一口径：成绩里的布置范围（同名节点去重），成绩未加载时退回目录节点数。
+  // 与实训中心同一口径：成绩里的布置范围（全部节点计数、不去重），成绩未加载时退回目录节点数。
   const countedModules = useMemo(
     () => (scoresData?.modules ?? []).filter((item) => item.counted !== false),
     [scoresData],

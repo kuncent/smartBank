@@ -183,6 +183,8 @@ export interface NodeAggregate {
   caseNo: number;
   nodeIndex: number;
   done: boolean;
+  /** 是否已有历次提交成绩（整实训刷分中途未重交的节点仍为 true，成绩不清零）。 */
+  hasHistory: boolean;
   score: number;
   tries: number;
   resets: number;
@@ -190,6 +192,13 @@ export interface NodeAggregate {
   quizRight: number;
   quizTotal: number;
   rejected: string[];
+}
+
+/** 单个节点的错题重练状态：resolvedAt 仅在最近一次重练全部答对时写入。 */
+export interface ReinforceNodeState {
+  practiceCount: number;
+  lastPracticeAt: string;
+  resolvedAt?: string;
 }
 
 interface ProjectRow {
@@ -432,6 +441,22 @@ export class TrainingRepository {
     ).run(classId, JSON.stringify(settings));
   }
 
+  /** 错题强化沙盒重练记录（按学生存于 meta 表，key=reinforce:<userKey>）：不影响正式实训成绩。 */
+  reinforceStates(userKey: string): Record<string, ReinforceNodeState> {
+    const row = this.statement("SELECT value FROM meta WHERE key = ?").get(`reinforce:${userKey}`);
+    return parseJson<Record<string, ReinforceNodeState>>(row ? String(row.value) : null, {});
+  }
+
+  saveReinforceState(userKey: string, nodeKey: string, state: ReinforceNodeState) {
+    this.bump();
+    const all = this.reinforceStates(userKey);
+    all[nodeKey] = state;
+    this.statement("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
+      `reinforce:${userKey}`,
+      JSON.stringify(all),
+    );
+  }
+
   /* ---------------- 学生档案 ---------------- */
 
   user(userKey: string): { classId?: number; role?: string } | undefined {
@@ -560,7 +585,7 @@ export class TrainingRepository {
       `SELECT p.module_key, p.project_id, p.case_no, p.content_version, p.updated_at,
               COUNT(n.node_index) AS node_count,
               SUM(CASE WHEN n.done = 1 THEN 1 ELSE 0 END) AS done_nodes,
-              SUM(CASE WHEN n.done = 1 THEN COALESCE(n.${scoreColumn}, n.score) ELSE 0 END) AS score_sum
+              SUM(CASE WHEN n.done = 1 OR n.${scoreColumn} IS NOT NULL THEN COALESCE(n.${scoreColumn}, n.score) ELSE 0 END) AS score_sum
        FROM projects p
        LEFT JOIN nodes n
          ON n.user_key = p.user_key AND n.module_key = p.module_key AND n.project_id = p.project_id AND n.case_no = p.case_no
@@ -584,7 +609,7 @@ export class TrainingRepository {
   nodeAggregates(userKey: string, mode: TrainingEffectiveScoreMode = "first"): NodeAggregate[] {
     const scoreColumn = scoreColumnOf(normalizeEffectiveScoreMode(mode));
     const rows = this.statement(
-      `SELECT module_key, project_id, case_no, node_index, done, COALESCE(${scoreColumn}, score) AS score, tries, resets, hints_count, quiz_right, quiz_total, rejected
+      `SELECT module_key, project_id, case_no, node_index, done, score_history, COALESCE(${scoreColumn}, score) AS score, tries, resets, hints_count, quiz_right, quiz_total, rejected
        FROM nodes WHERE user_key = ? ORDER BY module_key, project_id, case_no, node_index`,
     ).all(userKey) as unknown as Array<Record<string, SQLInputValue>>;
     return rows.map((row) => ({
@@ -593,6 +618,7 @@ export class TrainingRepository {
       caseNo: Number(row.case_no),
       nodeIndex: Number(row.node_index),
       done: Number(row.done) === 1,
+      hasHistory: parseJson<number[]>(row.score_history === null || row.score_history === undefined ? null : String(row.score_history), []).length > 0,
       score: Number(row.score),
       tries: Number(row.tries),
       resets: Number(row.resets ?? 0),

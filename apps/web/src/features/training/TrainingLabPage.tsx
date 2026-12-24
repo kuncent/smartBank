@@ -3,6 +3,7 @@ import {
   BookOpen,
   Building2,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   FileText,
   GraduationCap,
@@ -28,7 +29,7 @@ import type {
   TrainingProjectSpec,
   TrainingSubmitResult,
 } from "@smartbank/domain";
-import { amountToCells, authRequirementOf, classroomSessionOf } from "@smartbank/domain";
+import { authRequirementOf, classroomSessionOf, pasteToAmtCells } from "@smartbank/domain";
 import { apiRequest, downloadCsv, studentErrorText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { V9Shell, type V9ActionPill, type V9NavItem } from "../../components/V9Shell";
@@ -55,10 +56,53 @@ const moduleNames: Record<TrainingModuleKey, string> = {
 const cellLabels = ["千万", "百万", "十万", "万", "千", "百", "十", "元", "角", "分"];
 
 const caseTabs: Array<{ no: TrainingCaseNo; label: string; hint: string }> = [
-  { no: 1, label: "教学案例", hint: "教材原案例 · 开放提示" },
-  { no: 2, label: "练习案例", hint: "同情境换要素 · 独立练习" },
-  { no: 3, label: "考试案例", hint: "再次换要素 · 关闭提示" },
+  { no: 1, label: "教学案例", hint: "教材原案例 · 作答可用提示" },
+  { no: 2, label: "练习案例", hint: "换要素练习 · 作答可用提示" },
+  { no: 3, label: "考试案例", hint: "独立作答无提示 · 提交后给解析" },
 ];
+
+/** 案例业务基准日：四套引擎 vendor 里的 BIZDAY 常量一致（2026-11-26），不取电脑当天日期。 */
+const DEFAULT_BIZ_DAY = "2026-11-26";
+
+/** 从公开资料卡里按标签取值（跳过「本笔记账数据」运行态卡，避免取到派生字段）。 */
+function pickMaterialValue(
+  groups: Array<{ source: string; items: Array<{ label: string; value: string }> }>,
+  labels: string[],
+): string {
+  for (const group of groups) {
+    if (group.source.includes("本笔记账数据")) continue;
+    const hit = group.items.find((item) => labels.includes(item.label) && String(item.value ?? "").trim() !== "");
+    if (hit) return String(hit.value).trim();
+  }
+  return "";
+}
+
+/** 识别币种代码与中文币名：兼容「USD 美元」「USD」「美元」「CNY 人民币」及常见 ISO 三字母币种。 */
+function currencyInfoOf(raw: string): { code: string; name: string } | null {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  if (/\bUSD\b|美元|美金/i.test(text)) return { code: "USD", name: "美元" };
+  if (/\bHKD\b|港币|港元/i.test(text)) return { code: "HKD", name: "港币" };
+  if (/\bGBP\b|英镑/i.test(text)) return { code: "GBP", name: "英镑" };
+  if (/\bEUR\b|欧元/i.test(text)) return { code: "EUR", name: "欧元" };
+  if (/\bJPY\b|日元|日圆/i.test(text)) return { code: "JPY", name: "日元" };
+  if (/\bCNY\b|\bRMB\b|人民币/i.test(text)) return { code: "CNY", name: "人民币" };
+  const iso = text.match(/^([A-Z]{3})(?:\s+(\S.*))?$/i);
+  if (iso) return { code: iso[1].toUpperCase(), name: (iso[2] ?? "").trim() || iso[1].toUpperCase() };
+  return null;
+}
+
+/** FNV-1a 32 位散列：用于给同一学生同一笔业务生成稳定且不雷同的流水号与凭证号。 */
+function fnv1a(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+const scoreModeLabels: Record<string, string> = { first: "首次成绩", average: "平均成绩", best: "最高成绩" };
 
 /** 实训页面的地址形态：/training/模块/项目。 */
 const labRoute = /^\/training\/[^/]+\/\d+/;
@@ -220,7 +264,21 @@ function FieldControl({
       onChange(next.join(""));
     };
     return (
-      <div className="cp-cells" role="group" aria-label={field.label} aria-describedby={describedBy}>
+      <div
+        className="cp-cells"
+        role="group"
+        aria-label={field.label}
+        aria-describedby={describedBy}
+        title="支持直接粘贴金额（如 52,721.00）或分位格数字（如 · 2 4 0 7 5 5 9 0 0）"
+        onPaste={(event) => {
+          if (disabled) return;
+          const cells = pasteToAmtCells(event.clipboardData.getData("text"));
+          if (cells) {
+            event.preventDefault();
+            onChange(cells);
+          }
+        }}
+      >
         {chars.map((char, index) => (
           <div key={index} className="cp-cell">
             <input
@@ -260,12 +318,6 @@ function FieldControl({
                   event.preventDefault();
                   focusCell(index + 1);
                 }
-              }}
-              onPaste={(event) => {
-                event.preventDefault();
-                const digits = amountToCells(event.clipboardData.getData("text"));
-                if (!digits) return;
-                onChange(digits.padStart(chars.length, "_").slice(-chars.length));
               }}
             />
             <span>{cellLabels[index]}</span>
@@ -582,6 +634,7 @@ const PostBar = memo(function PostBar({
   nodeIndex,
   userName,
   tellerNo,
+  orgNo,
 }: {
   portrait: string;
   roleMismatch: boolean;
@@ -590,6 +643,7 @@ const PostBar = memo(function PostBar({
   nodeIndex: number;
   userName: string;
   tellerNo: string;
+  orgNo: string;
 }) {
   return (
     <section className="cp-post v9-card">
@@ -619,7 +673,7 @@ const PostBar = memo(function PostBar({
         </li>
         <li>
           <span>机构号</span>
-          <b>9021</b>
+          <b>{orgNo}</b>
         </li>
         <li>
           <span>柜台</span>
@@ -887,16 +941,18 @@ const VoucherMeta = memo(function VoucherMeta({
   transactionCode,
   currency,
   tellerNo,
+  orgNo,
   archiveDate,
-  voucherNo,
+  serialNo,
   attachmentCount,
   businessTime,
 }: {
   transactionCode: string;
   currency: string;
   tellerNo: string;
+  orgNo: string;
   archiveDate: string;
-  voucherNo: string;
+  serialNo: string;
   attachmentCount: number;
   businessTime: string;
 }) {
@@ -909,7 +965,7 @@ const VoucherMeta = memo(function VoucherMeta({
         币种 <b>{currency}</b>
       </span>
       <span>
-        机构号 <b>9021</b>
+        机构号 <b>{orgNo}</b>
       </span>
       <span>
         柜员号 <b>{tellerNo}</b>
@@ -921,7 +977,7 @@ const VoucherMeta = memo(function VoucherMeta({
         渠道 <b>柜面</b>
       </span>
       <span>
-        流水号 <b>{voucherNo.slice(-8)}</b>
+        流水号 <b>{serialNo}</b>
       </span>
       <span>
         附件 <b>{attachmentCount} 张</b>
@@ -1012,6 +1068,7 @@ const FieldRow = memo(function FieldRow({
   return (
     <div
       ref={rowRef}
+      data-field-key={field.key}
       className={clsx(
         "cp-frow",
         cells && "is-full",
@@ -1055,6 +1112,18 @@ const FieldRow = memo(function FieldRow({
           ) : null}
         </span>
       </div>
+      {rejected && record ? (
+        <div className="cp-fieldfix" id={`cp-reason-${field.key.replace(/[^\w-]/g, "_")}`} role="region" aria-label={`${field.label} 错误解析`}>
+          <div className="cp-fieldfix-vals">
+            <span className="cp-fieldfix-got">你的填写：{record.got || "空"}</span>
+            <span className="cp-fieldfix-want">正确答案：{record.want || "—"}</span>
+          </div>
+          <p className="cp-fieldfix-reason">
+            <b>解析</b>
+            {record.reason || "请对照右侧案例资料核对该栏位。"}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 });
@@ -1066,6 +1135,7 @@ const QuizSection = memo(function QuizSection({
   examMode,
   blocked,
   frozen,
+  onlyWrong = false,
   quizRef,
   onPick,
 }: {
@@ -1074,10 +1144,16 @@ const QuizSection = memo(function QuizSection({
   examMode: boolean;
   blocked: boolean;
   frozen: boolean;
+  onlyWrong?: boolean;
   quizRef: { current: HTMLDivElement | null };
   onPick: (questionIndex: number, optionIndex: number) => void;
 }) {
   const submitted = spec.quizState.done;
+  const visibleQuiz = spec.quiz.filter((question) => {
+    if (!onlyWrong || !submitted) return true;
+    const item = spec.quizResult?.find((entry) => entry.index === question.index);
+    return Boolean(item && !item.ok);
+  });
   return (
     <section className="cp-quiz v9-card" ref={quizRef} aria-label="随堂检验">
       <div className="cp-quizhead">
@@ -1088,6 +1164,7 @@ const QuizSection = memo(function QuizSection({
         <span>
           共 {spec.quiz.length} 题，答错一题计 1 处错误（节点得分 = 100 − 错误处数）
           {examMode ? "；考试案例为 3 道基础 + 2 道情景应用题" : ""}
+          {onlyWrong && submitted ? "（已只看错题）" : ""}
         </span>
         <i>
           {submitted
@@ -1096,11 +1173,15 @@ const QuizSection = memo(function QuizSection({
         </i>
       </div>
       <ol className="cp-quizlist">
-        {spec.quiz.map((question) => {
+        {visibleQuiz.map((question) => {
           const result = spec.quizResult?.find((item) => item.index === question.index);
           const picked = picks[String(question.index)];
           return (
-            <li key={question.index} className={`cp-quizitem ${result?.ok ? "is-ok" : result ? "is-no" : ""}`}>
+            <li
+              key={question.index}
+              data-quiz-index={question.index}
+              className={`cp-quizitem ${result?.ok ? "is-ok" : result ? "is-no" : ""}`}
+            >
               <div className="cp-quizq">
                 <span>{question.index + 1}.</span>
                 <div>
@@ -1161,48 +1242,11 @@ const QuizSection = memo(function QuizSection({
         )}
         <small>
           {submitted
-            ? "提交后不可修改或重做；想再练习可切换案例套次。"
+            ? "本节点提交后锁定；完成本实训全部节点后可整体刷分重练。"
             : "答错也可以提交；提交后错误处会给出正确答案与解析，并按错误处数扣分。"}
         </small>
       </div>
     </section>
-  );
-});
-
-/** 驳回明细：点击定位到对应字段。 */
-const RejectPanel = memo(function RejectPanel({
-  records,
-  onLocateField,
-}: {
-  records: FieldRecord[];
-  onLocateField: (key: string) => void;
-}) {
-  return (
-    <div className="cp-reject">
-      <div className="cp-reject-head">
-        <XCircle size={13} />
-        错误解析 · {records.length} 处
-        <em>已给出正确答案与错因，节点得分 = 100 − 错误处数</em>
-      </div>
-      {records.map((record) => (
-        <div key={record.key} className="cp-reject-row">
-          <button
-            type="button"
-            className="cp-reject-jump"
-            onClick={() => onLocateField(record.key)}
-            title={`定位到「${record.label}」字段`}
-          >
-            <b>{record.label}</b>
-            <span>
-              填写「{record.got || "空"}」
-              {record.want !== undefined ? ` · 应为「${record.want}」` : ""}
-            </span>
-            <em>定位到该字段</em>
-          </button>
-          <p id={`cp-reason-${record.key.replace(/[^\w-]/g, "_")}`}>{record.reason}</p>
-        </div>
-      ))}
-    </div>
   );
 });
 
@@ -1301,7 +1345,8 @@ const CasePanel = memo(function CasePanel({
 
           <div className="cp-scorenote">
             <b>计分规则</b>
-            扣分制：节点满分 100 分，每有一处填错（表单字段填错或检验题答错各计 1 处）扣 1 分，最低 0 分；使用提示不扣分。节点得分 = 100 − 错误处数。
+            扣分制：节点满分 100 分，每有一处填错（表单字段填错或检验题答错各计 1 处）扣 1 分，最低 0 分。所有案例提交后统一给出正确答案与解析（
+            {spec.caseNo === 3 ? "考试案例作答中不提供提示" : "字段提示不扣分"}）。完成本实训全部节点后可整体刷分重练。
           </div>
         </div>
       </section>
@@ -1328,11 +1373,11 @@ const NextNodePrompt = memo(function NextNodePrompt({
       <div className="cp-nextbar-text">
         {check.done ? (
           <>
-            <b>✓ 本节点已提交，得分 {spec.nodeState.score} 分</b>
+            <b>✓ 本节点已提交，本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分</b>
             <span>
               {lastNode
-                ? "本项目全部节点已完成，可在「成绩复盘」查看总评，或到左侧列表回看其他项目。"
-                : "业务数据已记账，可供后续节点引用；错误处可在上方查看正确答案与解析。"}
+                ? "本实训全部节点已提交，可回看各节点正确答案与解析，或点击上方「刷分重练」再练一轮。"
+                : "业务数据已记账，可供后续节点引用；错误处已在对应栏位下方给出正确答案与解析。"}
             </span>
           </>
         ) : (
@@ -1465,6 +1510,7 @@ export function TrainingLabPage() {
   // 业务授权弹窗：授权柜员号与密码由授权人当场录入，系统校验后回填单据。
   const [authOpen, setAuthOpen] = useState(false);
   const [authNo, setAuthNo] = useState("");
+  const [localAuth, setLocalAuth] = useState<{ state: TrainingAuthState; form: Record<string, string> } | null>(null);
   const [authPwd, setAuthPwd] = useState("");
   const [authErr, setAuthErr] = useState("");
   // 两类弹层统一接入焦点陷阱/Esc/焦点还原；关闭授权弹层时立即清空已录入的授权密码。
@@ -1487,6 +1533,12 @@ export function TrainingLabPage() {
   const clampedTo = useRef<number | null>(null);
   // 岗位卡 + 节点卡的折叠：窄矮档位默认收起成一行摘要条，是否显示摘要条由样式按视口决定。
   const [topOpen, setTopOpen] = useState(false);
+  // P1-2：只看错题过滤、错项清单下拉；P1-5：整实训刷分内联确认条。
+  const [onlyWrong, setOnlyWrong] = useState(false);
+  const [wrongListOpen, setWrongListOpen] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const wrongJumpRef = useRef(0);
+  const gradBarRef = useRef<HTMLDivElement>(null);
   // 本页挂载即撤掉「正在打开实训页面…」：挂起结束，旧的关卡列表已被换下。
   useEffect(() => {
     labMounted = true;
@@ -1626,6 +1678,11 @@ export function TrainingLabPage() {
     setCoachOpen(false);
     setMessage(null);
     setFlashField("");
+    setOnlyWrong(false);
+    setWrongListOpen(false);
+    setConfirmRestart(false);
+    setLocalAuth(null);
+    wrongJumpRef.current = 0;
     // 越界回退时节点序号没变，不清回退说明；学生自己换到别的节点才清掉。
     if (clampedTo.current !== null && clampedTo.current !== spec.node.index) {
       clampedTo.current = null;
@@ -1681,6 +1738,32 @@ export function TrainingLabPage() {
     flashTimer.current = window.setTimeout(() => setFlashField(""), 1800);
   }, []);
 
+  /** 错项清单里点检验题：滚到对应题目并短暂高亮。 */
+  const locateQuiz = useCallback((index: number) => {
+    const item = quizRef.current?.querySelector<HTMLElement>(`[data-quiz-index="${index}"]`);
+    if (!item) return;
+    item.scrollIntoView({ behavior: "smooth", block: "center" });
+    item.classList.add("is-flash");
+    window.setTimeout(() => item.classList.remove("is-flash"), 1800);
+  }, []);
+
+  // 错项清单下拉：点外部或按 Esc 收起。
+  useEffect(() => {
+    if (!wrongListOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (gradBarRef.current && !gradBarRef.current.contains(event.target as Node)) setWrongListOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setWrongListOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [wrongListOpen]);
+
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const refresh = useCallback(() => {
@@ -1698,6 +1781,7 @@ export function TrainingLabPage() {
       }),
     onSuccess: (result) => {
       setRecords(result.records);
+      setLocalAuth(null);
       // 提交成功后服务端已留存作答，本地草稿不再需要。
       if (spec) clearDraft(spec);
       const wrongFields = result.records.filter((record) => !record.ok).length;
@@ -1708,7 +1792,7 @@ export function TrainingLabPage() {
         head: errors === 0 ? "✓ 本节点已提交 · 全部正确" : "⚠ 本节点已提交 · 错误处已给出解析",
         text: `节点得分 ${result.nodeScore} 分（100 − 错误 ${errors} 处${
           result.quiz ? `：表单 ${wrongFields} 项、检验 ${wrongQuiz} 题` : wrongFields ? `：表单 ${wrongFields} 项` : ""
-        }）。请查看下方错误解析，确认正确填法与答案后进入下一节点。`,
+        }）。错误处的正确答案与解析已标在对应栏位下方，可继续进入下一节点；完成本实训全部节点后可整体刷分。`,
       });
       refresh();
     },
@@ -1716,6 +1800,53 @@ export function TrainingLabPage() {
       setMessage({
         tone: "err",
         head: "提交失败",
+        text: studentErrorText(mutationError, fieldLabels),
+      });
+    },
+  });
+
+  // 整实训刷分：全部节点提交完成后整体重开，保留历次成绩，单节点仍按顺序提交后锁定。
+  const restart = useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; nextRound: number }>("/api/training/restart", {
+        method: "POST",
+        body: JSON.stringify({ module: moduleKey, projectId, caseNo }),
+      }),
+    onSuccess: (result) => {
+      const prefix = `smartbank-draft:${user?.username ?? user?.id ?? "anon"}:${moduleKey}:${projectId}:`;
+      const suffix = `:${caseNo}`;
+      try {
+        const staleKeys: string[] = [];
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+          const key = window.localStorage.key(index);
+          if (key && key.startsWith(prefix) && key.endsWith(suffix)) staleKeys.push(key);
+        }
+        staleKeys.forEach((key) => window.localStorage.removeItem(key));
+      } catch {
+        // 隐私模式或禁用存储时忽略本地草稿清理失败。
+      }
+      formRef.current = {};
+      setForm({});
+      setRecords([]);
+      setHints([]);
+      setQuizPicks({});
+      setOnlyWrong(false);
+      setWrongListOpen(false);
+      setConfirmRestart(false);
+      setLocalAuth(null);
+      setMessage({
+        tone: "ok",
+        head: `✓ 已开始第 ${result.nextRound} 轮刷分`,
+        text: `本实训已整体重开，计分口径为「${scoreModeLabels[spec?.scoreMode ?? "first"] ?? "首次成绩"}」，历次成绩已保留。请从节点 1 重新按顺序办理。`,
+      });
+      if (nodeIndex !== 0) setQuery({ node: "0", case: String(caseNo) });
+      refresh();
+    },
+    onError: (mutationError) => {
+      setConfirmRestart(false);
+      setMessage({
+        tone: "err",
+        head: "刷分重开失败",
         text: studentErrorText(mutationError, fieldLabels),
       });
     },
@@ -1733,7 +1864,9 @@ export function TrainingLabPage() {
       ),
     onSuccess: (result, payload) => {
       const safeForm = stripAuthPassword(payload.form);
+      formRef.current = safeForm;
       setForm(safeForm);
+      setLocalAuth({ state: { ...result.auth.state, status: "granted" }, form: { ...safeForm } });
       if (spec) writeDraft(spec, safeForm);
       setAuthOpen(false);
       setAuthNo("");
@@ -1931,7 +2064,7 @@ export function TrainingLabPage() {
       return;
     }
     const fieldMap = new Map(spec.node.fields.map((field) => [field.key, field]));
-    const header = ["项目", "节点", "字段", "来源", "填写值", "应有值", "结果", "驳回理由", "使用提示", "节点得分", "学生", "导出时间"];
+    const header = ["项目", "节点", "字段", "来源", "填写值", "正确答案", "结果", "解析", "使用提示", "节点得分", "学生", "导出时间"];
     const rows = records.map((record) => [
       spec.name,
       spec.node.name,
@@ -1989,11 +2122,18 @@ export function TrainingLabPage() {
   // 与授权时的单据签名同口径：忽略服务端回写的授权栏（授权柜员号/授权密码），其余业务要素逐项比对。
   const authState: TrainingAuthState = useMemo(() => {
     const base = spec?.auth?.state ?? { status: "none" as const };
+    // 授权刚成功、/spec 尚未刷新回来时，按本地刚签发的授权态与表单快照判断，避免已授权却闪回「先完成授权」。
+    if (localAuth) {
+      if (isAuthStale("granted", form, localAuth.form)) {
+        return { ...base, ...localAuth.state, status: "stale", staleReason: "单据要素已变更，原授权作废，须重新授权。" };
+      }
+      return { ...base, ...localAuth.state, status: "granted" };
+    }
     if (isAuthStale(base.status, form, spec?.form ?? {})) {
       return { ...base, status: "stale", staleReason: "单据要素已变更，原授权作废，须重新授权。" };
     }
     return base;
-  }, [spec?.auth?.state, spec?.form, form]);
+  }, [spec?.auth?.state, spec?.form, form, localAuth]);
   const authBlocked = authRequirement.required && authState.status !== "granted";
   // 单据里的授权回显：明文展示授权柜员与授权时间，不展示授权密码。
   // 柜员号优先取服务端授权记录，其次取已存表单里的授权柜员栏（沿用 / 历史办结数据）。
@@ -2017,14 +2157,61 @@ export function TrainingLabPage() {
   );
 
   const paperItems = useMemo(() => (spec?.materials ?? []).flatMap((group) => group.items), [spec?.materials]);
+  const caseGroups = useMemo(() => spec?.materials ?? [], [spec?.materials]);
+  // 交易日期：优先取单据里学生已填的「业务/交易日期」，其次资料卡「业务日期」，最后回退案例统一基准日（2026-11-26）。
   const archiveDate = useMemo(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  }, []);
-  const voucherNo = `TZ${archiveDate.replace(/-/g, "")}${moduleKey.slice(0, 2).toUpperCase()}${String(projectId).padStart(3, "0")}${String(nodeIndex + 1).padStart(2, "0")}`;
+    const formatDay = (raw: string) => {
+      const match = raw.match(/(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/);
+      if (!match) return "";
+      return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+    };
+    const dateField = (spec?.node.fields ?? []).find(
+      (field) => /业务日期|交易日期/.test(field.label) && field.type !== "amtCells",
+    );
+    return (
+      (dateField ? formatDay(form[dateField.key] ?? "") : "") ||
+      formatDay(pickMaterialValue(caseGroups, ["业务日期", "交易日期"])) ||
+      DEFAULT_BIZ_DAY
+    );
+  }, [spec?.node.fields, form, caseGroups]);
+  // 流水号：按「学生 + 模块 + 项目 + 节点 + 套次」散列出的 8 位纯数字，稳定且各节点不雷同；凭证号由日期 + 流水号组成。
+  const serialNo = useMemo(() => {
+    const seed = `${user?.username ?? user?.id ?? user?.studentId ?? "anon"}:${moduleKey}:${projectId}:${nodeIndex}:${caseNo}`;
+    return String(10000000 + (fnv1a(seed) % 90000000));
+  }, [user?.username, user?.id, user?.studentId, moduleKey, projectId, nodeIndex, caseNo]);
+  const voucherNo = `TZ${archiveDate.replace(/-/g, "")}${serialNo}`;
   const transactionCode = `${({ counter: "1101", pay: "2103", credit: "3101", itl: "4102" } as Record<TrainingModuleKey, string>)[moduleKey]}-${String(nodeIndex + 1).padStart(2, "0")}`;
-  const currency = moduleKey === "itl" ? "USD" : "CNY";
-  const tellerNo = user?.studentId ?? "000000006";
+  // 币种：只从「币种」栏位表单值、已存值与资料卡币种行推断，不扫全文故事，避免多币种情景误命中。
+  const currencyInfo = useMemo(() => {
+    const currencyField = (spec?.node.fields ?? []).find((field) => /币种|币别/.test(field.label));
+    const candidates = [
+      currencyField ? form[currencyField.key] ?? "" : "",
+      currencyField ? spec?.form?.[currencyField.key] ?? "" : "",
+      pickMaterialValue(caseGroups, ["币种", "币别", "交易币种"]),
+    ];
+    for (const candidate of candidates) {
+      const hit = currencyInfoOf(candidate);
+      if (hit) return hit;
+    }
+    return { code: "CNY", name: "人民币" };
+  }, [spec?.node.fields, form, spec?.form, caseGroups]);
+  const currency = currencyInfo.code === "CNY" ? "CNY 人民币" : `${currencyInfo.code} ${currencyInfo.name}`;
+  const upperCurrencyPrefix = currencyInfo.code === "CNY" ? "" : currencyInfo.name;
+  const lowerCurrencyPrefix = currencyInfo.code === "CNY" ? "¥" : `${currencyInfo.code} `;
+  // 柜员号与机构号取自案例资料卡（柜员授权卡），不再拿学生学号冒充柜员号。
+  const tellerNo = (pickMaterialValue(caseGroups, ["柜员号", "经办柜员号"]) || "000000006").replace(/\s+/g, "");
+  const orgNo = pickMaterialValue(caseGroups, ["机构号", "机构代码"]) || "0001";
+  // 附件张数：只数纸质凭证/档案类资料卡，剔除运行态「本笔记账数据」、柜员终端信息卡与提示卡，不再显示成字段行数。
+  const attachmentCount = useMemo(() => {
+    const cards = caseGroups.filter((group) => {
+      if (!group.items.length) return false;
+      if (group.source.includes("本笔记账数据")) return false;
+      if (/柜员与授权|柜员授权/.test(group.source)) return false;
+      if (/提示|说明|规则/.test(group.source)) return false;
+      return true;
+    });
+    return Math.max(1, cards.length);
+  }, [caseGroups]);
   const roleInfo = useMemo(() => roleProfile(currentRole || nodeRole || "柜员"), [currentRole, nodeRole]);
 
   // 右栏案例情景：故事按【背景】【需求】【任务】【要求】拆分，要求项拆成条目。
@@ -2045,8 +2232,7 @@ export function TrainingLabPage() {
   const hasStory = Boolean(storyBgText || storyNeeds || storyTask);
 
   // 右栏资料卡按原型口径由服务端给出（客户档案 / 账户与业务要素 / 凭证·柜员与授权 / 本笔记账数据），
-  // 不再按字段来源二次分组，也不把柜员行从卡片里挑出来另放一表。
-  const caseGroups = useMemo(() => spec?.materials ?? [], [spec?.materials]);
+  // 不再按字段来源二次分组，也不把柜员行从卡片里挑出来另放一表（caseGroups 已在上方元数据处声明）。
 
   const chipFields = useMemo(() => {
     if (!spec) return [];
@@ -2074,11 +2260,13 @@ export function TrainingLabPage() {
     [spec?.node.fields],
   );
 
-  // 营业时间：每个节点推进营业时间，模拟网点一天的业务节奏（09:00—17:00）。
+  // 营业时间：09:00—16:50 之间按节点总数均分推进，节点再多也不会全卡在同一个时刻。
   const businessTime = useMemo(() => {
-    const minutes = Math.min(9 * 60 + 10 + nodeIndex * 40, 16 * 60 + 30);
+    const count = Math.max(1, spec?.nodeCount ?? 1);
+    const step = Math.max(5, Math.floor(470 / count));
+    const minutes = Math.min(9 * 60 + 10 + nodeIndex * step, 16 * 60 + 50);
     return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-  }, [nodeIndex]);
+  }, [nodeIndex, spec?.nodeCount]);
 
   // 已办结（一次性提交 / 沿用同名成绩）以服务端结论为准，避免本地记录尚未同步时误判。
   const quizSubmitted = done || !spec || spec.quiz.length === 0 || Boolean(spec.quizGate?.submitted);
@@ -2090,6 +2278,40 @@ export function TrainingLabPage() {
   const nextNodeBlockedReason = nextNodeBlockReason(nextNodeCheck);
   const wrongQuizCount = (spec?.quizResult ?? []).filter((item) => !item.ok).length;
   const totalWrong = failedRecords.length + wrongQuizCount;
+  const scoreMode = spec?.scoreMode ?? "first";
+  const scoreModeLabel = scoreModeLabels[scoreMode] ?? "首次成绩";
+  const roundsCompleted = spec?.rounds?.completed ?? 0;
+  const inRestartRound = Boolean(spec?.rounds?.inProgress);
+  const allNodesDone = Boolean(spec && spec.nodeCount > 0 && spec.progress.doneNodes >= spec.nodeCount);
+  const canRestartProject = Boolean(spec?.rounds?.canRestart && !spec.readOnly && !frozen && !restart.isPending);
+  const wrongTargets = useMemo(() => {
+    const list: Array<{ kind: "field" | "quiz"; id: string; label: string; fieldKey?: string; quizIndex?: number }> = [];
+    for (const record of failedRecords) {
+      list.push({ kind: "field", id: `f:${record.key}`, label: record.label, fieldKey: record.key });
+    }
+    for (const item of spec?.quizResult ?? []) {
+      if (!item.ok) list.push({ kind: "quiz", id: `q:${item.index}`, label: `检验第 ${item.index + 1} 题`, quizIndex: item.index });
+    }
+    return list;
+  }, [failedRecords, spec?.quizResult]);
+  const jumpToWrong = useCallback(
+    (target: { kind: "field"; fieldKey: string } | { kind: "quiz"; quizIndex: number }) => {
+      setWrongListOpen(false);
+      if (target.kind === "field") locateField(target.fieldKey);
+      else locateQuiz(target.quizIndex);
+    },
+    [locateField, locateQuiz],
+  );
+  const jumpNextWrong = useCallback(() => {
+    if (!wrongTargets.length) return;
+    const target = wrongTargets[wrongJumpRef.current % wrongTargets.length];
+    wrongJumpRef.current = (wrongJumpRef.current + 1) % wrongTargets.length;
+    jumpToWrong(
+      target.kind === "field"
+        ? { kind: "field", fieldKey: target.fieldKey ?? "" }
+        : { kind: "quiz", quizIndex: target.quizIndex ?? 0 },
+    );
+  }, [wrongTargets, jumpToWrong]);
   const coachText = message
     ? message.text
     : blocked && gate === "locked"
@@ -2100,10 +2322,10 @@ export function TrainingLabPage() {
       ? "教师已把本项目设为「仅可见」，可对照资料预习，但填写与提交已被关闭。"
       : done
         ? totalWrong > 0
-          ? `本节点已提交，得分 ${spec?.nodeState.score ?? 0} 分（错误 ${totalWrong} 处）。错误处的正确答案与解析已在上方列出，可继续下一节点。`
-          : `本节点已提交，全部正确，得分 ${spec?.nodeState.score ?? 0} 分。可继续下一节点。`
+          ? `本节点已提交，本次得分 ${spec?.nodeState.lastScore ?? spec?.nodeState.score ?? 0} 分（错误 ${totalWrong} 处）。错误处的正确答案与解析已标在对应栏位下方，可继续下一节点。`
+          : `本节点已提交，全部正确，得分 ${spec?.nodeState.lastScore ?? spec?.nodeState.score ?? 0} 分。可继续下一节点。`
         : examMode
-          ? "考试案例：字段提示已关闭。请对照客户资料独立完成表单与随堂检验后一次性提交。"
+          ? "考试案例：作答中不提供字段提示与知识点提示，提交后统一给出正确答案与解析。请独立完成表单与随堂检验后一次性提交。"
           : `当前办理节点：${spec?.node.name ?? ""}。请对照右侧「案例情景」完成实训表单与随堂检验后一次性提交；答错也可以提交，提交后给出正确答案与解析。`;
 
   // ── 外壳：导航 / 底部三药丸（数据全部取自本页真实 spec） ──
@@ -2282,6 +2504,74 @@ export function TrainingLabPage() {
             </div>
           ) : null}
 
+          {/* 整实训刷分横幅：完成一整个实训后可整体重开刷分；刷分中途展示本轮进度与计分口径 */}
+          {inRestartRound ? (
+            <div className="cp-restart-banner is-doing" role="status" aria-label="刷分进度">
+              <div>
+                <b>第 {roundsCompleted + 1} 轮刷分进行中</b>
+                <span>
+                  本轮已提交 {spec.progress.doneNodes} / {spec.nodeCount} 个节点 · 计分口径：{scoreModeLabel}
+                  （历次成绩已保留，未重交节点暂按历史成绩计入）
+                </span>
+              </div>
+            </div>
+          ) : roundsCompleted > 0 || allNodesDone ? (
+            <div className="cp-restart-banner is-ready" role="region" aria-label="整实训刷分">
+              <div>
+                <b>
+                  {allNodesDone
+                    ? `本实训全部节点已提交${roundsCompleted > 1 ? ` · 已完成 ${roundsCompleted} 轮` : ""}`
+                    : `已完成 ${roundsCompleted} 轮刷分`}
+                </b>
+                <span>
+                  单节点提交后锁定；完成整个实训可整体重开刷分。当前计分口径：{scoreModeLabel}
+                  {scoreMode !== "first" ? "（取历次提交成绩折算）" : "（取第 1 次提交成绩）"}。
+                </span>
+              </div>
+              {allNodesDone ? (
+                <button
+                  type="button"
+                  className="v9-btn is-primary is-sm"
+                  disabled={!canRestartProject}
+                  title={
+                    spec.rounds && !spec.rounds.canRestart
+                      ? "当前套次未开放或项目不可操作，暂不能刷分重开"
+                      : `整体重开本实训，开始第 ${roundsCompleted + 1} 轮`
+                  }
+                  onClick={() => setConfirmRestart(true)}
+                >
+                  <RotateCcw size={14} aria-hidden />
+                  刷分重练
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {confirmRestart ? (
+            <div className="cp-restart-banner is-confirm" role="alertdialog" aria-label="确认刷分重练" aria-live="polite">
+              <div>
+                <b>确认开始第 {roundsCompleted + 1} 轮刷分？</b>
+                <span>
+                  本实训 {spec.nodeCount} 个节点将全部重新开放，从节点 1 起按顺序作答、单节点提交后仍锁定。历次成绩保留，按「
+                  {scoreModeLabel}」计入成绩。
+                </span>
+              </div>
+              <div className="cp-restart-actions">
+                <button type="button" className="v9-btn" disabled={restart.isPending} onClick={() => setConfirmRestart(false)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="v9-btn is-primary"
+                  disabled={restart.isPending || !canRestartProject}
+                  onClick={() => restart.mutate()}
+                >
+                  {restart.isPending ? "重开中..." : "确认重开"}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {/* 岗位卡 + 节点卡：窄矮档位默认收成一行摘要条，把首屏让给表单；点「展开」看完整内容。 */}
           {topFoldable ? (
             <TopSummary
@@ -2309,6 +2599,7 @@ export function TrainingLabPage() {
               nodeIndex={nodeIndex}
               userName={user?.name ?? "实训学员"}
               tellerNo={tellerNo}
+              orgNo={orgNo}
             />
 
             <NodeCard
@@ -2337,6 +2628,71 @@ export function TrainingLabPage() {
             />
           </div>
 
+          {/* 吸顶批改摘要条：提交后常驻中栏顶部，支持只看错题、展开错项清单、逐个定位错项 */}
+          {done && (records.length > 0 || (spec.quizResult?.length ?? 0) > 0) ? (
+            <div className="cp-gradbar" ref={gradBarRef} role="region" aria-label="批改摘要与错项导航">
+              <div className="cp-gradbar-main">
+                <span className={clsx("cp-gradbar-score", totalWrong === 0 ? "is-ok" : "is-warn")}>
+                  本次 {spec.nodeState.lastScore ?? spec.nodeState.score} 分
+                </span>
+                <span className="cp-gradbar-meta">
+                  {totalWrong > 0
+                    ? `错 ${totalWrong} 处（表单 ${failedRecords.length} · 检验 ${wrongQuizCount}）`
+                    : "全部正确"}
+                  {scoreMode !== "first" && roundsCompleted > 0 ? ` · 计入 ${spec.nodeState.score} 分` : ""}
+                </span>
+                {totalWrong > 0 ? (
+                  <div className="cp-gradbar-tools">
+                    <button
+                      type="button"
+                      className={clsx("cp-gradbar-btn", onlyWrong && "is-on")}
+                      aria-pressed={onlyWrong}
+                      onClick={() => {
+                        setOnlyWrong((value) => !value);
+                        setWrongListOpen(false);
+                      }}
+                    >
+                      {onlyWrong ? "查看全部" : "只看错题"}
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-gradbar-btn"
+                      aria-expanded={wrongListOpen}
+                      onClick={() => setWrongListOpen((value) => !value)}
+                    >
+                      错项清单 ({totalWrong})
+                      <ChevronDown size={12} aria-hidden />
+                    </button>
+                    <button type="button" className="cp-gradbar-btn is-primary" onClick={jumpNextWrong}>
+                      逐个定位错项
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {wrongListOpen && wrongTargets.length ? (
+                <ul className="cp-gradbar-list" aria-label="错项清单">
+                  {wrongTargets.map((item, index) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          item.kind === "field"
+                            ? jumpToWrong({ kind: "field", fieldKey: item.fieldKey ?? "" })
+                            : jumpToWrong({ kind: "quiz", quizIndex: item.quizIndex ?? 0 })
+                        }
+                      >
+                        <span>
+                          {index + 1}. {item.label}
+                        </span>
+                        <em>定位 →</em>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* 仿真银行单据：纸白底 + 品牌蓝细线表格，字段像在单据格子里写字 */}
           <section
             className={clsx("cp-voucher", submit.isPending && "is-scanning")}
@@ -2360,27 +2716,36 @@ export function TrainingLabPage() {
               transactionCode={transactionCode}
               currency={currency}
               tellerNo={tellerNo}
+              orgNo={orgNo}
               archiveDate={archiveDate}
-              voucherNo={voucherNo}
-              attachmentCount={paperItems.length}
+              serialNo={serialNo}
+              attachmentCount={attachmentCount}
               businessTime={businessTime}
             />
 
             {amountField ? (
               <div className="cp-voucher-upper">
                 <span>金额（大写）</span>
-                <b>{amountToChinese(form[amountField.key] ?? "") || "—"}</b>
+                <b>
+                  {form[amountField.key]
+                    ? `${upperCurrencyPrefix}${amountToChinese(form[amountField.key]) || "—"}`
+                    : "—"}
+                </b>
                 <span>小写</span>
                 <b className="cp-voucher-lower">
-                  {currency === "CNY" ? "¥" : ""}
+                  {lowerCurrencyPrefix}
                   {form[amountField.key] || "0.00"}
                 </b>
               </div>
             ) : null}
 
             <div className="cp-formgrid">
+              {onlyWrong && failedRecords.length === 0 ? (
+                <p className="cp-onlywrong-empty">表单栏位全部正确，错项在下方随堂检验中。</p>
+              ) : null}
               {spec.node.fields
                 .filter((field) => field.key !== authFieldKeys.user && field.key !== authFieldKeys.pwd)
+                .filter((field) => !onlyWrong || failedRecords.some((record) => record.key === field.key))
                 .map((field) => (
                   <FieldRow
                     key={field.key}
@@ -2397,7 +2762,7 @@ export function TrainingLabPage() {
                   />
                 ))}
               {/* 授权回显：有授权流程的单据只明文展示授权柜员与授权时间，不展示授权密码。 */}
-              {authRequirement.required ? (
+              {authRequirement.required && !onlyWrong ? (
                 <div className="cp-authcells">
                   <div className="cp-frow">
                     <div className="cp-flabel">
@@ -2485,13 +2850,14 @@ export function TrainingLabPage() {
           ) : null}
 
           {/* 随堂检验在提交栏上方：作答完成后与实训表单一起提交 */}
-          {spec.quiz.length ? (
+          {spec.quiz.length && (!onlyWrong || wrongQuizCount > 0) ? (
             <QuizSection
               spec={spec}
               picks={quizPicks}
               examMode={examMode}
               blocked={blocked}
               frozen={frozen}
+              onlyWrong={onlyWrong}
               quizRef={quizRef}
               onPick={pickQuiz}
             />
@@ -2512,7 +2878,7 @@ export function TrainingLabPage() {
             ) : done && totalWrong > 0 ? (
               <div className="cp-feedback is-show is-warn" role="status">
                 <b>本节点已提交 · 错误 {totalWrong} 处</b>
-                节点得分 {spec.nodeState.score} 分（100 − 错误 {totalWrong} 处）；错误处的正确答案与解析见下方。
+                本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分（100 − 错误 {totalWrong} 处）；正确答案与解析已标在对应栏位下方。
               </div>
             ) : null}
 
@@ -2521,12 +2887,13 @@ export function TrainingLabPage() {
                 <small>
                   必填 {requiredFields.length} 项，已填 {requiredFields.length - missingFields.length} 项
                   {spec.quiz.length ? ` · 检验已答 ${Object.keys(quizPicks).length} / ${spec.quiz.length} 题` : ""}
-                  {examMode ? " · 考试案例已关闭字段提示" : ""}
+                  {examMode && !done ? " · 考试案例作答中不提供提示" : ""}
                 </small>
                 {records.length ? (
                   <small>
-                    本次得分 {spec.nodeState.score} 分
+                    本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分
                     {totalWrong ? ` · 错误 ${totalWrong} 处` : " · 全部正确"}
+                    {scoreMode !== "first" && roundsCompleted > 0 ? `（按${scoreModeLabel}计 ${spec.nodeState.score} 分）` : ""}
                   </small>
                 ) : null}
               </div>
@@ -2605,9 +2972,6 @@ export function TrainingLabPage() {
             </div>
           </div>
 
-          {failedRecords.length ? (
-            <RejectPanel records={failedRecords} onLocateField={locateField} />
-          ) : null}
           {/* 中间栏最下方常驻：点击下一节点时同时校验实训表单与随堂检验 */}
           <NextNodePrompt spec={spec} check={nextNodeCheck} ready={!nextNodeBlockedReason} onNext={goNextNode} />
         </div>

@@ -28,6 +28,7 @@ import { JsonStore } from "./infrastructure/store/json-store";
 import { SessionStore } from "./modules/auth/sessions";
 import { answerKeyOf, listProjects, quizAnswerKeyOf, authAccountsOf, publicSpec } from "./modules/training/engine";
 import { TrainingRepository } from "./modules/training/repository";
+import { evidenceBySkill } from "./modules/training/classroom-routes";
 import { SIM_DAY_START } from "./modules/training/simulation-routes";
 
 let app: FastifyInstance;
@@ -1198,28 +1199,52 @@ describe("evidence and classroom control", () => {
         projectId: number;
         nodeIndex: number;
         failedFields: unknown[];
+        practiceFields: Array<{ key: string }>;
+        practiceQuiz: Array<{ index: number }>;
         status: string;
         blocker: string;
+        caseNo: number;
         failedCaseNo: number;
-        nextReviewAt: string;
-        due: boolean;
+        canViewOriginal: boolean;
         variant: { projectId: number; nodeIndex: number } | null;
       }>;
       total: number;
       passLine: number;
     };
+    // 节点虽因提交而「办结」（done=true），但只要最近一次提交有错就仍在「待强化」里，重练攻克后才转「已修复」。
     expect(reinforceBody.items[0]).toMatchObject({
       moduleKey: "counter",
       projectId: 1,
       nodeIndex: 0,
-      status: "fixed",
+      status: "pending",
       blocker: "fields",
+      caseNo: 1,
       failedCaseNo: 1,
+      canViewOriginal: true,
     });
     expect(reinforceBody.items[0].failedFields.length).toBeGreaterThan(0);
     expect(reinforceBody.total).toBe(1);
     expect(reinforceBody.passLine).toBeCloseTo(0.6);
-    expect(Number.isNaN(Date.parse(reinforceBody.items[0].nextReviewAt))).toBe(false);
+
+    // 沙盒重练答对全部错项后才转为「已修复」，且不改动正式节点成绩。
+    const practiceItem = reinforceBody.items[0];
+    const rightAnswers: Record<string, string> = {};
+    const fullAnswer = answerKeyOf("counter", 1, 0, 1);
+    for (const field of practiceItem.practiceFields) rightAnswers[field.key] = fullAnswer[field.key];
+    const fullPicks = quizAnswerKeyOf("counter", 1, 0, 1);
+    const rightPicks: Record<string, number> = {};
+    for (const question of practiceItem.practiceQuiz) rightPicks[String(question.index)] = fullPicks[String(question.index)];
+    const practice = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 1, answers: rightAnswers, picks: rightPicks },
+    });
+    expect(practice.statusCode, practice.body).toBe(200);
+    expect(practice.json()).toMatchObject({ allRight: true });
+    const afterPractice = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    expect((afterPractice.json() as { items: Array<{ status: string }> }).items[0].status).toBe("fixed");
+    expect(trainingRepo.project(student.user.id, "counter", 1, 1)?.nodes[0].score).toBe(wrongBody.nodeScore);
 
     const mastery = await app.inject({ method: "GET", url: "/api/training/mastery", headers });
     expect(mastery.statusCode).toBe(200);
@@ -2923,7 +2948,7 @@ describe("上线前多账号验收", () => {
     expect(skipAhead.statusCode).toBe(403);
   });
 
-  it("错题池：提交有错即进入错题池，节点办结后标记已修复，教师下架项目后移出", async () => {
+  it("错题池：最近一次提交有错即进入待强化，重练攻克后才修复，教师下架项目后移出", async () => {
     const student = await loginAs("2023010101");
     const classmate = await loginAs("2023010102");
     const teacher = await login("teacher");
@@ -2943,7 +2968,7 @@ describe("上线前多账号验收", () => {
     }
     const pending = await app.inject({ method: "GET", url: "/api/training/reinforce", headers: authorization(student.token) });
     const item = (pending.json() as { items: Array<{ blocker: string; status: string; failedFields: unknown[] }> }).items[0];
-    expect(item).toMatchObject({ blocker: "fields", status: "fixed" });
+    expect(item).toMatchObject({ blocker: "fields", status: "pending", caseNo: 1, failedCaseNo: 1 });
     expect(item.failedFields.length).toBeGreaterThan(0);
 
     const settings = await app.inject({
@@ -4908,3 +4933,413 @@ describe("验收漏洞回归：提示门禁、提交幂等、锁定套次与未�
     expect(after.quizState.resets).toBe(0);
   });
 });
+
+describe("整实训刷分与错题强化回归", () => {
+  type Mode = "first" | "average" | "best";
+
+  function setScoreMode(mode: Mode) {
+    const base = trainingRepo.classSettings(101)!;
+    trainingRepo.saveClassSettings(101, { ...base, effectiveScoreMode: mode });
+  }
+
+  function setOpenCases(openCases: Array<1 | 2 | 3>) {
+    const base = trainingRepo.classSettings(101)!;
+    trainingRepo.saveClassSettings(101, { ...base, openCases });
+  }
+
+  async function switchToNodeRole(
+    headers: Record<string, string>,
+    moduleKey: "counter" | "pay" | "credit" | "itl",
+    projectId: number,
+    nodeIndex: number,
+    caseNo: number,
+  ) {
+    const specRes = await app.inject({
+      method: "GET",
+      url: `/api/training/projects/${projectId}/spec?module=${moduleKey}&node=${nodeIndex}&case=${caseNo}`,
+      headers,
+    });
+    expect(specRes.statusCode, specRes.body).toBe(200);
+    const spec = specRes.json() as TrainingProjectSpec;
+    const role = spec.nodes[nodeIndex].role || spec.currentRole;
+    const picked = await app.inject({
+      method: "POST",
+      url: "/api/training/role",
+      headers,
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo, role },
+    });
+    expect(picked.statusCode, picked.body).toBe(200);
+    return spec;
+  }
+
+  /** 按学生当前运行期 rt 取标准答案（前序节点生成的「本笔记账数据」如业务顺序号也在 rt 中）。 */
+  function liveAnswer(userId: string, moduleKey: "counter" | "pay" | "credit" | "itl", projectId: number, nodeIndex: number, caseNo = 1) {
+    const rt = trainingRepo.project(userId, moduleKey, projectId, caseNo)?.rt ?? {};
+    return answerKeyOf(moduleKey, projectId, nodeIndex, caseNo, rt);
+  }
+
+  async function submitNode(
+    headers: Record<string, string>,
+    moduleKey: "counter" | "pay" | "credit" | "itl",
+    projectId: number,
+    nodeIndex: number,
+    caseNo: number,
+    form: Record<string, string>,
+    picks: Record<string, number> = quizAnswerKeyOf(moduleKey, projectId, nodeIndex, caseNo),
+  ) {
+    await switchToNodeRole(headers, moduleKey, projectId, nodeIndex, caseNo);
+    await authorizeIfRequired(headers, moduleKey, projectId, nodeIndex, caseNo, form);
+    return app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: { module: moduleKey, projectId, nodeIndex, caseNo, form, picks },
+    });
+  }
+
+  it("单节点仍锁定不可单独重交；整实训全部提交后可刷分，保留 scoreHistory 并按首次/平均/最高计分、刷分中途成绩不清零", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    // 选一个节点数最少的支付结算项目，加快闭环测试。
+    const project = [...listProjects("pay")].sort((left, right) => left.nodes.length - right.nodes.length)[0];
+    const nodeCount = project.nodes.length;
+    expect(nodeCount).toBeGreaterThanOrEqual(2);
+
+    setScoreMode("first");
+    const restartUrl = "/api/training/restart";
+    const early = await app.inject({
+      method: "POST",
+      url: restartUrl,
+      headers,
+      payload: { module: "pay", projectId: project.id, caseNo: 1 },
+    });
+    expect(early.statusCode).toBe(409);
+
+    // 第 1 轮：节点 0 故意答错一个确定性字段（数字/金额/下拉），其余节点满分。
+    const firstScores: number[] = [];
+    for (let index = 0; index < nodeCount; index += 1) {
+      const spec = await switchToNodeRole(headers, "pay", project.id, index, 1);
+      const answer = liveAnswer(student.user.id, "pay", project.id, index, 1);
+      const form = { ...answer };
+      if (index === 0) {
+        const target =
+          spec.node.fields.find((field) => !/auth/i.test(field.key) && (field.type === "num" || field.type === "amtCells")) ??
+          spec.node.fields.find((field) => !/auth/i.test(field.key));
+        form[target!.key] = fieldValueWrong(target?.type, answer[target!.key]);
+      }
+      const res = await submitNode(headers, "pay", project.id, index, 1, form);
+      expect(res.statusCode, res.body).toBe(200);
+      firstScores.push((res.json() as { nodeScore: number }).nodeScore);
+    }
+    expect(firstScores[0]).toBeLessThan(100);
+
+    // 未重开时单节点重复提交仍 409。
+    const duplicate = await app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: {
+        module: "pay",
+        projectId: project.id,
+        nodeIndex: 0,
+        caseNo: 1,
+        form: answerKeyOf("pay", project.id, 0, 1),
+        picks: quizAnswerKeyOf("pay", project.id, 0, 1),
+      },
+    });
+    expect(duplicate.statusCode).toBe(409);
+
+    const specBefore = await app.inject({
+      method: "GET",
+      url: `/api/training/projects/${project.id}/spec?module=pay&node=0&case=1`,
+      headers,
+    });
+    expect(specBefore.json()).toMatchObject({
+      rounds: { completed: 1, inProgress: false, canRestart: true },
+      progress: { doneNodes: nodeCount, score: Math.round(firstScores.reduce((a, b) => a + b, 0) / nodeCount) },
+    });
+
+    const restart = await app.inject({
+      method: "POST",
+      url: restartUrl,
+      headers,
+      payload: { module: "pay", projectId: project.id, caseNo: 1 },
+    });
+    expect(restart.statusCode, restart.body).toBe(200);
+    expect(restart.json()).toMatchObject({ ok: true, completedRounds: 1, nextRound: 2 });
+
+    const specAfterRestart = await app.inject({
+      method: "GET",
+      url: `/api/training/projects/${project.id}/spec?module=pay&node=0&case=1`,
+      headers,
+    });
+    expect(specAfterRestart.json()).toMatchObject({
+      nodeState: { done: false, tries: 0 },
+      progress: { doneNodes: 0 },
+      rounds: { completed: 1, inProgress: true, canRestart: false },
+    });
+
+    // 刷分进行中不可二次重开、不可跳节点；但已入账历史成绩不清零。
+    const midRestartAgain = await app.inject({
+      method: "POST",
+      url: restartUrl,
+      headers,
+      payload: { module: "pay", projectId: project.id, caseNo: 1 },
+    });
+    expect(midRestartAgain.statusCode).toBe(409);
+    const skip = await app.inject({
+      method: "POST",
+      url: "/api/training/submit",
+      headers,
+      payload: {
+        module: "pay",
+        projectId: project.id,
+        nodeIndex: 1,
+        caseNo: 1,
+        form: answerKeyOf("pay", project.id, 1, 1),
+        picks: quizAnswerKeyOf("pay", project.id, 1, 1),
+      },
+    });
+    expect(skip.statusCode).toBe(403);
+
+    // 第 2 轮：全部满分提交。
+    for (let index = 0; index < nodeCount; index += 1) {
+      const res = await submitNode(headers, "pay", project.id, index, 1, liveAnswer(student.user.id, "pay", project.id, index, 1));
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as { nodeScore: number }).nodeScore).toBe(100);
+      if (index === 0) {
+        // 刷分中途：项目与模块分不应跌到只剩本轮已做节点，节点有效分按 first 仍为第 1 轮成绩。
+        const overview = await app.inject({ method: "GET", url: "/api/training/overview", headers });
+        const scores = (overview.json() as { scores: TrainingProgressView }).scores;
+        const projectScore = scores.projects.find((item) => item.moduleKey === "pay" && item.projectId === project.id);
+        expect(projectScore?.doneNodes).toBe(1);
+        expect(projectScore?.score).toBe(Math.round(firstScores.reduce((a, b) => a + b, 0) / nodeCount));
+      }
+    }
+
+    const stored = trainingRepo.project(student.user.id, "pay", project.id, 1)!;
+    expect(stored.nodes.every((node) => node.scoreHistory?.length === 2)).toBe(true);
+    expect(stored.nodes[0].scoreHistory).toEqual([firstScores[0], 100]);
+
+    for (const [mode, expected] of [
+      ["first", firstScores[0]],
+      ["best", 100],
+      ["average", Math.round((firstScores[0] + 100) / 2)],
+    ] as Array<[Mode, number]>) {
+      setScoreMode(mode);
+      const spec = await app.inject({
+        method: "GET",
+        url: `/api/training/projects/${project.id}/spec?module=pay&node=0&case=1`,
+        headers,
+      });
+      const body = spec.json() as TrainingProjectSpec;
+      expect(body.scoreMode).toBe(mode);
+      expect(body.rounds).toMatchObject({ completed: 2, inProgress: false, canRestart: true });
+      expect(body.nodeState.score).toBe(expected);
+      expect(body.nodeState.lastScore).toBe(100);
+    }
+  });
+
+  it("只错随堂检验（表单全对）也进错题池为待强化；沙盒重练只重评错 quiz 并可攻克，不影响正式成绩", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const answer = answerKeyOf("pay", 1, 0, 1);
+    const rightPicks = quizAnswerKeyOf("pay", 1, 0, 1);
+    const spec = await switchToNodeRole(headers, "pay", 1, 0, 1);
+    expect(spec.quiz.length).toBeGreaterThan(0);
+    const firstQuiz = spec.quiz[0];
+    const wrongPicks = { ...rightPicks, [String(firstQuiz.index)]: (rightPicks[String(firstQuiz.index)] + 1) % firstQuiz.options.length };
+
+    const submit = await submitNode(headers, "pay", 1, 0, 1, answer, wrongPicks);
+    expect(submit.statusCode, submit.body).toBe(200);
+    expect(submit.json()).toMatchObject({ errors: 1, nodeScore: 99, done: true });
+
+    const pool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    const item = (pool.json() as { items: Array<Record<string, any>> }).items.find(
+      (entry) => entry.moduleKey === "pay" && entry.projectId === 1 && entry.nodeIndex === 0,
+    );
+    expect(item).toMatchObject({ status: "pending", reviewCount: 1, blocker: "quiz", caseNo: 1, failedCaseNo: 1 });
+    expect(item!.failedFields).toEqual([]);
+    expect(item!.practiceFields).toEqual([]);
+    expect(item!.practiceQuiz.length).toBe(1);
+    // 池接口不泄露正确答案，只给上次选错的选项。
+    expect(item!.practiceQuiz[0].correct).toBeUndefined();
+
+    // 再错一次：仍未修复，但下发正确答案与解析供当场订正。
+    const missPractice = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, answers: {}, picks: wrongPicks },
+    });
+    expect(missPractice.statusCode).toBe(200);
+    const missBody = missPractice.json() as { allRight: boolean; fields: unknown[]; quiz: Array<{ ok: boolean; correct: number }> };
+    expect(missBody.allRight).toBe(false);
+    expect(missBody.fields).toEqual([]);
+    expect(missBody.quiz[0]).toMatchObject({ ok: false, correct: rightPicks[String(firstQuiz.index)] });
+
+    const poolAfterMiss = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    expect((poolAfterMiss.json() as { items: Array<{ status: string }> }).items[0]).toMatchObject({ status: "pending" });
+
+    // 改对后标记已修复；正式成绩与 scoreHistory 不变。
+    const okPractice = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "pay", projectId: 1, nodeIndex: 0, caseNo: 1, answers: {}, picks: rightPicks },
+    });
+    expect(okPractice.json()).toMatchObject({ allRight: true });
+    const poolFixed = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    expect((poolFixed.json() as { items: Array<{ status: string }> }).items[0].status).toBe("fixed");
+
+    const formal = trainingRepo.project(student.user.id, "pay", 1, 1)!.nodes[0];
+    expect(formal.score).toBe(99);
+    expect(formal.scoreHistory).toEqual([99]);
+    expect(formal.done).toBe(true);
+
+    // 未提交过的节点不能提前用沙盒偷看答案。
+    const unseen = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "pay", projectId: 2, nodeIndex: 0, caseNo: 1, answers: {}, picks: {} },
+    });
+    expect(unseen.statusCode).toBe(403);
+
+    // 同毫秒多条证据按传入顺序（seq 倒序，首条最新）取最新，不被旧记录覆盖。
+    const baseEvidence: TrainingAttempt = {
+      id: "e1",
+      userKey: student.user.id,
+      studentName: "测试",
+      moduleKey: "pay",
+      projectId: 1,
+      projectName: "测试项目",
+      caseNo: 1,
+      nodeIndex: 0,
+      nodeName: "节点0",
+      at: "2026-12-20T08:00:00.000Z",
+      kind: "node",
+      score: 95,
+      effectiveScore: 95,
+      done: true,
+      tries: 1,
+      hintsUsed: 0,
+      failedFields: [],
+      skills: ["skill-test"],
+    };
+    const older: TrainingAttempt = { ...baseEvidence, id: "e0", score: 60, effectiveScore: 60, done: false };
+    const evidence = evidenceBySkill([baseEvidence, older]);
+    expect(evidence.get("skill-test")).toMatchObject({ avgScore: 95, passed: 1 });
+  });
+
+  it("错题重练锁定原失败套次：原套次关闭后不给原卷死链（canViewOriginal=false），沙盒仍可随时攻克", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    setOpenCases([1, 2]);
+
+    const spec2 = await switchToNodeRole(headers, "counter", 1, 0, 2);
+    const answer2 = answerKeyOf("counter", 1, 0, 2);
+    const wrongKey = spec2.node.fields.find((field) => !/auth/i.test(field.key) && field.type !== "amtWords")!.key;
+    const wrongForm = { ...answer2, [wrongKey]: fieldValueWrong(spec2.node.fields.find((f) => f.key === wrongKey)?.type, answer2[wrongKey]) };
+    const res = await submitNode(headers, "counter", 1, 0, 2, wrongForm);
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { errors: number }).errors).toBeGreaterThan(0);
+
+    const openPool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    const openItem = (openPool.json() as { items: Array<Record<string, any>> }).items.find((entry) => entry.projectId === 1 && entry.caseNo === 2);
+    expect(openItem).toMatchObject({ status: "pending", failedCaseNo: 2, caseNo: 2, canViewOriginal: true });
+    expect(openItem!.url).toContain(`case=2`);
+
+    // 教师关闭练习套次后：查看原卷不可用（前端隐藏入口避免回落到案例 1 未办结门禁），但错题仍锁定原套次且沙盒可练。
+    setOpenCases([1]);
+    const closedPool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    const closedItem = (closedPool.json() as { items: Array<Record<string, any>> }).items.find((entry) => entry.projectId === 1 && entry.failedCaseNo === 2);
+    expect(closedItem).toMatchObject({ caseNo: 2, failedCaseNo: 2, canViewOriginal: false, status: "pending" });
+
+    const answers: Record<string, string> = {};
+    for (const field of closedItem!.practiceFields as Array<{ key: string }>) answers[field.key] = answer2[field.key];
+    const picks: Record<string, number> = {};
+    for (const question of closedItem!.practiceQuiz as Array<{ index: number }>) {
+      picks[String(question.index)] = quizAnswerKeyOf("counter", 1, 0, 2)[String(question.index)];
+    }
+    const practice = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "counter", projectId: 1, nodeIndex: 0, caseNo: 2, answers, picks },
+    });
+    expect(practice.statusCode, practice.body).toBe(200);
+    expect(practice.json()).toMatchObject({ allRight: true });
+
+    const afterPool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    expect((afterPool.json() as { items: Array<{ status: string }> }).items[0].status).toBe("fixed");
+  });
+
+  it("错题沙盒重放前序 runCompletion 还原 rt：依赖本笔记账数据的字段（pay:6 seqNo）标准答案准确；考试案例错项同样可重练", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    setOpenCases([1, 2, 3]);
+
+    // 考试案例（套次 3）节点 0 满分提交，产生本笔记账数据（业务顺序号）。
+    const first = await submitNode(headers, "pay", 6, 0, 3, liveAnswer(student.user.id, "pay", 6, 0, 3));
+    expect(first.statusCode, first.body).toBe(200);
+    expect((first.json() as { errors: number }).errors).toBe(0);
+
+    const answer1 = liveAnswer(student.user.id, "pay", 6, 1, 3);
+    const withoutRt = answerKeyOf("pay", 6, 1, 3, {});
+    expect(answer1.seqNo).toBeTruthy();
+    expect(withoutRt.seqNo).not.toBe(answer1.seqNo);
+
+    // 节点 1 只把业务顺序号 seqNo 填错后提交：提交即办结并进错题池。
+    const second = await submitNode(headers, "pay", 6, 1, 3, { ...answer1, seqNo: "WRONG-SEQ-999" });
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json()).toMatchObject({ done: true });
+    expect((second.json() as { errors: number }).errors).toBeGreaterThanOrEqual(1);
+
+    const pool = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    const item = (pool.json() as { items: Array<Record<string, any>> }).items.find(
+      (entry) => entry.moduleKey === "pay" && entry.projectId === 6 && entry.nodeIndex === 1,
+    );
+    expect(item).toMatchObject({ status: "pending", failedCaseNo: 3, canViewOriginal: true });
+    expect(item!.practiceFields.find((field: { key: string }) => field.key === "seqNo")).toMatchObject({
+      key: "seqNo",
+      got: "WRONG-SEQ-999",
+    });
+
+    // 沙盒答错时返回的正确答案来自重放后的 rt（不是空串）。
+    const miss = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "pay", projectId: 6, nodeIndex: 1, caseNo: 3, answers: { seqNo: "STILL-WRONG" }, picks: {} },
+    });
+    expect(miss.statusCode, miss.body).toBe(200);
+    const missBody = miss.json() as { allRight: boolean; fields: Array<{ key: string; ok: boolean; want: string }> };
+    expect(missBody.allRight).toBe(false);
+    expect(missBody.fields.find((field) => field.key === "seqNo")).toMatchObject({ ok: false, want: answer1.seqNo });
+
+    // 沙盒填对真实顺序号后转为已修复，正式提交分数不被改动。
+    const ok = await app.inject({
+      method: "POST",
+      url: "/api/training/reinforce/practice",
+      headers,
+      payload: { module: "pay", projectId: 6, nodeIndex: 1, caseNo: 3, answers: { seqNo: answer1.seqNo }, picks: {} },
+    });
+    expect(ok.json()).toMatchObject({ allRight: true });
+    const poolAfter = await app.inject({ method: "GET", url: "/api/training/reinforce", headers });
+    const fixedItem = (poolAfter.json() as { items: Array<Record<string, any>> }).items.find(
+      (entry) => entry.moduleKey === "pay" && entry.projectId === 6 && entry.nodeIndex === 1,
+    );
+    expect(fixedItem).toMatchObject({ status: "fixed", practiceCount: 2 });
+
+    const formal = trainingRepo.project(student.user.id, "pay", 6, 3)!;
+    expect(formal.nodes[1].scoreHistory).toHaveLength(1);
+    expect(formal.nodes[1].score).toBeLessThan(100);
+  });
+});
+
+function fieldValueWrong(type: string | undefined, right: string): string {
+  if (type === "amtCells") return right === "0000000001" ? "0000000002" : "0000000001";
+  if (type === "num") return right === "987654321" ? "123456789" : "987654321";
+  return "__错填__";
+}
