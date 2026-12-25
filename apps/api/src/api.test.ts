@@ -26,7 +26,16 @@ import { createApp } from "./app";
 import { IdentityRepository } from "./infrastructure/repositories/identity-repository";
 import { JsonStore } from "./infrastructure/store/json-store";
 import { SessionStore } from "./modules/auth/sessions";
-import { answerKeyOf, listProjects, quizAnswerKeyOf, authAccountsOf, publicSpec } from "./modules/training/engine";
+import {
+  answerKeyOf,
+  listProjects,
+  quizAnswerKeyOf,
+  authAccountsOf,
+  publicSpec,
+  caseCardsOf,
+  evaluateNode,
+  initialRuntime,
+} from "./modules/training/engine";
 import { TrainingRepository } from "./modules/training/repository";
 import { evidenceBySkill } from "./modules/training/classroom-routes";
 import { SIM_DAY_START } from "./modules/training/simulation-routes";
@@ -3338,6 +3347,71 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     expect((await specOf(headers, "counter", 2, 0)).nodeState.tries).toBe(1);
   });
 
+  it("凭证流程三种凭证逐种下发领用，调出号段顺延且接收柜员不与授权柜员重复", () => {
+    for (const caseNo of [1, 2, 3] as const) {
+      const issue = publicSpec("counter", 2, 1, caseNo);
+      expect(issue?.fields.map((field) => field.key)).toEqual([
+        "receiver", "voucherType", "startNo", "endNo",
+        "vt2", "startNo2", "endNo2", "vt3", "startNo3", "endNo3",
+        "authUser", "authPwd",
+      ]);
+      expect(answerKeyOf("counter", 2, 1, caseNo)).toMatchObject({
+        voucherType: "903 金卡(磁条彩卡)", startNo: "00000001", endNo: "00000020",
+        vt2: "604 现金支票", startNo2: "00010001", endNo2: "00010020",
+        vt3: "605 人民币转账支票", startNo3: "00020001", endNo3: "00020020",
+      });
+      const use = publicSpec("counter", 2, 2, caseNo);
+      expect(use?.fields.map((field) => field.key)).toEqual([
+        "voucherType", "startNo", "endNo", "teller",
+        "vt2", "startNo2", "endNo2", "vt3", "startNo3", "endNo3",
+      ]);
+      expect(answerKeyOf("counter", 2, 2, caseNo)).toMatchObject({
+        voucherType: "903 金卡(磁条彩卡)", startNo: "00000001", endNo: "00000020",
+        vt2: "604 现金支票", startNo2: "00010001", endNo2: "00010020",
+        vt3: "605 人民币转账支票", startNo3: "00020001", endNo3: "00020020",
+        teller: "000000006",
+      });
+      expect(answerKeyOf("counter", 2, 3, caseNo)).toMatchObject({
+        voucherType: "903 金卡(磁条彩卡)", moveStart: "00000006", moveCount: "5", moveEnd: "00000010", receiver: "000000007",
+      });
+      // 调出接收柜员不再与授权柜员号（000000008）重复；调出从自用号段之后顺延。
+      expect(answerKeyOf("counter", 2, 3, caseNo).receiver).not.toBe(authAccountsOf("counter").supervisor.no);
+
+      // 资料卡「本笔业务要素」三种凭证各有起止号码。
+      const rt = initialRuntime("counter", 2, caseNo);
+      const cards = caseCardsOf("counter", 2, rt, caseNo);
+      const biz = cards.find((group) => group.source === "本笔业务要素");
+      const bizMap = Object.fromEntries((biz?.items ?? []).map((item) => [item.label, item.value]));
+      expect(bizMap).toMatchObject({
+        "903 金卡起始号码": "00000001",
+        "903 金卡终止号码": "00000020",
+        "604 现金支票起始号码": "00010001",
+        "604 现金支票终止号码": "00010020",
+        "605 人民币转账支票起始号码": "00020001",
+        "605 人民币转账支票终止号码": "00020020",
+        调出起始号码: "00000006",
+        调出终止号码: "00000010",
+        调出接收柜员: "000000007",
+      });
+      // 「凭证 · 柜员与授权」列出三种凭证的库存号段：903 金卡、604 现金支票、605 人民币转账支票各 100 个号。
+      const teller = cards.find((group) => group.source === "凭证 · 柜员与授权");
+      expect(teller?.items.find((item) => item.label === "凭证号段")?.value).toBe(
+        [
+          "903 金卡(磁条彩卡)：00000001 – 00000100",
+          "604 现金支票：00010001 – 00010100",
+          "605 人民币转账支票：00020001 – 00020100",
+        ].join("\n"),
+      );
+
+      // 三套案例的标准答案在本节点应全部判对。
+      const form = answerKeyOf("counter", 2, 1, caseNo, rt);
+      const evaluation = evaluateNode({
+        moduleKey: "counter", projectId: 2, nodeIndex: 1, caseNo, form, attempts: {}, hints: {}, rt,
+      });
+      expect(evaluation?.fields.every((field) => field.ok)).toBe(true);
+    }
+  });
+
   it("已办结节点不可重做随堂检验，重交也不能提分", async () => {
     const student = await login("student");
     const headers = authorization(student.token);
@@ -5335,6 +5409,73 @@ describe("整实训刷分与错题强化回归", () => {
     const formal = trainingRepo.project(student.user.id, "pay", 6, 3)!;
     expect(formal.nodes[1].scoreHistory).toHaveLength(1);
     expect(formal.nodes[1].score).toBeLessThan(100);
+  });
+});
+
+describe("客户号查询（柜面「个人客户号与账号查询」节点）", () => {
+  it("按客户号返回客户信息；未生成客户号、客户号不匹配或非查询节点均查无结果", async () => {
+    const student = await login("student");
+    const headers = authorization(student.token);
+    const query = (customerNo: string, nodeIndex = 3, caseNo = 1) =>
+      app.inject({
+        method: "POST",
+        url: "/api/training/customer-query",
+        headers,
+        payload: { module: "counter", projectId: 1, nodeIndex, caseNo, customerNo },
+      });
+
+    // 前置建档节点尚未办结：运行态还没有生成客户号，查询查无结果。
+    const before = await query("2002345695");
+    expect(before.statusCode).toBe(200);
+    expect(before.json()).toMatchObject({ found: false });
+
+    // 完成前三个节点（签到与授权 → 个人客户信息建立 → 单位客户信息建立），由引擎生成客户号。
+    for (const nodeIndex of [0, 1, 2]) {
+      await pickRoleForNode(headers, "counter", 1, nodeIndex, 1);
+      const step = await completeNode(headers, "counter", 1, nodeIndex, 1);
+      expect(step.submit.statusCode, `node${nodeIndex}: ${step.submit.body}`).toBe(200);
+    }
+    const specResponse = await app.inject({
+      method: "GET",
+      url: "/api/training/projects/1/spec?module=counter&node=3&case=1",
+      headers,
+    });
+    const spec = specResponse.json() as TrainingProjectSpec;
+    const customerNo =
+      spec.materials
+        .filter((group) => group.source.includes("本笔记账数据"))
+        .flatMap((group) => group.items)
+        .find((item) => item.label === "客户号")?.value ?? "";
+    expect(customerNo).toBe("2002345695");
+
+    // 查询命中：返回客户号、客户名、证件类型、证件号码、创建时间。
+    const hit = await query(customerNo);
+    expect(hit.statusCode).toBe(200);
+    expect(hit.json()).toMatchObject({
+      found: true,
+      customer: {
+        customerNo,
+        name: "孙华",
+        idType: "身份证",
+        idNo: "44030419920315622X",
+        createdAt: "2026-11-26",
+      },
+    });
+
+    // 客户号不匹配：查无结果并给出提示文案。
+    const miss = await query("9999999999");
+    expect(miss.statusCode).toBe(200);
+    expect(miss.json()).toMatchObject({ found: false });
+    expect(String((miss.json() as { message?: string }).message ?? "")).not.toBe("");
+
+    // 非查询节点不开放客户号查询。
+    const otherNode = await query(customerNo, 1);
+    expect(otherNode.statusCode).toBe(200);
+    expect(otherNode.json()).toMatchObject({ found: false });
+
+    // 空客户号属于非法参数。
+    const empty = await query("   ");
+    expect(empty.statusCode).toBe(400);
   });
 });
 

@@ -3,11 +3,13 @@ import {
   submitTrainingNodeSchema,
   teacherTrainingSettingsSchema,
   trainingAuthorizeSchema,
+  trainingCustomerQuerySchema,
   trainingHandoffSchema,
   trainingHintSchema,
   trainingRestartProjectSchema,
   trainingReuseSchema,
   trainingRoleSwitchSchema,
+  type TrainingCustomerQueryInput,
   type TrainingHintInput,
 } from "@smartbank/contracts";
 import {
@@ -56,6 +58,7 @@ import {
   answerKeyOf,
   authAccountsOf,
   caseCardsOf,
+  customerQueryOf,
   evaluateNode,
   evaluateQuiz,
   findProject,
@@ -2335,6 +2338,32 @@ export async function trainingRoutes(
       });
     });
     return { hints };
+  });
+
+  /**
+   * 客户号查询：柜面「个人客户号与账号查询」节点按客户号查询客户信息（只读，不写库、不扣分）。
+   * 以当前案例运行态里的客户号（前置建档节点生成）为唯一索引；未生成或不匹配返回 found=false。
+   */
+  app.post("/api/training/customer-query", async (request, reply) => {
+    const parsed = trainingCustomerQuerySchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "查询参数无效" });
+    const input = parsed.data as TrainingCustomerQueryInput;
+    const project = findProject(input.module, input.projectId);
+    if (!project) return reply.code(404).send({ message: "实训项目不存在" });
+    if (input.nodeIndex >= project.nodes.length) return reply.code(400).send({ message: "节点序号超出范围" });
+
+    const access = resolveAccess(repository, identity, request.user, input.module, input.projectId);
+    if (!guardAccess(reply, access)) return;
+    // 与 spec 同口径：未开放套次回落到教学案例，不因查询报错。
+    const { caseNo } = readCaseOf(access, input.caseNo ?? access.caseNo);
+    const userKey = userKeyOf(request);
+    const record = readProject(repository, userKey, input.module, input.projectId, caseNo);
+    const rt = (record?.rt ?? initialRuntime(input.module, input.projectId, caseNo)) as Record<string, unknown>;
+    const customer = customerQueryOf(input.module, input.projectId, input.nodeIndex, caseNo, input.customerNo, rt);
+    if (!customer) {
+      return reply.send({ found: false, message: "未查询到该客户号对应的客户信息，请核对客户号后重试。" });
+    }
+    return reply.send({ found: true, customer });
   });
 
   app.get("/api/training/roles", async (request) => {

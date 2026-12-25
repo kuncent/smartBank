@@ -130,7 +130,7 @@ export async function createApp(dependencies: AppDependencies = {}): Promise<Fas
   await messageRoutes(app, training, identity);
 
   // 生产部署时由同一个 Node 进程托管前端静态文件；本地开发仍走 Vite。
-  const webDist = process.env.WEB_DIST ?? resolve(process.cwd(), "public");
+  const webDist = resolve(process.env.WEB_DIST ?? resolve(process.cwd(), "public"));
   if (existsSync(webDist)) {
     // 带哈希的构建产物永久缓存；index.html（含 SPA 回退）每次回源校验；其余根目录文件缓存 1 小时。
     const assetsPrefix = `${webDist.replace(/\\/g, "/").replace(/\/+$/, "")}/assets/`.toLowerCase();

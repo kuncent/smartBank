@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import type {
+  TrainingCustomerQueryResult,
   TrainingFieldSpec,
   TrainingMaterialGroup,
   TrainingModuleKey,
@@ -52,6 +53,8 @@ export interface LegacyProject {
   story?: string | Record<string, unknown>;
   nodes: Array<[string, string]>;
   case?: Record<string, unknown>;
+  /** 项目级凭证库存号段（如凭证流程三种凭证各 100 个号）；给出时「凭证号段」按此逐种展示。 */
+  stockRanges?: Array<{ name: string; start: string; end: string; count?: number }>;
   quiz?: Record<string, LegacyQuizQuestion[]>;
 }
 
@@ -874,6 +877,47 @@ export function publicSpec(
   };
 }
 
+/**
+ * 客户号查询（柜面「个人客户号与账号查询」节点）：以客户号为唯一索引，返回该客户的档案摘要。
+ * 客户号须与当前案例已生成的客户号一致（由前置「建立客户信息」节点生成，存于运行态 rt.customerNo）；
+ * 未生成客户号或客户号不匹配时返回 null，由调用方提示「未查询到」。
+ */
+export function customerQueryOf(
+  moduleKey: TrainingModuleKey,
+  projectId: number,
+  nodeIndex: number,
+  caseNo: number,
+  customerNo: string,
+  rt: Record<string, unknown>,
+): TrainingCustomerQueryResult | null {
+  const input = String(customerNo ?? "").trim();
+  if (!input) return null;
+  const baseProject = findProject(moduleKey, projectId);
+  if (!baseProject) return null;
+  const spec = effectiveSpecAt(moduleKey, projectId, nodeIndex, caseNo);
+  // 只有查询类节点提供客户号查询，其他节点不开放。
+  if (!spec || spec.type !== "query") return null;
+  const project = projectForCase(moduleKey, baseProject, caseNo);
+  const caseData = asRecord(project.case) ?? {};
+  const cust = asRecord(caseData.cust) ?? {};
+  const runRt = withExcelRuntime(moduleKey, projectId, caseNo, rt);
+  const expectedNo = String(runRt.customerNo ?? "").trim();
+  if (!expectedNo || input !== expectedNo) return null;
+  const name = String(cust.cn ?? "").trim();
+  if (!name) return null;
+  // 证件类型去掉前置代码（如「11 身份证」→「身份证」），与查询结果表格口径一致。
+  const rawIdType = String(cust.idType ?? "").trim();
+  const idType = rawIdType.replace(/^\d+\s+/, "").trim() || rawIdType;
+  return {
+    customerNo: input,
+    name,
+    idType,
+    idNo: String(cust.idNo ?? "").trim(),
+    // 案例未单独给出建档日期，创建时间取业务基准日（与各单据「办理日期」同源）。
+    createdAt: loadContext(moduleKey).bizDay ?? "",
+  };
+}
+
 /** 项目各节点的办理岗位，与 publicSpec 同源；用于判定流程中的跨岗位接力点。 */
 export function nodeRolesOf(moduleKey: TrainingModuleKey, projectId: number, caseNo = 1): string[] {
   const baseProject = findProject(moduleKey, projectId);
@@ -1149,6 +1193,7 @@ function cardItemsOf(
   section: Record<string, unknown>,
   order?: readonly string[],
   appendRest = true,
+  labelOverrides?: Record<string, string>,
 ): TrainingMaterialGroup["items"] {
   const keys: string[] = [];
   if (order) {
@@ -1170,7 +1215,10 @@ function cardItemsOf(
     if (raw == null || typeof raw === "object") continue;
     const value = String(raw).trim();
     if (!value) continue;
-    const item: TrainingMaterialGroup["items"][number] = { label: labelOf(context, moduleKey, key), value };
+    const item: TrainingMaterialGroup["items"][number] = {
+      label: labelOverrides?.[key] ?? labelOf(context, moduleKey, key),
+      value,
+    };
     if (value.includes("→")) item.changed = true;
     items.push(item);
   }
@@ -1259,10 +1307,21 @@ export function caseCardsOf(
     const acct = asRecord(caseData.acct) ?? {};
     const biz = asRecord(caseData.biz) ?? {};
     if (Object.keys(acct).some((key) => !TELLER_KEYS.has(key))) addCard("账户与产品要素", cardItemsOf(context, moduleKey, acct));
-    if (Object.keys(biz).length) addCard("本笔业务要素", cardItemsOf(context, moduleKey, biz));
+    if (Object.keys(biz).length) {
+      // 凭证流程（项目二）：903 金卡沿用原 startNo/endNo 键，资料卡补上凭证名称，与 604/605 的号段区分开。
+      const bizLabels = projectId === 2 ? { startNo: "903 金卡起始号码", endNo: "903 金卡终止号码" } : undefined;
+      addCard("本笔业务要素", cardItemsOf(context, moduleKey, biz, undefined, true, bizLabels));
+    }
     // 凭证 · 柜员与授权：四行固定信息，凭证类要素存在时追加「凭证号段」一行。
     const tellerRows = tellerAuthItems(context);
-    if ([...Object.keys(acct), ...Object.keys(biz)].some((key) => /voucherType|chequeType/.test(key))) {
+    // 凭证流程（项目二）：申请、下发的 903 / 604 / 605 三种凭证各有 100 个号的库存号段，同一行内逐种列出。
+    const stockRanges = rawProjectOf(moduleKey, projectId)?.stockRanges ?? [];
+    if (stockRanges.length) {
+      tellerRows.push({
+        label: "凭证号段",
+        value: stockRanges.map((range) => `${range.name}：${range.start} – ${range.end}`).join("\n"),
+      });
+    } else if ([...Object.keys(acct), ...Object.keys(biz)].some((key) => /voucherType|chequeType/.test(key))) {
       const stock =
         stockOfValue(context, context.pick(caseData, runRt, "acct.voucherType")) ??
         stockOfValue(context, context.pick(caseData, runRt, "acct.chequeType")) ??

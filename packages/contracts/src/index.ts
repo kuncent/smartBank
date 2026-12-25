@@ -108,6 +108,15 @@ export const trainingHintSchema = z.object({
   fieldKey: z.string().min(1).max(60),
 });
 
+/** 客户号查询：柜面查询节点按客户号查询客户信息（客户号、客户名、证件类型、证件号码、创建时间）。 */
+export const trainingCustomerQuerySchema = z.object({
+  module: trainingModuleKeySchema,
+  projectId: z.number().int().min(1),
+  nodeIndex: z.number().int().min(0),
+  caseNo: trainingCaseNoSchema,
+  customerNo: z.string().trim().min(1).max(40),
+});
+
 /** 岗位接力：申请接手 / 确认接手 / 退回。 */
 export const trainingHandoffSchema = z.object({
   module: trainingModuleKeySchema,
@@ -273,6 +282,7 @@ export type CreateTeachingTaskInput = z.infer<typeof createTeachingTaskSchema>;
 export type CreateTeachingNoteInput = z.infer<typeof createTeachingNoteSchema>;
 export type SubmitTrainingNodeInput = z.infer<typeof submitTrainingNodeSchema>;
 export type TrainingHintInput = z.infer<typeof trainingHintSchema>;
+export type TrainingCustomerQueryInput = z.infer<typeof trainingCustomerQuerySchema>;
 export type TrainingHandoffInput = z.infer<typeof trainingHandoffSchema>;
 export type TrainingRoleSwitchInput = z.infer<typeof trainingRoleSwitchSchema>;
 export type TrainingReuseInput = z.infer<typeof trainingReuseSchema>;

@@ -16,13 +16,15 @@ import {
   TrendingUp,
   XCircle,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { clsx } from "clsx";
 import type {
   TrainingAuthRequirement,
   TrainingAuthState,
   TrainingCaseNo,
+  TrainingCustomerQueryResponse,
+  TrainingCustomerQueryResult,
   TrainingFieldSpec,
   TrainingHandoff,
   TrainingModuleKey,
@@ -54,6 +56,17 @@ const moduleNames: Record<TrainingModuleKey, string> = {
 };
 
 const cellLabels = ["千万", "百万", "十万", "万", "千", "百", "十", "元", "角", "分"];
+
+/**
+ * 凭证流程「库管员凭证下发 / 柜员凭证领用」节点：同批申请的 604 现金支票、605 人民币转账支票
+ * 各自成组（凭证类型 / 起始号码 / 终止号码），组头带【下发】/【领用】确认按钮。
+ */
+const VOUCHER_ACTION_GROUPS = [
+  { id: "2", title: "凭证 ②", keys: ["vt2", "startNo2", "endNo2"] },
+  { id: "3", title: "凭证 ③", keys: ["vt3", "startNo3", "endNo3"] },
+] as const;
+type VoucherActionGroup = (typeof VOUCHER_ACTION_GROUPS)[number];
+type VoucherActionGroupId = VoucherActionGroup["id"];
 
 const caseTabs: Array<{ no: TrainingCaseNo; label: string; hint: string }> = [
   { no: 1, label: "教学案例", hint: "教材原案例 · 作答可用提示" },
@@ -100,6 +113,17 @@ function fnv1a(text: string): number {
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
+}
+
+/** 授权时间统一精确到秒：YYYY-MM-DD HH:mm:ss（本地时区），空值或非法时间返回空串。 */
+function formatAuthTime(value: string | number | undefined): string {
+  if (value === undefined || value === null || value === "") return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}:${pad(date.getSeconds())}`;
 }
 
 const scoreModeLabels: Record<string, string> = { first: "首次成绩", average: "平均成绩", best: "最高成绩" };
@@ -1037,6 +1061,9 @@ const FieldRow = memo(function FieldRow({
   fieldRefs,
   onChange,
   onAskCoach,
+  onQuery,
+  querying,
+  full,
 }: {
   field: TrainingFieldSpec;
   value: string;
@@ -1048,6 +1075,11 @@ const FieldRow = memo(function FieldRow({
   fieldRefs: { current: Map<string, HTMLDivElement> };
   onChange: (key: string, value: string) => void;
   onAskCoach: (field: TrainingFieldSpec) => void;
+  /** 客户号查询节点：在客户号栏位右侧提供「查询」按钮，按输入的客户号查询客户信息。 */
+  onQuery?: () => void;
+  querying?: boolean;
+  /** 凭证分组的末行（终止号码）横跨整行，与上方两栏连成一组。 */
+  full?: boolean;
 }) {
   const cells = field.type === "amtCells";
   const required = isRequiredField(field);
@@ -1071,7 +1103,7 @@ const FieldRow = memo(function FieldRow({
       data-field-key={field.key}
       className={clsx(
         "cp-frow",
-        cells && "is-full",
+        (cells || full) && "is-full",
         record?.ok && "is-ok",
         rejected && "is-rejected",
         pending && "is-pending",
@@ -1096,6 +1128,17 @@ const FieldRow = memo(function FieldRow({
           describedBy={rejected ? `cp-reason-${field.key.replace(/[^\w-]/g, "_")}` : undefined}
           onChange={(next) => onChange(field.key, next)}
         />
+        {onQuery ? (
+          <button
+            type="button"
+            className="cp-querybtn"
+            onClick={onQuery}
+            disabled={Boolean(querying)}
+            title="按客户号查询客户信息（不扣分）"
+          >
+            {querying ? "查询中…" : "查询"}
+          </button>
+        ) : null}
         <span className="cp-fieldtools">
           {record?.ok ? <CheckCircle2 size={14} className="cp-ok" aria-hidden="true" /> : null}
           {rejected ? <XCircle size={14} className="cp-no" aria-hidden="true" /> : null}
@@ -1124,6 +1167,57 @@ const FieldRow = memo(function FieldRow({
           </p>
         </div>
       ) : null}
+    </div>
+  );
+});
+
+/** 客户号查询结果的界面状态：idle 未查询 / loading 查询中 / found 查到 / notfound 查无此人 / error 输入或网络问题。 */
+type CustomerQueryState = {
+  status: "idle" | "loading" | "found" | "notfound" | "error";
+  customer?: TrainingCustomerQueryResult;
+  message?: string;
+};
+
+/**
+ * 客户号查询结果表：单据「说明」下方的查询返回数据，五列固定为
+ * 客户号、客户名、证件类型、证件号码、创建时间（只读展示，不参与判分）。
+ */
+const CustomerQueryResultPanel = memo(function CustomerQueryResultPanel({ state }: { state: CustomerQueryState }) {
+  const found = state.status === "found" && Boolean(state.customer);
+  return (
+    <div className="cp-queryresult" role="region" aria-label="客户信息查询结果" aria-live="polite">
+      <div className="cp-queryresult-hd">
+        <b>客户信息查询结果</b>
+        <span>{found ? `客户号：${state.customer?.customerNo}` : "按客户号查询"}</span>
+      </div>
+      {found && state.customer ? (
+        <table className="cp-querytable">
+          <thead>
+            <tr>
+              <th>客户号</th>
+              <th>客户名</th>
+              <th>证件类型</th>
+              <th>证件号码</th>
+              <th>创建时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>{state.customer.customerNo}</td>
+              <td>{state.customer.name}</td>
+              <td>{state.customer.idType}</td>
+              <td>{state.customer.idNo}</td>
+              <td>{state.customer.createdAt}</td>
+            </tr>
+          </tbody>
+        </table>
+      ) : state.status === "loading" ? (
+        <p className="cp-queryresult-tip">正在查询客户信息…</p>
+      ) : state.status === "notfound" || state.status === "error" ? (
+        <p className="cp-queryresult-tip is-empty">{state.message || "未查询到该客户号对应的客户信息。"}</p>
+      ) : (
+        <p className="cp-queryresult-tip">输入客户号后点击「查询」，查询返回的客户信息将显示在这里。</p>
+      )}
     </div>
   );
 });
@@ -1490,6 +1584,11 @@ export function TrainingLabPage() {
   const embedded = window.self !== window.top;
 
   const [form, setForm] = useState<Record<string, string>>({});
+  // 客户号查询（柜面查询节点）：只读展示，不参与判分；切换节点/案例时重置。
+  const [customerQuery, setCustomerQuery] = useState<CustomerQueryState>({ status: "idle" });
+  const customerQuerySeq = useRef(0);
+  // 凭证流程 ②③ 凭证的「下发 / 领用」确认：按组记录点击时三栏取值的签名，任一栏改动后自动失效需重新确认。
+  const [voucherActions, setVoucherActions] = useState<Record<string, string>>({});
   const [records, setRecords] = useState<TrainingSubmitResult["records"]>([]);
   const [hints, setHints] = useState<string[]>([]);
   const [quizPicks, setQuizPicks] = useState<Record<string, number>>({});
@@ -1548,7 +1647,13 @@ export function TrainingLabPage() {
     };
   }, []);
 
-  const { data: spec, isLoading, error, isFetching: specFetching } = useQuery({
+  const {
+    data: spec,
+    isLoading,
+    error,
+    // 只认「当前节点数据在挂载后已取到过最新版」：后台轮询（待接力时 5 秒一次）不能让准入弹层反复开关。
+    isFetchedAfterMount: specFetched,
+  } = useQuery({
     queryKey: ["training-spec", moduleKey, projectId, nodeIndex, hasCaseParam ? tabCase : "default"],
     queryFn: () =>
       apiRequest<TrainingProjectSpec>(
@@ -1588,6 +1693,8 @@ export function TrainingLabPage() {
   // 学生端案例当前以服务端返回的套次为准。
   const caseNo: TrainingCaseNo = spec?.caseNo ?? tabCase;
   const examMode = caseNo === 3;
+  // 柜面「个人客户号与账号查询」等查询类节点：客户号栏位带「查询」按钮，单据下方展示查询结果。
+  const isQueryNode = spec?.node.type === "query";
 
   // 课堂冻结：服务端只在提交时 403，这里先关掉办理入口，学生不必白填一场（教师不受冻结限制）。
   // 与外壳、实训中心共用同一份首屏聚合数据，不再单独拉课堂接口。
@@ -1670,6 +1777,10 @@ export function TrainingLabPage() {
   useEffect(() => {
     if (!spec) return;
     setForm(readDraft(spec) ?? spec.form ?? {});
+    // 换节点 / 换案例 / 换套次后旧的查询结果作废，并让仍在途的查询回调失效。
+    customerQuerySeq.current += 1;
+    setCustomerQuery({ status: "idle" });
+    setVoucherActions({});
     setRecords(spec.submittedRecords ?? []);
     setHints(spec.hints ?? []);
     setQuizPicks(spec.quizState.picks ?? {});
@@ -1726,6 +1837,38 @@ export function TrainingLabPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [spec],
   );
+
+  // 客户号查询：按当前表单里的客户号向后端查询客户信息（只读操作，不写库、不扣分）。
+  // 连续点击或切走节点时用递增序号丢弃过期响应，避免旧结果盖掉新状态。
+  const runCustomerQuery = useCallback(() => {
+    const customerNo = String(formRef.current.customerNo ?? "").trim();
+    if (!customerNo) {
+      customerQuerySeq.current += 1;
+      setCustomerQuery({ status: "error", message: "请先输入客户号，再点击「查询」。" });
+      return;
+    }
+    const seq = (customerQuerySeq.current += 1);
+    setCustomerQuery({ status: "loading" });
+    void apiRequest<TrainingCustomerQueryResponse>("/api/training/customer-query", {
+      method: "POST",
+      body: JSON.stringify({ module: moduleKey, projectId, nodeIndex, caseNo, customerNo }),
+    })
+      .then((result) => {
+        if (seq !== customerQuerySeq.current) return;
+        if (result.found && result.customer) {
+          setCustomerQuery({ status: "found", customer: result.customer });
+        } else {
+          setCustomerQuery({
+            status: "notfound",
+            message: result.message || "未查询到该客户号对应的客户信息，请核对客户号后重试。",
+          });
+        }
+      })
+      .catch((error) => {
+        if (seq !== customerQuerySeq.current) return;
+        setCustomerQuery({ status: "error", message: studentErrorText(error) });
+      });
+  }, [moduleKey, projectId, nodeIndex, caseNo]);
 
   /** 驳回明细（提交后的错项反馈）→ 定位到对应字段：滚动到可见位置、聚焦控件并短暂高亮；资料表不参与定位。 */
   const locateField = useCallback((key: string) => {
@@ -1875,10 +2018,7 @@ export function TrainingLabPage() {
       setMessage({
         tone: "ok",
         head: "✓ 已授权",
-        text: `授权柜员 ${payload.tellerNo} 已于 ${new Date(result.auth.state.at ?? Date.now()).toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })} 授权本笔业务${
+        text: `授权柜员 ${payload.tellerNo} 已于 ${formatAuthTime(result.auth.state.at ?? Date.now())} 授权本笔业务${
           result.auth.requirement.amount ? `（金额 ${result.auth.requirement.amount.toLocaleString("zh-CN")} 元）` : ""
         }；改动单据要素后授权自动失效。`,
       });
@@ -1971,7 +2111,10 @@ export function TrainingLabPage() {
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
   const [roleError, setRoleError] = useState("");
   // 已办结的节点只读回看：岗位与当前不符也不必选岗，提交按钮本来就会禁用并提示。
-  const needRolePick = Boolean(spec) && !spec?.readOnly && !frozen && !specFetching && gate !== "locked" && !done && roleMismatch;
+  // 用 specFetched 而不是 !specFetching：待岗位接力时 spec 每 5 秒轮询一次，
+  // 若把后台刷新也算作「没就绪」，弹层会每 5 秒关闭再重开，页面看起来在闪烁。
+  const needRolePick =
+    Boolean(spec) && !spec?.readOnly && !frozen && specFetched && gate !== "locked" && !done && roleMismatch;
   useEffect(() => {
     setRolePickerOpen(needRolePick);
   }, [needRolePick]);
@@ -2138,9 +2281,7 @@ export function TrainingLabPage() {
   // 单据里的授权回显：明文展示授权柜员与授权时间，不展示授权密码。
   // 柜员号优先取服务端授权记录，其次取已存表单里的授权柜员栏（沿用 / 历史办结数据）。
   const authTellerText = (authState.tellerNo || (authFieldKeys.user ? form[authFieldKeys.user] : "") || "").trim();
-  const authTimeText = authState.at
-    ? new Date(authState.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-    : "";
+  const authTimeText = authState.at ? formatAuthTime(authState.at) : "";
 
   const storySections = useMemo(
     () =>
@@ -2466,6 +2607,101 @@ export function TrainingLabPage() {
   const fieldDisabled = done || spec.readOnly || blocked || frozen;
   const showHintButton = !done && !examMode && !spec.readOnly && !blocked && !frozen;
 
+  // 凭证流程（库管员凭证下发 / 柜员凭证领用）：表单含 903 金卡与 ②③ 两种凭证，②③ 各自成组并带【下发】/【领用】确认按钮。
+  const nodeFieldKeys = new Set(spec.node.fields.map((field) => field.key));
+  const voucherFlow = VOUCHER_ACTION_GROUPS.every((group) => group.keys.every((key) => nodeFieldKeys.has(key)));
+  const voucherVerb = spec.node.name.includes("领用") ? "领用" : "下发";
+  const renderFieldRow = (field: TrainingFieldSpec, full = false) => (
+    <FieldRow
+      key={field.key}
+      field={field}
+      value={form[field.key] ?? ""}
+      record={recordMap.get(field.key)}
+      hinted={hints.includes(field.key)}
+      flash={flashField === field.key}
+      disabled={fieldDisabled}
+      showHintButton={showHintButton}
+      fieldRefs={fieldRefs}
+      onChange={setField}
+      onAskCoach={askCoach}
+      onQuery={isQueryNode && field.key === "customerNo" ? runCustomerQuery : undefined}
+      querying={isQueryNode && field.key === "customerNo" && customerQuery.status === "loading"}
+      full={full}
+    />
+  );
+  const renderVoucherGroup = (group: VoucherActionGroup, members: TrainingFieldSpec[]): ReactNode => {
+    const currentSig = members.map((field) => `${field.key}=${form[field.key] ?? ""}`).join("|");
+    const complete = members.every((field) => (form[field.key] ?? "").trim() !== "");
+    const graded = members.map((field) => recordMap.get(field.key));
+    const rejected = graded.some((record) => record && !record.ok);
+    // 已提交且本组三栏全部答对，同样视为已确认；核验未通过时不再显示「已下发」。
+    const gradedOk = done && graded.every((record) => record?.ok === true);
+    const confirmed = !rejected && (voucherActions[group.id] === currentSig || gradedOk);
+    const summary = rejected
+      ? "本行凭证核验未通过，请查看下方错误解析"
+      : confirmed
+        ? `已${voucherVerb}：${members.map((field) => (form[field.key] ?? "").trim() || "—").join(" · ")}`
+        : complete
+          ? `核对无误后点击「${voucherVerb}」确认本行凭证`
+          : "请先填写完整本行凭证类型、起始号码、终止号码";
+    const actionTitle = confirmed
+      ? `本行凭证已${voucherVerb}`
+      : fieldDisabled
+        ? "本节点已提交或当前不可办理"
+        : complete
+          ? `确认本行凭证${voucherVerb}（不单独计分，随本节点提交统一复核）`
+          : `请先填写本行凭证类型、起始号码、终止号码，再点击${voucherVerb}`;
+    return (
+      <div className="cp-vgroup" data-voucher-group={group.id} key={group.id}>
+        <div className="cp-vgroup-hd">
+          <div className="cp-vgroup-title">
+            <b>{group.title}</b>
+            <span className={clsx(confirmed && "is-done", rejected && "is-rejected")}>{summary}</span>
+          </div>
+          <button
+            type="button"
+            className={clsx("cp-querybtn", "cp-voucherbtn", confirmed && "is-done")}
+            disabled={fieldDisabled || !complete || confirmed}
+            title={actionTitle}
+            onClick={() => setVoucherActions((prev) => ({ ...prev, [group.id]: currentSig }))}
+          >
+            {confirmed ? `已${voucherVerb}` : voucherVerb}
+          </button>
+        </div>
+        <div className="cp-vgroup-grid">
+          {members.map((field, index) => renderFieldRow(field, index === members.length - 1))}
+        </div>
+      </div>
+    );
+  };
+  const formFieldNodes: ReactNode[] = (() => {
+    const visible = spec.node.fields
+      .filter((field) => field.key !== authFieldKeys.user && field.key !== authFieldKeys.pwd)
+      .filter((field) => !onlyWrong || failedRecords.some((record) => record.key === field.key));
+    if (!voucherFlow || onlyWrong) return visible.map((field) => renderFieldRow(field));
+    const keyToGroup = new Map<string, VoucherActionGroupId>();
+    for (const group of VOUCHER_ACTION_GROUPS) {
+      for (const key of group.keys) keyToGroup.set(key, group.id);
+    }
+    const consumed = new Set<string>();
+    const nodes: ReactNode[] = [];
+    for (const field of visible) {
+      if (consumed.has(field.key)) continue;
+      const groupId = keyToGroup.get(field.key);
+      if (!groupId) {
+        nodes.push(renderFieldRow(field));
+        continue;
+      }
+      const group = VOUCHER_ACTION_GROUPS.find((item) => item.id === groupId)!;
+      const members = group.keys
+        .map((key) => visible.find((item) => item.key === key))
+        .filter((item): item is TrainingFieldSpec => Boolean(item));
+      members.forEach((item) => consumed.add(item.key));
+      nodes.push(renderVoucherGroup(group, members));
+    }
+    return nodes;
+  })();
+
   return (
     <V9Shell
       sub="实训页面"
@@ -2743,24 +2979,7 @@ export function TrainingLabPage() {
               {onlyWrong && failedRecords.length === 0 ? (
                 <p className="cp-onlywrong-empty">表单栏位全部正确，错项在下方随堂检验中。</p>
               ) : null}
-              {spec.node.fields
-                .filter((field) => field.key !== authFieldKeys.user && field.key !== authFieldKeys.pwd)
-                .filter((field) => !onlyWrong || failedRecords.some((record) => record.key === field.key))
-                .map((field) => (
-                  <FieldRow
-                    key={field.key}
-                    field={field}
-                    value={form[field.key] ?? ""}
-                    record={recordMap.get(field.key)}
-                    hinted={hints.includes(field.key)}
-                    flash={flashField === field.key}
-                    disabled={fieldDisabled}
-                    showHintButton={showHintButton}
-                    fieldRefs={fieldRefs}
-                    onChange={setField}
-                    onAskCoach={askCoach}
-                  />
-                ))}
+              {formFieldNodes}
               {/* 授权回显：有授权流程的单据只明文展示授权柜员与授权时间，不展示授权密码。 */}
               {authRequirement.required && !onlyWrong ? (
                 <div className="cp-authcells">
@@ -2791,6 +3010,9 @@ export function TrainingLabPage() {
                 {spec.node.note}
               </p>
             ) : null}
+
+            {/* 客户号查询结果：查询类节点在说明下方展示查询返回的客户信息表。 */}
+            {isQueryNode ? <CustomerQueryResultPanel state={customerQuery} /> : null}
 
             <VoucherFoot voucherNo={voucherNo} transactionCode={transactionCode} tellerNo={tellerNo} done={done} />
 

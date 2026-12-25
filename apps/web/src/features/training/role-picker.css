@@ -496,12 +496,6 @@
   font-style: normal;
 }
 
-.rp-stage-tags .is-required,
-.rp-tags .is-required {
-  color: #1b1206;
-  background: #e2b866;
-}
-
 .rp-stage-tags .is-current,
 .rp-tags .is-current {
   color: #d7ecff;

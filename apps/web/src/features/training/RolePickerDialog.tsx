@@ -17,7 +17,7 @@ export interface RolePickerProps {
   /** 错误提示（例如服务端校验失败）。 */
   error?: string;
   title?: string;
-  /** 准入模式：选择正确岗位后才能进入，不可关闭；已按本节点要求的岗位预选。 */
+  /** 准入模式：选择正确岗位后才能进入，不可关闭；默认停在当前岗位（上一节点选定的角色），由学生自行选到本节点要求的岗位。 */
   gate?: boolean;
   /** 准入模式下的业务说明：正在办理的项目/节点与对应岗位。 */
   gateNote?: string;
@@ -46,18 +46,24 @@ export function RolePickerDialog({
     if (currentRole && !list.includes(currentRole)) list.push(currentRole);
     return list;
   }, [roles, requiredRole, currentRole]);
-  // 准入模式直接选中本笔业务要求的岗位：角色提示已经给出，不再让学生猜。
-  const initialRole = requiredRole || currentRole || options[0] || "";
-  const [selected, setSelected] = useState(initialRole);
+  // 默认停在当前岗位（上一节点选定的角色），不替学生预选本节点要求的岗位。
+  const defaultRole = currentRole || options[0] || "";
+  const [selected, setSelected] = useState(defaultRole);
   const stageRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // 学生已经点过卡片就不再回写默认值，避免岗位信息晚到时冲掉手动选择。
+  const pickedRef = useRef(false);
 
-  // 打开时定位到默认角色（只在打开或业务要求的岗位到达时定位，避免冲掉学生的选择）。
+  // 打开时定位到当前岗位（只在打开或当前岗位到达时定位，避免冲掉学生的选择）。
   useEffect(() => {
-    if (!open) return;
-    setSelected(requiredRole || currentRole || options[0] || "");
+    if (!open) {
+      pickedRef.current = false;
+      return;
+    }
+    if (pickedRef.current) return;
+    setSelected(defaultRole);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, requiredRole, currentRole]);
+  }, [open, defaultRole]);
 
   // Esc 关闭；打开时锁住底层页面滚动，避免滚轮穿透到蒙层后面的实训页。
   // 准入模式必须选对岗位，Esc 不生效。
@@ -94,7 +100,7 @@ export function RolePickerDialog({
   }, [open, roles.length]);
 
   if (!open) return null;
-  const active = gate ? selected : selected || requiredRole || currentRole || options[0] || "";
+  const active = selected || defaultRole;
   const unchanged = active === currentRole;
   // 准入模式：选错岗位时立即提示并锁住「进入实训」，不让错误角色进页面。
   const wrongGateRole = gate && Boolean(requiredRole) && Boolean(active) && active !== requiredRole;
@@ -204,7 +210,6 @@ export function RolePickerDialog({
                 </div>
               </div>
               <div className="rp-stage-tags">
-                {active === requiredRole ? <em className="is-required">本节点要求</em> : null}
                 {active === currentRole ? <em className="is-current">当前岗位</em> : null}
               </div>
             </div>
@@ -217,7 +222,6 @@ export function RolePickerDialog({
             </div>
             <div className="rp-cards" ref={listRef}>
               {options.map((role) => {
-                const isRequired = role === requiredRole;
                 const isCurrent = role === currentRole;
                 const profile = roleProfile(role);
                 return (
@@ -226,14 +230,16 @@ export function RolePickerDialog({
                     className={`rp-card ${role === active ? "is-active" : ""}`}
                     // 选中态不能只靠颜色：读屏要能听出当前选的是哪个角色。
                     aria-pressed={role === active}
-                    onClick={() => setSelected(role)}
+                    onClick={() => {
+                      pickedRef.current = true;
+                      setSelected(role);
+                    }}
                   >
                     <img className="rp-avatar" src={profile.portrait} alt="" loading="lazy" />
                     <div className="rp-card-main">
                       <div className="rp-card-top">
                         <strong>{role}</strong>
                         <span className="rp-tags">
-                          {isRequired ? <em className="is-required">本节点要求</em> : null}
                           {isCurrent ? <em className="is-current">当前</em> : null}
                         </span>
                       </div>

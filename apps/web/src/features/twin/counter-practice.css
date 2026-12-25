@@ -1188,8 +1188,220 @@
   font-weight: 700;
 }
 
+/* 客户号查询：客户号栏位右侧的「查询」按钮（查询类节点专用）。 */
+.cp-querybtn {
+  flex: none;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--brand);
+  border-radius: 6px;
+  background: var(--brand);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    opacity 0.2s;
+}
+
+.cp-querybtn:hover:not(:disabled) {
+  background: #1a5f9c;
+  border-color: #1a5f9c;
+}
+
+.cp-querybtn:focus-visible {
+  outline: 3px solid rgba(79, 163, 224, 0.45);
+  outline-offset: 2px;
+}
+
+.cp-querybtn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* 凭证流程 ②③ 凭证的【下发】/【领用】按钮：填写完整后可用，确认后转为已办状态；改值后恢复可点。 */
+.cp-voucherbtn:disabled {
+  cursor: not-allowed;
+}
+
+.cp-voucherbtn.is-done,
+.cp-voucherbtn.is-done:disabled {
+  border-color: #9fd9bd;
+  background: #eefaf3;
+  color: #18794e;
+  opacity: 1;
+  cursor: default;
+}
+
+/* 客户号查询结果：单据「说明」下方返回的客户信息表（客户号 / 客户名 / 证件类型 / 证件号码 / 创建时间）。 */
+.cp-queryresult {
+  margin-top: 10px;
+  border: 1px solid var(--cp-form-line);
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.cp-queryresult-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--cp-form-line);
+  background: var(--cp-form-meta);
+  color: var(--v9-ink-2);
+  font-size: 12.5px;
+}
+
+.cp-queryresult-hd b {
+  font-weight: 700;
+}
+
+.cp-queryresult-hd span {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-queryresult-tip {
+  margin: 0;
+  padding: 10px 12px;
+  background: #fbfdff;
+  color: var(--v9-ink-3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.cp-queryresult-tip.is-empty {
+  color: #a15c00;
+}
+
+.cp-querytable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12.5px;
+}
+
+.cp-querytable th,
+.cp-querytable td {
+  padding: 7px 8px;
+  border-right: 1px solid var(--cp-form-line);
+  border-bottom: 1px solid var(--cp-form-line);
+  text-align: center;
+  word-break: break-all;
+}
+
+.cp-querytable th:last-child,
+.cp-querytable td:last-child {
+  border-right: 0;
+}
+
+.cp-querytable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cp-querytable th {
+  background: #eaf1fb;
+  color: var(--v9-ink-2);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.cp-querytable td {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 五列定宽：客户号、证件号码位数多，给更宽的空间；窄屏时自动压缩并允许换行。 */
+.cp-querytable th:nth-child(1) {
+  width: 18%;
+}
+
+.cp-querytable th:nth-child(2) {
+  width: 15%;
+}
+
+.cp-querytable th:nth-child(3) {
+  width: 15%;
+}
+
+.cp-querytable th:nth-child(4) {
+  width: 30%;
+}
+
+.cp-querytable th:nth-child(5) {
+  width: 22%;
+}
+
 .cp-frow.is-full {
   grid-column: 1 / -1;
+}
+
+/* 凭证流程多凭证分组：②③ 两种凭证各自成组（凭证类型 / 起始号码 / 终止号码），组头带确认按钮。 */
+.cp-vgroup {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  background: var(--cp-form-line);
+}
+
+.cp-vgroup-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--cp-form-meta);
+}
+
+.cp-vgroup-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.cp-vgroup-title b {
+  color: var(--v9-ink-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cp-vgroup-title span {
+  color: var(--v9-ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cp-vgroup-title span.is-done {
+  color: var(--success-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-vgroup-title span.is-rejected {
+  color: #b42318;
+  font-weight: 600;
+}
+
+.cp-vgroup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--cp-form-line);
 }
 
 /* 授权回显两格：始终独占一行放在字段区末尾，横向仍按两列对齐其他字段格。 */
@@ -3169,6 +3381,10 @@
   }
 
   .cp-formgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cp-vgroup-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

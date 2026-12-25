@@ -101,6 +101,22 @@ export interface TrainingNodeSpec {
   skills?: string[];
 }
 
+/** 客户号查询结果：柜面查询节点按客户号返回的客户信息（客户号、客户名、证件类型、证件号码、创建时间）。 */
+export interface TrainingCustomerQueryResult {
+  customerNo: string;
+  name: string;
+  idType: string;
+  idNo: string;
+  createdAt: string;
+}
+
+/** 客户号查询接口响应：found=false 表示该客户号未查到对应客户。 */
+export interface TrainingCustomerQueryResponse {
+  found: boolean;
+  customer?: TrainingCustomerQueryResult;
+  message?: string;
+}
+
 export interface TrainingMaterialItem {
   label: string;
   value: string;

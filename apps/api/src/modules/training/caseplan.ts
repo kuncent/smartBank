@@ -42,6 +42,7 @@ const CP_SKIP = ["currency", "cashFlag", "acctType", "acctNature", "voucherType"
   "propertyArea", "exchArea", "issue", "note",
   // 重空凭证号、支票号与初始账号必须落在案例库存号段内，不能随机拆数字；各套沿用同一号段，保证起止连续、不越界。
   "voucherNo", "startNo", "endNo", "moveStart", "moveEnd", "returnStart", "returnEnd", "backStart", "backEnd",
+  "startNo2", "endNo2", "startNo3", "endNo3", "voucherType2", "voucherType3",
   "chequeNo", "cashChequeNo", "transferChequeNo", "wdChequeNo", "termChequeNo", "account"];
 
 const CP_IDW = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
