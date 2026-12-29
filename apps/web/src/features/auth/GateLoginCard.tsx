@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, KeyRound, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { clearSessionExpired, readSessionExpired } from "../../lib/api";
@@ -8,7 +8,7 @@ import "./login-gate.css";
 type Mode = "password" | "token";
 
 export function GateLoginCard({ departing }: { departing: boolean }) {
-  const { login, loading, user } = useAuth();
+  const { login, loading } = useAuth();
   const [mode, setMode] = useState<Mode>("password");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -17,33 +17,23 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
   // 会话失效被踢回登录页时给出原因，避免「莫名被退出」；显示过一次就清掉标记。
   const [notice, setNotice] = useState(() => (readSessionExpired() ? "登录已过期，请重新登录。" : ""));
   const [submitting, setSubmitting] = useState(false);
-  const autoLoginTried = useRef(false);
 
   useEffect(() => {
     clearSessionExpired();
   }, []);
 
-  // 外部平台可能直接带 ?token= / #token= 进入：不再要求手动登录，核验后直接进网点。
+  // 外部平台可能直接带 ?token= / #token= 进入：把 Token 回填到「智云 Token」输入框并切到 Token 登录方式，
+  // 由用户确认后点击「进入网点大厅」发起核验，不自动提交。
   // Token 一读完就从地址栏抹掉，避免留在历史记录或 Referer 中。
   useEffect(() => {
     const urlToken = readLoginToken(window.location.search, window.location.hash);
     if (!urlToken) return;
-    if (user || autoLoginTried.current) {
-      stripLoginTokenFromLocation();
-      return;
-    }
-    autoLoginTried.current = true;
     stripLoginTokenFromLocation();
     setMode("token");
     setToken(urlToken);
-    setSubmitting(true);
     setError("");
-    void login({ token: urlToken })
-      .catch((err) => {
-        setSubmitting(false);
-        setError(err instanceof Error ? err.message : "智云 Token 核验失败，请稍后重试");
-      });
-  }, [login, user]);
+    setNotice("");
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

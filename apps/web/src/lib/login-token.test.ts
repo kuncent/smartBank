@@ -14,6 +14,12 @@ describe("URL 智云 Token", () => {
     expect(readLoginToken("?node=1", "#TOKEN=abc")).toBe("abc");
   });
 
+  it("兼容 hash 路由查询串中的 Token", () => {
+    expect(readLoginToken("", "#/login?token=abc&x=1")).toBe("abc");
+    expect(readLoginToken("", "#/login/?TOKEN=abc")).toBe("abc");
+    expect(readLoginToken("?node=1", "#/login?accessToken=abc")).toBe("abc");
+  });
+
   it("没有 Token 时返回空串", () => {
     expect(readLoginToken("?node=1", "#/training")).toBe("");
   });
@@ -26,6 +32,17 @@ describe("URL 智云 Token", () => {
     });
     stripLoginTokenFromLocation();
     expect(replaceState).toHaveBeenCalledWith(null, "", "/login?node=1");
+    vi.unstubAllGlobals();
+  });
+
+  it("清理 hash 路由查询串中的 Token 并保留路径与其他参数", () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal("window", {
+      location: { href: "http://localhost/#/login?token=abc&x=1", pathname: "/", search: "", hash: "#/login?token=abc&x=1" },
+      history: { state: null, replaceState },
+    });
+    stripLoginTokenFromLocation();
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/#/login?x=1");
     vi.unstubAllGlobals();
   });
 });
