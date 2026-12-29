@@ -257,7 +257,8 @@ export function createTrainingSettings(): TrainingSettings {
   return {
     modules: { counter: module(), pay: module(), credit: module(), itl: module() },
     moduleWeights: { counter: 25, pay: 25, credit: 25, itl: 25 },
-    scoreWeights: { teaching: 70, simulation: 30 },
+    // 默认 3D 仿真成绩占比 0%（总评按业务实训成绩计），教师可在实训计划中显式配置非零占比。
+    scoreWeights: { teaching: 100, simulation: 0 },
     effectiveScoreMode: "first",
     handoffMode: "switch",
     allowMaterialCopy: true,

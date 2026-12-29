@@ -213,7 +213,7 @@ export const trainingSettingsSchema = z
         teaching: z.number().min(0).max(100),
         simulation: z.number().min(0).max(100),
       })
-      .default({ teaching: 70, simulation: 30 }),
+      .default({ teaching: 100, simulation: 0 }),
   })
   .superRefine((value, ctx) => {
     const caseTotal = Object.entries(value.modules).map(([key, module]) => ({

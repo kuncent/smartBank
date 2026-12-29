@@ -768,8 +768,8 @@ export function TeacherTrainingPlanPage() {
   const caseOverrideCount = Object.values(activeModuleSetting?.projects ?? {}).filter((item) => item.caseNo !== undefined).length;
   const moduleWeightSum =
     moduleKeys.reduce((sum, key) => sum + (localSettings[selectedClassIds[0]]?.moduleWeights[key] ?? 0), 0) || 0;
-  const teachingWeight = localSettings[selectedClassIds[0]]?.scoreWeights.teaching ?? 70;
-  const simulationWeight = localSettings[selectedClassIds[0]]?.scoreWeights.simulation ?? 30;
+  const teachingWeight = localSettings[selectedClassIds[0]]?.scoreWeights.teaching ?? 100;
+  const simulationWeight = localSettings[selectedClassIds[0]]?.scoreWeights.simulation ?? 0;
   const scoreWeightSum = teachingWeight + simulationWeight;
 
   /**
@@ -1303,6 +1303,9 @@ export function TeacherTrainingPlanPage() {
               {selectedClassIds.length === 0 ? "未选班级" : `合计 ${scoreWeightSum}%`}
             </strong>
           </div>
+          {simulationWeight === 0 ? (
+            <p className="tp-muted">仿真占比 0%（默认）：3D 仿真成绩仅作过程参考，不计入课程总评；需要计入时可调整上方占比。</p>
+          ) : null}
           {teachingWeight === 0 && simulationWeight === 100 ? (
             <p className="tp-mixed-note">仿真占比 100%：未完成考核日结算的学生没有有效分量，实训总评将显示 0 分。</p>
           ) : null}
