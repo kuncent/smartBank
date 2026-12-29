@@ -1056,8 +1056,13 @@ export function TrainingHubPage() {
                 <button
                   key={tab.no}
                   type="button"
-                  className={clsx("hb-case", viewCase === tab.no && "is-active", !open && "is-closed")}
-                  aria-pressed={viewCase === tab.no}
+                  className={clsx(
+                    "hb-case",
+                    `is-case-${tab.no}`,
+                    open && viewCase === tab.no && "is-active",
+                    !open && "is-closed",
+                  )}
+                  aria-pressed={open && viewCase === tab.no}
                   aria-disabled={open ? undefined : true}
                   title={
                     open
@@ -1067,17 +1072,24 @@ export function TrainingHubPage() {
                   onClick={() => selectCase(tab.no)}
                 >
                   <div className="hb-case-hd">
-                    <b>{tab.label.replace("案例", "")}</b>
+                    <b>
+                      {open ? null : <Lock size={11} aria-hidden />}
+                      {tab.label.replace("案例", "")}
+                    </b>
                     <em>
-                      {summary?.weight ?? 0}% · {summary?.scored && done > 0 ? `${summary.score} 分` : "—"}
+                      {open
+                        ? `${summary?.weight ?? 0}% · ${summary?.scored && done > 0 ? `${summary.score} 分` : "—"}`
+                        : "未开放"}
                     </em>
                   </div>
                   <div className="hb-case-ft">
-                    <span>{open ? `已提交 ${nodeRatioText(done, total)}` : "暂未开放"}</span>
+                    <span>{open ? `已提交 ${nodeRatioText(done, total)}` : "待教师开放"}</span>
                   </div>
-                  <span className="hb-case-bar" aria-hidden="true">
-                    <i style={{ width: `${percent}%` }} />
-                  </span>
+                  {open ? (
+                    <span className="hb-case-bar" aria-hidden="true">
+                      <i style={{ width: `${percent}%` }} />
+                    </span>
+                  ) : null}
                 </button>
               );
             })}

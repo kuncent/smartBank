@@ -10,6 +10,7 @@ import {
   Landmark,
   LayoutGrid,
   Lightbulb,
+  Lock,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -471,9 +472,16 @@ const CaseStrip = memo(function CaseStrip({
               key={tab.no}
               type="button"
               role="tab"
-              aria-selected={tabCase === tab.no}
+              data-case={tab.no}
+              aria-selected={!closed && tabCase === tab.no}
               aria-disabled={lockedOut || closed || undefined}
-              className={clsx("cp-case", tabCase === tab.no && "is-active", lockedOut && "is-locked", closed && "is-closed")}
+              className={clsx(
+                "cp-case",
+                `is-case-${tab.no}`,
+                !closed && tabCase === tab.no && "is-active",
+                lockedOut && "is-locked",
+                closed && "is-closed",
+              )}
               title={closed ? caseClosedText(tab.no) : undefined}
               onClick={() => {
                 // 套次切过去会落到该套次的待办节点：岗位不符时由准入闸门统一退回列表选岗，
@@ -487,20 +495,29 @@ const CaseStrip = memo(function CaseStrip({
               }}
             >
               <span className="cp-casehead">
-                <b>{tab.label}</b>
-                <em className="cp-caseweight">{closed ? "暂未开放" : `权重 ${spec.caseWeights?.[tab.no - 1] ?? 0}%`}</em>
+                <b>
+                  {closed ? <Lock size={13} aria-hidden /> : null}
+                  {tab.label}
+                </b>
+                <em className="cp-caseweight">{closed ? "未开放" : `权重 ${spec.caseWeights?.[tab.no - 1] ?? 0}%`}</em>
               </span>
               <span className="cp-caserule">
-                <small>{tab.hint}</small>
+                <small>{closed ? "教师开放后解锁 · 暂不可切换" : tab.hint}</small>
               </span>
               <span className="cp-caseprog">
-                <span>
-                  已办结 {doneNodes}/{total}
-                  {progress && progress.score > 0 ? ` · 得分 ${progress.score}` : ""}
-                </span>
-                <span className="cp-casebar" aria-hidden="true">
-                  <i style={{ width: `${casePercent}%` }} />
-                </span>
+                {closed ? (
+                  <span className="cp-caselock">暂未开放</span>
+                ) : (
+                  <>
+                    <span>
+                      已办结 {doneNodes}/{total}
+                      {progress && progress.score > 0 ? ` · 得分 ${progress.score}` : ""}
+                    </span>
+                    <span className="cp-casebar" aria-hidden="true">
+                      <i style={{ width: `${casePercent}%` }} />
+                    </span>
+                  </>
+                )}
               </span>
             </button>
           );
@@ -1013,17 +1030,24 @@ const VoucherMeta = memo(function VoucherMeta({
   );
 });
 
+/** 提交后的「盖章时刻」：先复核 0.5 秒，再按得分落「业务办结」红章或「待补正」琥珀章。 */
+type StampFx = { phase: "reviewing" | "stamped"; ok: boolean; errors: number; seq: number };
+
 /** 凭证页脚：条码、二维码与业务专用章。 */
 const VoucherFoot = memo(function VoucherFoot({
   voucherNo,
   transactionCode,
   tellerNo,
   done,
+  stamp,
+  settledOk,
 }: {
   voucherNo: string;
   transactionCode: string;
   tellerNo: string;
   done: boolean;
+  stamp: StampFx | null;
+  settledOk: boolean;
 }) {
   return (
     <div className="cp-voucher-foot">
@@ -1035,11 +1059,38 @@ const VoucherFoot = memo(function VoucherFoot({
         <VoucherQr value={`${voucherNo}|${transactionCode}|${tellerNo}`} size={58} />
         <span>凭证二维码</span>
       </div>
-      <div className="cp-voucher-seal" aria-hidden="true">
-        {done ? (
-          <BankSeal sub="业务专用章" size={96} />
+      <div className="cp-voucher-seal">
+        {stamp?.phase === "reviewing" ? (
+          <div className="cp-seal-review" role="status" aria-live="polite">
+            <i className="cp-seal-spinner" aria-hidden="true" />
+            <b>复核中…</b>
+            <small>正在核验表单与检验</small>
+          </div>
+        ) : stamp?.phase === "stamped" ? (
+          <div
+            key={stamp.seq}
+            className={clsx("cp-seal-slam", stamp.ok ? "is-ok" : "is-fix")}
+            data-stamp={stamp.ok ? "ok" : "fix"}
+            role="status"
+            aria-live="polite"
+          >
+            <i className="cp-seal-pulse" aria-hidden="true" />
+            <BankSeal
+              sub={stamp.ok ? "业务办结" : "待补正"}
+              color={stamp.ok ? "#c8102e" : "#b86e0a"}
+              size={96}
+              rotate={stamp.ok ? -8 : 8}
+            />
+            <span className="cp-seal-caption">{stamp.ok ? "业务办结 · 100 分" : `待补正 · 错 ${stamp.errors} 处`}</span>
+          </div>
+        ) : done ? (
+          settledOk ? (
+            <BankSeal sub="业务办结" size={96} />
+          ) : (
+            <BankSeal sub="待补正" color="#b86e0a" size={96} rotate={8} />
+          )
         ) : (
-          <div className="cp-voucher-stamp">
+          <div className="cp-voucher-stamp" aria-hidden="true">
             <b>天择科技数字银行</b>
             <span>待记账</span>
           </div>
@@ -1606,7 +1657,7 @@ export function TrainingLabPage() {
   const [knowOpen, setKnowOpen] = useState(false);
   // 弹层可达性：Esc 关闭、Tab 焦点陷阱、关闭后焦点还原给打开它的按钮。
   const knowPanelRef = useDialogA11y(knowOpen, () => setKnowOpen(false));
-  // 业务授权弹窗：授权柜员号与密码由授权人当场录入，系统校验后回填单据。
+  // 业务授权弹窗：授权柜员号与密码由学生按右侧资料卡代授权员录入，系统校验「换人」后回填单据。
   const [authOpen, setAuthOpen] = useState(false);
   const [authNo, setAuthNo] = useState("");
   const [localAuth, setLocalAuth] = useState<{ state: TrainingAuthState; form: Record<string, string> } | null>(null);
@@ -1636,6 +1687,14 @@ export function TrainingLabPage() {
   const [onlyWrong, setOnlyWrong] = useState(false);
   const [wrongListOpen, setWrongListOpen] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  // 提交后的印章动效：复核中 → 落章（业务办结 / 待补正），3 秒后回到已办结常驻章。
+  const [stamp, setStamp] = useState<StampFx | null>(null);
+  const stampTimers = useRef<number[]>([]);
+  const clearStamp = useCallback(() => {
+    stampTimers.current.forEach((id) => window.clearTimeout(id));
+    stampTimers.current = [];
+    setStamp(null);
+  }, []);
   const wrongJumpRef = useRef(0);
   const gradBarRef = useRef<HTMLDivElement>(null);
   // 本页挂载即撤掉「正在打开实训页面…」：挂起结束，旧的关卡列表已被换下。
@@ -1908,6 +1967,14 @@ export function TrainingLabPage() {
   }, [wrongListOpen]);
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  // 切换节点 / 套次或离开页面时收掉未完成的落章动效，避免旧节点印章落到新单据上。
+  useEffect(() => {
+    clearStamp();
+    return () => {
+      stampTimers.current.forEach((id) => window.clearTimeout(id));
+      stampTimers.current = [];
+    };
+  }, [nodeIndex, caseNo, clearStamp]);
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["training-spec", moduleKey, projectId] });
@@ -1930,6 +1997,19 @@ export function TrainingLabPage() {
       const wrongFields = result.records.filter((record) => !record.ok).length;
       const wrongQuiz = result.quiz ? result.quiz.total - result.quiz.right : 0;
       const errors = result.errors ?? wrongFields + wrongQuiz;
+      // 先亮「复核中…」再落章：100 分盖「业务办结」红章，有错盖「待补正」琥珀章并写明错几处。
+      clearStamp();
+      const seq = Date.now();
+      const ok = errors === 0;
+      setStamp({ phase: "reviewing", ok, errors, seq });
+      stampTimers.current.push(
+        window.setTimeout(() => {
+          setStamp((current) => (current && current.seq === seq ? { ...current, phase: "stamped" } : current));
+        }, 520),
+        window.setTimeout(() => {
+          setStamp((current) => (current && current.seq === seq ? null : current));
+        }, 3200),
+      );
       setMessage({
         tone: errors === 0 ? "ok" : "warn",
         head: errors === 0 ? "✓ 本节点已提交 · 全部正确" : "⚠ 本节点已提交 · 错误处已给出解析",
@@ -1977,6 +2057,7 @@ export function TrainingLabPage() {
       setWrongListOpen(false);
       setConfirmRestart(false);
       setLocalAuth(null);
+      clearStamp();
       setMessage({
         tone: "ok",
         head: `✓ 已开始第 ${result.nextRound} 轮刷分`,
@@ -3014,7 +3095,14 @@ export function TrainingLabPage() {
             {/* 客户号查询结果：查询类节点在说明下方展示查询返回的客户信息表。 */}
             {isQueryNode ? <CustomerQueryResultPanel state={customerQuery} /> : null}
 
-            <VoucherFoot voucherNo={voucherNo} transactionCode={transactionCode} tellerNo={tellerNo} done={done} />
+            <VoucherFoot
+              voucherNo={voucherNo}
+              transactionCode={transactionCode}
+              tellerNo={tellerNo}
+              done={done}
+              stamp={submit.isPending ? { phase: "reviewing", ok: true, errors: 0, seq: 0 } : stamp}
+              settledOk={(spec.nodeState.lastScore ?? spec.nodeState.score ?? 0) >= 100}
+            />
 
             <div className="cp-voucher-signrow">
               <div>
@@ -3373,7 +3461,7 @@ export function TrainingLabPage() {
               <ShieldAlert size={16} />
               <div>
                 <b id="cp-auth-title">业务授权</b>
-                <span>本笔业务须由网点授权员当场录入柜员号与密码，经办柜员不得自我授权。</span>
+                <span>本笔业务须由网点授权员授权，经办柜员不得自我授权；请录入授权柜员的柜员号与密码。</span>
               </div>
             </header>
             <div className="cp-authbiz">
@@ -3386,7 +3474,7 @@ export function TrainingLabPage() {
               <p>{authRequirement.reason}</p>
             </div>
             <p className="cp-authnote">
-              授权柜员号与口令由授课教师 / 网点授权员现场提供，学生不得自行编造。
+              授权柜员号与授权密码见右侧案例资料的「柜员与授权」分组：请照录后由你代授权柜员完成本次授权（系统会校验授权人不得是经办柜员本人）。
               {spec?.auth?.supervisorNo ? <b>本模块授权柜员号：{spec.auth.supervisorNo}</b> : null}
             </p>
             <label className="cp-authfield">

@@ -20,14 +20,17 @@ export function BankSeal({
   sub = "业务专用章",
   size = 132,
   rotate = -8,
+  color = "#c8102e",
 }: {
   title?: string;
   sub?: string;
   size?: number;
   rotate?: number;
+  /** 章色：业务办结用印泥红，待补正等提示章可换琥珀色。 */
+  color?: string;
 }) {
   const radius = 46;
-  const id = `seal-${title}-${sub}`.replace(/\s/g, "");
+  const id = `seal-${title}-${sub}-${color}`.replace(/[^a-zA-Z0-9\u4e00-\u9fa5-]/g, "");
   return (
     <svg
       className="bd-seal"
@@ -41,20 +44,20 @@ export function BankSeal({
         <path id={`${id}-top`} d={`M ${60 - radius} 60 A ${radius} ${radius} 0 1 1 ${60 + radius} 60`} />
         <path id={`${id}-bottom`} d={`M ${60 - radius} 60 A ${radius} ${radius} 0 0 0 ${60 + radius} 60`} />
       </defs>
-      <circle cx="60" cy="60" r="56" fill="none" stroke="#c8102e" strokeWidth="3.2" />
-      <circle cx="60" cy="60" r="50" fill="none" stroke="#c8102e" strokeWidth="1" />
-      <text fill="#c8102e" fontSize="10.5" fontWeight="700" letterSpacing="1.6">
+      <circle cx="60" cy="60" r="56" fill="none" stroke={color} strokeWidth="3.2" />
+      <circle cx="60" cy="60" r="50" fill="none" stroke={color} strokeWidth="1" />
+      <text fill={color} fontSize="10.5" fontWeight="700" letterSpacing="1.6">
         <textPath href={`#${id}-top`} startOffset="50%" textAnchor="middle">
           {title}
         </textPath>
       </text>
-      <text fill="#c8102e" fontSize="9" fontWeight="600" letterSpacing="1.2">
+      <text fill={color} fontSize="9" fontWeight="600" letterSpacing="1.2">
         <textPath href={`#${id}-bottom`} startOffset="50%" textAnchor="middle">
           {sub}
         </textPath>
       </text>
       <path
-        fill="#c8102e"
+        fill={color}
         d="M60 40 L64.2 53.4 L78.2 53.4 L66.8 61.6 L71 75 L60 66.8 L49 75 L53.2 61.6 L41.8 53.4 L55.8 53.4 Z"
       />
     </svg>

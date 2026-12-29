@@ -304,6 +304,10 @@
 
 /* 未选中格更安静：半透明白底、字重与数值色降一档，把注意力留给轮盘与选中格。 */
 .hb-case {
+  --case-c: #1f7fc8;
+  --case-soft: rgba(31, 127, 200, 0.16);
+  --case-line: rgba(31, 127, 200, 0.2);
+
   position: relative;
   min-width: 0;
   display: flex;
@@ -319,6 +323,25 @@
   transition: transform 0.3s var(--v9-ease), box-shadow 0.3s var(--v9-ease);
 }
 
+/* 套次语义色，与实训页套次条同一套语言：教学=松石绿、练习=品牌蓝、考试=琥珀。 */
+.hb-case.is-case-1 {
+  --case-c: #0d8a68;
+  --case-soft: rgba(13, 138, 104, 0.16);
+  --case-line: rgba(13, 138, 104, 0.28);
+}
+
+.hb-case.is-case-2 {
+  --case-c: #1f7fc8;
+  --case-soft: rgba(31, 127, 200, 0.16);
+  --case-line: rgba(31, 127, 200, 0.24);
+}
+
+.hb-case.is-case-3 {
+  --case-c: #a6630a;
+  --case-soft: rgba(166, 99, 10, 0.16);
+  --case-line: rgba(166, 99, 10, 0.28);
+}
+
 /* 顶部强调线：压在格子顶边、不占布局高度，只有选中格显形。 */
 .hb-case::before {
   content: "";
@@ -327,15 +350,15 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: var(--v9-grad);
+  background: var(--case-c);
   opacity: 0;
   transition: opacity 0.3s var(--v9-ease);
 }
 
-/* 悬停未选中格：底色提亮、描边带一点蓝，不浮起。 */
+/* 悬停未选中格：底色提亮、描边带一点套次色，不浮起。 */
 .hb-case:hover:not(.is-active) {
   background: #fff;
-  box-shadow: inset 0 0 0 1px rgba(46, 143, 214, 0.3);
+  box-shadow: inset 0 0 0 1px var(--case-line);
 }
 
 /* 三格是按钮：抹掉按钮默认外观，沿用原来的卡片样式。 */
@@ -355,7 +378,7 @@ button.hb-case:focus-visible {
 /* 未开放套次：灰化降透明度，悬停不再提亮；点击只给提示，不出选中态。 */
 .hb-case.is-closed {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.62;
   filter: grayscale(0.7);
 }
 
@@ -364,17 +387,36 @@ button.hb-case:focus-visible {
   box-shadow: inset 0 0 0 1px var(--v9-line-2);
 }
 
+/* 未开放锁态：锁图标 + 去掉套次色点，标题与权重都降为灰字。 */
+.hb-case.is-closed .hb-case-hd b {
+  gap: 2px;
+  color: var(--v9-ink-3);
+}
+
+.hb-case.is-closed .hb-case-hd b::before {
+  display: none;
+}
+
+.hb-case.is-closed .hb-case-hd b svg {
+  flex: none;
+  color: var(--v9-ink-3);
+}
+
+.hb-case.is-closed .hb-case-hd em {
+  color: var(--v9-ink-3);
+}
+
 /* 轮盘上未开放的套次段：底色与文字已由 v9.css 置灰，这里再降一档透明度，让「未开放」一眼可辨。 */
 .v9-wheel .v9-seg.is-disabled {
   opacity: 0.55;
 }
 
-/* 选中格：轻微浮起 + 柔和投影 + 顶部强调线；三格仍等宽等高，抬起只走 transform。 */
+/* 选中格：轻微浮起 + 柔和投影 + 顶部套次色强调线；三格仍等宽等高，抬起只走 transform。 */
 .hb-case.is-active {
   background: #fff;
   transform: translateY(-1px);
   box-shadow:
-    inset 0 0 0 1px rgba(46, 143, 214, 0.38),
+    inset 0 0 0 1px var(--case-line),
     0 10px 16px -12px rgba(10, 111, 179, 0.6),
     0 2px 4px rgba(10, 74, 120, 0.06);
 }
@@ -394,10 +436,23 @@ button.hb-case:focus-visible {
 
 /* 第一行：短名称 + 权重；窄轮盘区里放得下整词，不出现省略号。 */
 .hb-case-hd b {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 13px;
   font-weight: 600;
   line-height: 15px;
   color: var(--v9-ink-2);
+}
+
+.hb-case-hd b::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--case-c);
+  box-shadow: 0 0 0 2px var(--case-soft);
 }
 
 .hb-case-hd em {
@@ -427,7 +482,7 @@ button.hb-case:focus-visible {
   color: var(--v9-ink-4);
 }
 
-/* 选中格：名称加重，权重与得分换成品牌色。 */
+/* 选中格：名称加重，权重与得分换成对应套次色。 */
 .hb-case.is-active .hb-case-hd b {
   font-weight: 800;
   color: var(--ink);
@@ -436,7 +491,7 @@ button.hb-case:focus-visible {
 .hb-case.is-active .hb-case-hd em,
 .hb-case.is-active .hb-case-ft > b {
   font-weight: 700;
-  color: var(--v9-teal-3);
+  color: var(--case-c);
 }
 
 /* 细进度条：贴着格子底边，与案例套次环同为绿色调。 */
@@ -455,7 +510,7 @@ button.hb-case:focus-visible {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: linear-gradient(118deg, #2a9d74, #3fbf8f);
+  background: var(--case-c);
 }
 
 /* ---------- 选中项回显：轮盘下方的两行紧凑回显，一行一项 ---------- */

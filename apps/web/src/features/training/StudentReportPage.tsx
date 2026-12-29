@@ -15,6 +15,7 @@ import {
   ListChecks,
   Medal,
   MessageSquareText,
+  Radar,
   RotateCcw,
   Trophy,
 } from "lucide-react";
@@ -125,6 +126,56 @@ export function StudentReportPage() {
   const passed = (scores?.overall ?? 0) >= passLine;
   const scoreState = !started ? "未开始" : passed ? (scores?.grade ?? "—") : "进行中";
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "请稍后重试");
+
+  // 四维能力雷达：全部取自成绩构成同一份缓存，与上方 KPI 数字同口径。
+  const radarDims = [
+    {
+      key: "score",
+      label: "综合得分",
+      value: Math.max(0, Math.min(100, Math.round(scores?.overall ?? 0))),
+      unit: "分",
+      note: "实训成绩：教学得分与仿真得分按有效占比归一",
+    },
+    {
+      key: "ability",
+      label: "岗位能力",
+      value: Math.max(0, Math.min(100, Math.round(composition?.ability ?? 0))),
+      unit: "分",
+      note: "已办结节点的平均得分率（办结即计）",
+    },
+    {
+      key: "completion",
+      label: "学习完成度",
+      value: Math.max(0, Math.min(100, Math.round(composition?.completion ?? 0))),
+      unit: "%",
+      note: "按模块权重与三次案例权重加权计算",
+    },
+    {
+      key: "knowledge",
+      label: "检验正确率",
+      value: Math.max(0, Math.min(100, Math.round(composition?.knowledge ?? 0))),
+      unit: "%",
+      note: "随堂检验的平均正确率",
+    },
+  ];
+  const radarReady = Boolean(started && composition);
+  const RADAR = { cx: 180, cy: 150, r: 88 };
+  const radarPoint = (index: number, ratio: number) => {
+    const angle = ((-90 + index * 90) * Math.PI) / 180;
+    return [RADAR.cx + Math.cos(angle) * RADAR.r * ratio, RADAR.cy + Math.sin(angle) * RADAR.r * ratio] as const;
+  };
+  const radarPolygon = (ratio: number) =>
+    radarDims
+      .map((_, index) => radarPoint(index, ratio).map((coord) => coord.toFixed(1)).join(","))
+      .join(" ");
+  const radarShape = radarReady
+    ? radarDims
+        .map((dim, index) => radarPoint(index, dim.value / 100).map((coord) => coord.toFixed(1)).join(","))
+        .join(" ")
+    : "";
+  const radarAria = radarReady
+    ? `四维能力雷达：${radarDims.map((dim) => `${dim.label} ${dim.value}${dim.unit}`).join("，")}`
+    : "四维能力雷达：暂无成绩";
 
   // 班级排名：名次 / 班级总人数；接口没回来前只给「—」，不拿假数字占位。
   const rankData = overviewQuery.data?.rank;
@@ -384,6 +435,98 @@ export function StudentReportPage() {
               </div>
             </div>
           </>
+        )}
+      </section>
+
+      <section className="v9-card rf-card sr-radar-card" aria-labelledby="sr-radar">
+        <div className="v9-hd">
+          <span className="v9-tile is-purple">
+            <Radar />
+          </span>
+          <b id="sr-radar">四维能力雷达</b>
+          <span className="rf-hd-note">综合得分、岗位能力、学习完成度、检验正确率同屏对照，看清长板与短板。</span>
+        </div>
+        {overviewQuery.isPending ? (
+          <p className="rf-empty" role="status" aria-live="polite">
+            正在读取能力数据…
+          </p>
+        ) : overviewQuery.isError ? (
+          <p className="rf-empty is-error" role="alert">
+            能力雷达加载失败：{reasonOf(overviewQuery.error)}
+          </p>
+        ) : !radarReady ? (
+          <p className="rf-empty" role="status" aria-live="polite">
+            还没有能力数据：完成任意一个实训节点后，这里会按得分、能力、完成度与检验正确率画出你的能力轮廓。
+          </p>
+        ) : (
+          <div className="sr-radar">
+            <svg className="sr-radar-svg" viewBox="0 0 360 300" role="img" aria-label={radarAria}>
+              <defs>
+                <linearGradient id="sr-radar-fill" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#4fa3e0" stopOpacity="0.42" />
+                  <stop offset="100%" stopColor="#15987a" stopOpacity="0.26" />
+                </linearGradient>
+              </defs>
+              {[0.25, 0.5, 0.75, 1].map((ratio) => (
+                <polygon key={ratio} className="sr-radar-grid" points={radarPolygon(ratio)} />
+              ))}
+              {radarDims.map((dim, index) => {
+                const [x, y] = radarPoint(index, 1);
+                return (
+                  <line
+                    key={dim.key}
+                    className="sr-radar-axis"
+                    x1={RADAR.cx}
+                    y1={RADAR.cy}
+                    x2={x.toFixed(1)}
+                    y2={y.toFixed(1)}
+                  />
+                );
+              })}
+              <polygon className="sr-radar-shape" points={radarShape} />
+              {radarDims.map((dim, index) => {
+                const [x, y] = radarPoint(index, dim.value / 100);
+                return <circle key={dim.key} className="sr-radar-dot" cx={x.toFixed(1)} cy={y.toFixed(1)} r="3.6" />;
+              })}
+              {radarDims.map((dim, index) => {
+                // 维度标签按方位摆放：上/下居中，左右两侧分别向外对齐。
+                const isTop = index === 0;
+                const isBottom = index === 2;
+                const isLeft = index === 3;
+                const x = isLeft ? 66 : index === 1 ? 294 : 180;
+                const anchor = isLeft ? "end" : index === 1 ? "start" : "middle";
+                const y = isTop ? 26 : isBottom ? 268 : 144;
+                return (
+                  <g key={dim.key}>
+                    <text className="sr-radar-name" x={x} y={y} textAnchor={anchor}>
+                      {dim.label}
+                    </text>
+                    <text className="sr-radar-val" x={x} y={y + 17} textAnchor={anchor}>
+                      {dim.value}
+                      {dim.unit}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+            <ul className="sr-radar-list" aria-label="四维能力明细">
+              {radarDims.map((dim) => (
+                <li key={dim.key}>
+                  <div className="sr-radar-rowhd">
+                    <span>{dim.label}</span>
+                    <b>
+                      {dim.value}
+                      <small>{dim.unit}</small>
+                    </b>
+                  </div>
+                  <span className="sr-radar-track" aria-hidden="true">
+                    <i style={{ width: `${dim.value}%` }} />
+                  </span>
+                  <small>{dim.note}</small>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </section>
 

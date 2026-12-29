@@ -116,6 +116,13 @@
 }
 
 .cp-case {
+  /* 套次语义色：教学=松石绿（带教）、练习=品牌蓝（换要素）、考试=琥珀（郑重）；由 [data-case] 覆盖。 */
+  --case-c: #1f7fc8;
+  --case-soft: rgba(31, 127, 200, 0.16);
+  --case-line: #cfe4f7;
+  --case-grad: var(--v9-grad);
+  --case-shadow: rgba(10, 111, 179, 0.9);
+
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -124,7 +131,7 @@
   min-width: 0;
   /* 两张信息行（标题行 + 说明/进度行），进度条贴底边不占行高：下面还有三栏实训内容要显示。 */
   padding: 6px 16px 12px;
-  border: 1.5px solid #cfe4f7;
+  border: 1.5px solid var(--case-line);
   border-radius: 18px;
   background: #fff;
   color: var(--v9-ink-2);
@@ -139,9 +146,33 @@
     background 0.3s;
 }
 
+.cp-case[data-case="1"] {
+  --case-c: #0d8a68;
+  --case-soft: rgba(13, 138, 104, 0.16);
+  --case-line: #c6e6da;
+  --case-grad: linear-gradient(100deg, #0a6b52 0%, #15987a 100%);
+  --case-shadow: rgba(10, 107, 82, 0.85);
+}
+
+.cp-case[data-case="2"] {
+  --case-c: #1f7fc8;
+  --case-soft: rgba(31, 127, 200, 0.16);
+  --case-line: #cfe4f7;
+  --case-grad: var(--v9-grad);
+  --case-shadow: rgba(10, 111, 179, 0.9);
+}
+
+.cp-case[data-case="3"] {
+  --case-c: #a6630a;
+  --case-soft: rgba(166, 99, 10, 0.16);
+  --case-line: #efdcc0;
+  --case-grad: linear-gradient(100deg, #7f4b05 0%, #bd7f14 100%);
+  --case-shadow: rgba(127, 75, 5, 0.82);
+}
+
 .cp-case:hover:not(.is-locked) {
   transform: translateY(-2px);
-  border-color: var(--accent);
+  border-color: var(--case-c);
   box-shadow: var(--v9-shadow-2);
 }
 
@@ -150,12 +181,12 @@
   outline-offset: 2px;
 }
 
-/* 选中段：品牌蓝渐变 + 白字，是页面上最显眼的控件之一。 */
+/* 选中段：套次语义色渐变 + 白字，是页面上最显眼的控件之一。 */
 .cp-case.is-active {
   border-color: transparent;
-  background: var(--v9-grad);
+  background: var(--case-grad);
   color: #fff;
-  box-shadow: 0 18px 30px -18px rgba(10, 111, 179, 0.95);
+  box-shadow: 0 18px 30px -18px var(--case-shadow);
 }
 
 .cp-case.is-locked {
@@ -172,8 +203,29 @@
 
 .cp-case.is-closed:hover {
   transform: none;
-  border-color: #cfe4f7;
+  border-color: var(--case-line);
   box-shadow: var(--v9-shadow);
+}
+
+/* 未开放锁态：标题前换成锁图标、去掉套次色点，只留「未开放 / 暂未开放」与解锁说明。 */
+.cp-case.is-closed .cp-casehead b {
+  gap: 5px;
+  color: var(--v9-ink-3);
+  font-weight: 700;
+}
+
+.cp-case.is-closed .cp-casehead b::before {
+  display: none;
+}
+
+.cp-case.is-closed .cp-casehead b svg {
+  flex: none;
+  color: var(--v9-ink-3);
+}
+
+.cp-caselock {
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .cp-casehead {
@@ -185,9 +237,28 @@
 }
 
 .cp-casehead b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.02em;
+}
+
+/* 套次色点：不看选中态也能一眼区分教学 / 练习 / 考试。 */
+.cp-casehead b::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--case-c);
+  box-shadow: 0 0 0 3px var(--case-soft);
+}
+
+.cp-case.is-active .cp-casehead b::before {
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
 }
 
 .cp-caseweight {
@@ -197,7 +268,7 @@
   font-style: normal;
   font-weight: 600;
   white-space: nowrap;
-  color: var(--brand);
+  color: var(--case-c);
 }
 
 .cp-case.is-active .cp-caseweight {
@@ -257,7 +328,7 @@
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: var(--accent);
+  background: var(--case-c);
   transition: width 1s var(--v9-ease);
 }
 
@@ -1771,7 +1842,144 @@
   flex: none;
   display: grid;
   place-items: center;
+  width: 96px;
+  height: 96px;
   pointer-events: none;
+}
+
+/* 提交后的「盖章时刻」：复核转圈 → 落章回弹 + 冲击波；完成态仍保留「业务办结 / 待补正」章。 */
+.cp-seal-review {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 92px;
+  height: 92px;
+  border: 1.5px dashed rgba(10, 111, 179, 0.38);
+  border-radius: 50%;
+  background: rgba(234, 244, 253, 0.7);
+  color: var(--brand);
+  text-align: center;
+}
+
+.cp-seal-review b {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.cp-seal-review small {
+  color: var(--v9-ink-3);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.cp-seal-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid rgba(10, 111, 179, 0.18);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: cp-seal-spin 0.7s linear infinite;
+}
+
+.cp-seal-slam {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  transform-origin: 50% 45%;
+  animation: cp-seal-slam 0.44s cubic-bezier(0.2, 1.32, 0.4, 1) both;
+}
+
+.cp-seal-slam .bd-seal {
+  opacity: 0.92;
+  filter: drop-shadow(0 4px 8px rgba(10, 74, 120, 0.16));
+}
+
+.cp-seal-slam.is-fix .bd-seal {
+  filter: drop-shadow(0 4px 8px rgba(184, 110, 10, 0.2));
+}
+
+.cp-seal-pulse {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(200, 16, 46, 0.42);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: cp-seal-ring 0.7s ease-out 0.26s both;
+}
+
+.cp-seal-slam.is-fix .cp-seal-pulse {
+  border-color: rgba(184, 110, 10, 0.46);
+}
+
+.cp-seal-caption {
+  position: absolute;
+  top: 88px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(10, 74, 120, 0.14);
+  color: #b42318;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.cp-seal-slam.is-fix .cp-seal-caption {
+  color: #8a5206;
+}
+
+@keyframes cp-seal-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cp-seal-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.35) rotate(-16deg);
+  }
+
+  62% {
+    opacity: 1;
+    transform: scale(0.92) rotate(2.5deg);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes cp-seal-ring {
+  0% {
+    opacity: 0.6;
+    transform: scale(0.72);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-seal-review,
+  .cp-seal-spinner,
+  .cp-seal-slam,
+  .cp-seal-pulse {
+    animation: none;
+  }
 }
 
 .cp-voucher-stamp {
