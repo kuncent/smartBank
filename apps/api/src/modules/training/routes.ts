@@ -1685,11 +1685,14 @@ export async function trainingRoutes(
 
     const specScoreMode = normalizeEffectiveScoreMode(access.settings.effectiveScoreMode);
     const allDone = project.nodes.length > 0 && doneNodesOf(record) >= project.nodes.length;
-    const maxHistory = record ? record.nodes.reduce((max, item) => Math.max(max, item?.scoreHistory?.length ?? 0), 0) : 0;
-    const hasAnyHistory = maxHistory > 0;
-    const inRestartRound = hasAnyHistory && !allDone;
-    // scoreHistory 只在每次提交时追加、重开时原样保留，因此其长度即已完成轮数（旧数据无历史但已全办结按 1 轮计）。
-    const completedRounds = maxHistory || (allDone ? 1 : 0);
+    // scoreHistory 在每次办结提交时追加、重开时原样保留：取各节点历史长度的最小值判断轮次。
+    // 不能用「任一节点有历史」判断：首轮只交了一个节点时其余节点历史为 0，并不是重开后的刷分轮。
+    const historyLengths = (record?.nodes ?? []).map((item) => item?.scoreHistory?.length ?? 0);
+    const minHistory = historyLengths.length ? Math.min(...historyLengths) : 0;
+    const inRestartRound = minHistory > 0 && !allDone;
+    // 全部办结时已完成轮数即各节点历史长度的最小值（旧数据无历史但已全办结按 1 轮计）；
+    // 刷分中途保留已完成轮数，尚未重交的节点仍按历史成绩计入。
+    const completedRounds = allDone ? Math.max(1, minHistory) : minHistory;
     const payload: TrainingProjectSpec = {
       moduleKey,
       id,

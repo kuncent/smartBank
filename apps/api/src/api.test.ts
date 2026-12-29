@@ -2749,9 +2749,31 @@ describe("上线前多账号验收", () => {
     expect(composition?.simulation).toBe(87);
   });
 
-  it("成绩构成可调，合计必须为 100", async () => {
+  it("成绩构成默认教学 100% / 仿真 0%，合计必须为 100", async () => {
     const teacher = await login("teacher");
     const student = await login("student");
+
+    const defaultsRes = await app.inject({
+      method: "GET",
+      url: "/api/teacher/training/settings?classId=101",
+      headers: authorization(teacher.token),
+    });
+    expect(defaultsRes.statusCode).toBe(200);
+    expect((defaultsRes.json() as { settings: TrainingSettings }).settings.scoreWeights).toEqual({ teaching: 100, simulation: 0 });
+
+    // 默认 0% 下，即使学生有考核日结算，仿真得分也不混入总评（有效仿真占比仍为 0）。
+    const studentHeaders = authorization(student.token);
+    const settled = await settleExamDay(student.user.id, studentHeaders, [{ kind: "serve", at: 600, mood: 100, waited: 5 }], 700);
+    expect(settled.run.metrics.total).toBe(100);
+    const defaultScores = (await app.inject({ method: "GET", url: "/api/training/scores", headers: studentHeaders })).json() as TrainingProgressView;
+    expect(defaultScores.composition).toMatchObject({
+      teachingWeight: 100,
+      simulationWeight: 0,
+      effectiveSimulationWeight: 0,
+      simulation: 100,
+    });
+    expect(defaultScores.overall).toBe(0);
+
     const changed = await app.inject({
       method: "PUT",
       url: "/api/teacher/training/score-weights",
@@ -3865,11 +3887,21 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
     await scoped.close();
   });
 
-  it("排名与成绩单共用「有成绩」判定：有考核日结算即参与排名", async () => {
+  it("排名与成绩单共用「有成绩」判定：显式配置仿真权重后，有考核日结算即参与排名", async () => {
     const student = await login("student");
+    const teacher = await login("teacher");
     const headers = authorization(student.token);
     const before = await app.inject({ method: "GET", url: "/api/training/rank", headers });
     expect((before.json() as { rank: number | null }).rank).toBeNull();
+
+    // 默认仿真占比为 0；教师显式把仿真权重调为非零后，考核日成绩才进入总评与排名。
+    const configured = await app.inject({
+      method: "PUT",
+      url: "/api/teacher/training/score-weights",
+      headers: authorization(teacher.token),
+      payload: { classId: 101, teaching: 70, simulation: 30 },
+    });
+    expect(configured.statusCode).toBe(200);
 
     // 只有一场考核日结算（没有任何教学节点）：按有效占比归一化，仿真成绩参与总评与排名。
     const settled = await settleExamDay(student.user.id, headers, [{ kind: "serve", at: 600, mood: 100, waited: 5 }], 700);
@@ -5104,6 +5136,15 @@ describe("整实训刷分与错题强化回归", () => {
       const res = await submitNode(headers, "pay", project.id, index, 1, form);
       expect(res.statusCode, res.body).toBe(200);
       firstScores.push((res.json() as { nodeScore: number }).nodeScore);
+      if (index === 0) {
+        // 首轮只提交了部分节点：尚未全部办结，不是重开后的刷分轮，不得提示「第 2 轮刷分进行中」。
+        const partialSpec = await app.inject({
+          method: "GET",
+          url: `/api/training/projects/${project.id}/spec?module=pay&node=0&case=1`,
+          headers,
+        });
+        expect(partialSpec.json()).toMatchObject({ rounds: { completed: 0, inProgress: false, canRestart: false } });
+      }
     }
     expect(firstScores[0]).toBeLessThan(100);
 
