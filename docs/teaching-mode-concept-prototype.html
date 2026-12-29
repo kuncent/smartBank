@@ -1,0 +1,1592 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>天择教育 · 数字银行实训平台 —「真柜台 · 真师傅」现象级教学模式概念原型</title>
+<style>
+:root {
+  --navy: #07182b;
+  --navy-2: #0d2742;
+  --brand: #0066b3;
+  --brand-deep: #004a85;
+  --brand-bright: #1f7fc8;
+  --brand-soft: #eaf4fc;
+  --line: #dbe6f2;
+  --line-strong: #c5d6e8;
+  --bg: #eef3f8;
+  --card: #ffffff;
+  --ink: #10243b;
+  --ink-2: #2a4360;
+  --muted: #5b738f;
+  --red: #c82333;
+  --red-soft: #fff1f2;
+  --green: #17714f;
+  --green-soft: #e7f7ef;
+  --amber: #925b00;
+  --amber-soft: #fff6e0;
+  --paper: #fffef9;
+  --sans: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "HarmonyOS Sans SC", system-ui, sans-serif;
+  --serif: "SimSun", "Songti SC", "Noto Serif SC", serif;
+  --kai: "KaiTi", "STKaiti", "Kaiti SC", serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+button, input, select { font-family: inherit; font-size: inherit; }
+button { cursor: pointer; }
+
+/* ================= 顶部演示驾驶舱（非产品本体，可一键隐藏） ================= */
+.demo-top {
+  background: linear-gradient(100deg, #061524 0%, #0b2846 62%, #0f3f6e 100%);
+  color: #fff; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  position: sticky; top: 0; z-index: 80; border-bottom: 1px solid rgba(143, 196, 234, 0.25);
+}
+.demo-brand { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.demo-brand .tag { background: rgba(46, 143, 214, 0.25); border: 1px solid rgba(143, 196, 234, 0.45); color: #bfe2ff; padding: 2px 8px; border-radius: 99px; font-size: 12px; }
+.demo-scenes { display: flex; gap: 6px; flex-wrap: wrap; }
+.demo-scenes button {
+  background: rgba(255,255,255,0.07); color: #cfe5f8; border: 1px solid rgba(255,255,255,0.14);
+  padding: 7px 13px; border-radius: 8px; font-size: 13px; transition: all .18s; font-weight: 600;
+}
+.demo-scenes button:hover { background: rgba(255,255,255,0.16); color: #fff; }
+.demo-scenes button.active { background: #1f7fc8; border-color: #62b4ee; color: #fff; box-shadow: 0 4px 16px rgba(31,127,200,.45); }
+.demo-tools { display: flex; align-items: center; gap: 8px; }
+.demo-tools button { background: rgba(255,255,255,0.1); color: #e6f3ff; border: 1px solid rgba(255,255,255,0.2); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+
+.speaker-note {
+  background: #fffbe8; border-bottom: 1px solid #f0df9a; padding: 10px 22px; color: #4a3800;
+  display: flex; align-items: flex-start; gap: 14px; font-size: 13px; line-height: 1.6;
+}
+.speaker-note b { color: #8a5a00; flex: none; }
+body.clean-mode .speaker-note, body.clean-mode .demo-top { display: none; }
+.clean-exit { display: none; position: fixed; right: 16px; top: 16px; z-index: 200; background: rgba(7,24,43,.85); color: #fff; border: 0; padding: 7px 12px; border-radius: 8px; font-size: 12px; opacity: .55; }
+.clean-exit:hover { opacity: 1; }
+body.clean-mode .clean-exit { display: block; }
+
+/* ================= 产品真实外壳 ================= */
+.app-topbar {
+  height: 56px; background: var(--card); border-bottom: 1px solid var(--line); padding: 0 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+}
+.plat-brand { display: flex; align-items: center; gap: 10px; }
+.plat-logo { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, #0066b3, #1f7fc8); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 16px; box-shadow: 0 4px 10px rgba(0,102,179,.25); }
+.plat-brand .txt b { display: block; font-size: 15px; color: var(--ink); letter-spacing: .5px; }
+.plat-brand .txt small { font-size: 11px; color: var(--muted); }
+.top-nav { display: flex; gap: 4px; background: #f1f6fb; padding: 3px; border-radius: 10px; }
+.top-nav span { padding: 6px 14px; font-size: 13px; color: var(--muted); border-radius: 8px; font-weight: 600; }
+.top-nav span.cur { background: #fff; color: var(--brand); box-shadow: 0 1px 4px rgba(16,36,59,.1); }
+.top-right { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); }
+.avatar-dot { width: 28px; height: 28px; border-radius: 50%; background: #e3f1fd; color: var(--brand); display: inline-grid; place-items: center; font-weight: 700; margin-right: 6px; }
+
+.workspace { padding: 16px 24px 28px; max-width: 1660px; margin: 0 auto; }
+.scene { display: none; animation: fadeIn .25s ease; }
+.scene.active { display: block; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 8px rgba(16,36,59,.03); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 15px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: #fff; color: var(--ink-2); font-weight: 600; font-size: 13px; transition: all .15s;
+}
+.btn:hover { border-color: var(--brand-bright); color: var(--brand); background: #f7fbff; }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; box-shadow: 0 4px 12px rgba(0,102,179,.22); }
+.btn.primary:hover { background: var(--brand-deep); }
+.btn.warn { background: var(--amber); border-color: var(--amber); color: #fff; }
+.btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+.btn.green { background: var(--green); border-color: var(--green); color: #fff; }
+.btn.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: #eef4fa; color: var(--ink-2); }
+.pill.blue { background: var(--brand-soft); color: var(--brand-deep); }
+.pill.green { background: var(--green-soft); color: var(--green); }
+.pill.red { background: var(--red-soft); color: var(--red); }
+.pill.amber { background: var(--amber-soft); color: var(--amber); }
+
+/* 印章体系 */
+.stamp {
+  display: inline-grid; place-items: center; text-align: center; font-family: var(--serif); font-weight: 700;
+  border: 3px solid currentColor; border-radius: 50%; position: relative; user-select: none; line-height: 1.15;
+}
+.stamp::before { content: ""; position: absolute; inset: 4px; border: 1px solid currentColor; border-radius: 50%; }
+.stamp.red { color: var(--red); }
+.stamp.blue { color: #245ea8; }
+.stamp.green { color: #18784f; }
+.stamp-box { border-radius: 6px; padding: 6px 10px; border: 2.5px solid currentColor; font-family: var(--serif); font-weight: 800; display: inline-block; position: relative; }
+.stamp-box.blue { color: #245ea8; }
+.stamp-anim { animation: stampIn .36s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes stampIn { 0% { transform: scale(2.2) rotate(-24deg); opacity: 0; } 65% { transform: scale(.94) rotate(-7deg); opacity: .95; } 100% { transform: scale(1) rotate(-9deg); opacity: .92; } }
+
+/* ================= 场景 1：柜员工作台 ================= */
+.teller-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px; margin-bottom: 14px; flex-wrap: wrap;
+}
+.teller-id { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.term-badge { background: var(--navy); color: #d7ecff; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; letter-spacing: .3px; }
+.term-badge b { color: #fff; }
+.role-chip { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+.role-dot { width: 28px; height: 28px; border-radius: 8px; background: #e6f2fc; display: grid; place-items: center; color: var(--brand); font-weight: 800; }
+.seg { display: inline-flex; background: #eaf1f8; padding: 3px; border-radius: 10px; gap: 2px; }
+.seg button { border: 0; background: transparent; padding: 6px 13px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.seg button.active { background: #fff; color: var(--brand); box-shadow: 0 1px 5px rgba(16,36,59,.12); }
+
+.mode-banner { border-radius: 10px; padding: 9px 14px; margin-bottom: 12px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.mode-banner.teach { background: #eef7ff; border: 1px solid #cde6fc; color: #0b4f86; }
+.mode-banner.practice { background: #fff8e8; border: 1px solid #f5df9e; color: #7a5200; }
+.mode-banner.exam { background: #fff0f2; border: 1px solid #f6c5cb; color: #991b2e; }
+
+.teller-grid { display: grid; grid-template-columns: minmax(380px, 45%) minmax(480px, 55%); gap: 16px; align-items: start; }
+.dossier { display: flex; flex-direction: column; overflow: hidden; }
+.dossier-hd { padding: 12px 16px 0; border-bottom: 1px solid var(--line); }
+.dossier-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.dossier-title b { font-size: 15px; }
+.dossier-tabs { display: flex; gap: 4px; overflow-x: auto; }
+.dossier-tabs button { border: 0; background: transparent; padding: 9px 12px; font-size: 13px; color: var(--muted); font-weight: 600; border-bottom: 2.5px solid transparent; white-space: nowrap; }
+.dossier-tabs button.active { color: var(--brand); border-bottom-color: var(--brand); background: linear-gradient(to top, #f2f8fe, transparent); }
+.dossier-body { padding: 16px; background: #f4f7fb; min-height: 540px; }
+
+.doc-sheet { background: var(--paper); border: 1px solid #e2dccb; border-radius: 4px; box-shadow: 0 3px 10px rgba(60,45,15,.05); padding: 18px 20px; position: relative; transition: box-shadow .25s, transform .25s; }
+.doc-sheet.spotlight { box-shadow: 0 0 0 3px #3b9eff, 0 8px 26px rgba(31,127,200,.22); }
+.doc-title { text-align: center; font-family: var(--serif); font-size: 18px; font-weight: 700; letter-spacing: 3px; color: #2b2618; padding-bottom: 10px; border-bottom: 2px solid #b84a3c; margin-bottom: 4px; }
+.doc-sub { text-align: center; font-size: 11px; color: #8c826b; margin-bottom: 12px; }
+.doc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.doc-table th, .doc-table td { border: 1px solid #dcd4bf; padding: 8px 10px; text-align: left; }
+.doc-table th { width: 32%; background: #f7f3e8; color: #5d553f; font-weight: 600; }
+.doc-table td { color: #1f1b12; font-weight: 600; }
+.doc-row { cursor: default; transition: background .2s; }
+.doc-row.hl { background: #fff1b8 !important; animation: pulseRow 1.4s ease 2; }
+.doc-row.clickable { cursor: pointer; }
+.doc-row.clickable:hover td:last-child { background: #eef7ff; color: var(--brand); }
+@keyframes pulseRow { 0%,100% { background: #fff7d6; } 50% { background: #ffe27a; } }
+
+.change-card { margin-top: 14px; border: 1px dashed #d6a25e; background: #fffaf0; border-radius: 8px; padding: 12px 14px; position: relative; }
+.change-card .hd { font-weight: 700; color: #8a5300; font-size: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; }
+.change-before { color: #9b9484; text-decoration: line-through; font-size: 13px; }
+.change-after { color: var(--ink); font-size: 18px; font-weight: 800; letter-spacing: 1px; margin-top: 2px; font-family: ui-monospace, Consolas, monospace; }
+.doc-hint-tip { font-size: 12px; color: var(--muted); margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* 终端右侧 */
+.terminal { position: relative; display: flex; flex-direction: column; }
+.term-head { padding: 12px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.term-head b { font-size: 15px; }
+.term-head small { color: var(--muted); margin-left: 8px; font-weight: 400; }
+.ledger-strip { background: var(--navy-2); color: #bcd7f0; font-size: 12px; padding: 7px 18px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-family: ui-monospace, Consolas, monospace; }
+.ledger-strip b { color: #fff; }
+.voucher-wrap { padding: 16px 18px 0; position: relative; }
+.voucher-paper { background: var(--paper); border: 1px solid #dfd7c3; border-radius: 4px; padding: 16px 18px 18px; position: relative; overflow: hidden; }
+.voucher-paper::before { content: ""; position: absolute; left: 26px; top: 0; bottom: 0; border-left: 1px dashed #e7b9b9; pointer-events: none; }
+.v-header { text-align: center; padding-bottom: 10px; border-bottom: 2px solid #2b6cb0; margin-bottom: 12px; }
+.v-header h3 { margin: 0; font-family: var(--serif); letter-spacing: 4px; font-size: 18px; color: #173a5e; }
+.v-header p { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+.field-grid { display: flex; flex-direction: column; gap: 11px; }
+.f-row { display: grid; grid-template-columns: 128px minmax(0,1fr); gap: 12px; align-items: start; position: relative; padding: 4px 4px 4px 10px; border-radius: 6px; transition: background .2s; }
+.f-row.focus-src { background: #f2f9ff; }
+.f-label { font-size: 13px; font-weight: 700; color: var(--ink-2); padding-top: 8px; }
+.f-src { display: block; font-size: 11px; color: var(--brand); font-weight: 600; margin-top: 3px; cursor: pointer; }
+.f-src:hover { text-decoration: underline; }
+.f-ctrl input[type="text"], .f-ctrl select {
+  width: 100%; height: 36px; border: 1px solid #cdd9e6; border-radius: 6px; padding: 0 11px; background: #fff; color: var(--ink); font-weight: 600; font-size: 14px; outline: none; transition: border .15s, box-shadow .15s;
+}
+.f-ctrl input:focus, .f-ctrl select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(31,127,200,.14); }
+.f-ctrl input.err { border-color: #e54858; background: #fffafb; }
+.f-ctrl input.ok { border-color: #66c699; background: #fbfffd; }
+.f-ctrl input.lock { background: #f4f6f9; color: #66788c; }
+.red-pen-circle { position: absolute; left: -5px; right: -3px; top: -4px; height: 48px; border: 2.5px solid rgba(210, 35, 52, .82); border-radius: 46% 54% 48% 52% / 38% 46% 54% 62%; transform: rotate(-1.4deg); pointer-events: none; }
+
+.fix-note {
+  grid-column: 1 / -1; margin-top: 2px; background: #fff5f6; border-left: 3px solid var(--red); border-radius: 0 8px 8px 0; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; color: #4a2328;
+}
+.fix-note .fix-head { font-weight: 700; color: var(--red); display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; font-size: 13px; }
+.fix-basis { margin-top: 5px; padding-top: 5px; border-top: 1px dashed #f1c4ca; color: #7a4b52; font-size: 11.5px; }
+.fix-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.revise-stamp { display: inline-block; margin-left: 8px; color: var(--green); border: 1.5px solid var(--green); border-radius: 99px; font-size: 11px; padding: 1px 8px; transform: rotate(-6deg); font-weight: 700; }
+
+/* 金额分位格 */
+.amt-box { display: flex; align-items: stretch; border: 1px solid #cdd9e6; border-radius: 6px; overflow: hidden; background: #fff; }
+.amt-cells { display: flex; flex: 1; }
+.amt-cells span { flex: 1; min-width: 18px; text-align: center; padding: 8px 0; font-family: ui-monospace, Consolas, monospace; font-weight: 700; border-right: 1px dashed #e2eaf3; font-size: 13px; }
+.amt-cells span.dot-sep { flex: .45; min-width: 8px; padding: 8px 0; color: #999; border-right: 1px solid #ccc; }
+.amt-decimal { border-left: 2px solid #8ea6bf; }
+.amt-upper { background: #f8fafd; padding: 7px 12px; font-size: 12px; color: #3a506b; margin-top: 6px; display: flex; justify-content: space-between; align-items: center; border-radius: 6px; }
+.amt-upper b { color: var(--ink); font-family: var(--serif); font-size: 13px; letter-spacing: 1px; }
+
+.v-signrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #e7dfcd; font-size: 12px; color: var(--muted); position: relative; }
+.v-signrow .sign-cols { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 12px; flex: 1; }
+.v-signrow b { display: block; color: var(--ink); font-size: 13px; margin-top: 3px; font-family: var(--kai); font-size: 16px; }
+.big-stamp-slot { width: 120px; height: 92px; flex: none; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+
+.sticky-dock {
+  position: sticky; bottom: 12px; margin: 14px 18px 16px; background: rgba(255,255,255,.96); backdrop-filter: blur(8px);
+  border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  box-shadow: 0 10px 28px rgba(16,36,59,.12); z-index: 20;
+}
+.dock-status { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.dock-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.dock-actions .btn { white-space: nowrap; flex-shrink: 0; }
+
+/* 左侧流水打印 */
+.ledger-card { margin-top: 12px; padding: 12px 14px; }
+.ledger-card h4 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; }
+.ledger-lines { font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+.ledger-line { display: grid; grid-template-columns: 56px 1fr 44px 56px; padding: 6px 4px; border-bottom: 1px dashed #e7eef6; color: var(--ink-2); }
+.ledger-line.new { animation: typeIn .4s ease; background: #effaf4; color: var(--green); font-weight: 700; }
+@keyframes typeIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+
+/* ================= 场景 2：协同柜台 ================= */
+.flow-lanes { display: grid; grid-template-columns: 1fr 40px 1fr 40px 1fr; align-items: center; padding: 18px; margin-bottom: 14px; }
+.lane-node { border: 1.5px solid var(--line); border-radius: 12px; padding: 14px 16px; position: relative; background: #fbfdff; min-height: 108px; }
+.lane-node.done { border-color: #9fdcc0; background: #f6fcf9; }
+.lane-node.active { border-color: var(--brand); background: #f3f9ff; box-shadow: 0 0 0 4px rgba(31,127,200,.09); }
+.lane-node.wait { background: #f7f9fc; color: var(--muted); }
+.lane-arrow { text-align: center; font-size: 22px; color: #9cb4cc; font-weight: 700; }
+.lane-role { font-size: 12px; color: var(--muted); }
+.lane-name { font-size: 17px; font-weight: 800; margin: 4px 0 6px; }
+.lane-meta { font-size: 12px; color: var(--ink-2); }
+.lane-stamp { position: absolute; right: 12px; top: 14px; }
+
+.handoff-layout { display: grid; grid-template-columns: minmax(420px, 1.05fr) minmax(460px, 1fr); gap: 16px; align-items: start; }
+.handoff-panel { padding: 18px; }
+.section-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.section-title h3 { margin: 0; font-size: 16px; }
+.handoff-doc { background: var(--paper); border: 1px solid #e2d9c4; padding: 16px; border-radius: 6px; position: relative; margin-top: 14px; }
+.sign-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+.sign-box { border: 1px dashed #cfc6ae; border-radius: 6px; padding: 10px; text-align: center; min-height: 78px; background: #fffdf8; }
+.sign-box .who { font-size: 11px; color: var(--muted); }
+.sign-box .sig { font-family: var(--kai); font-size: 21px; font-weight: 700; margin-top: 8px; color: var(--ink); }
+.sign-box.empty .sig { color: #c9c2b2; font-family: var(--sans); font-size: 12px; font-weight: 400; }
+
+.ai-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.ai-person { border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; gap: 12px; align-items: center; background: linear-gradient(135deg, #fbfdff, #eef6ff); }
+.ai-person.selected { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(31,127,200,.12); }
+.ai-avatar { width: 52px; height: 52px; border-radius: 12px; background: #0d2742; color: #fff; display: grid; place-items: center; font-size: 20px; font-weight: 800; flex: none; position: relative; }
+.ai-avatar.mgr { background: #3c2f17; }
+.ai-person b { display: block; font-size: 14px; }
+.ai-person small { color: var(--muted); font-size: 11.5px; line-height: 1.4; display: block; margin-top: 2px; }
+
+.ai-timeline { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ai-msg { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; }
+.ai-msg .who-av { width: 30px; height: 30px; border-radius: 50%; background: var(--navy-2); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.ai-msg.reject { background: #fff5f6; border: 1px solid #f8cfd4; }
+.ai-msg.pass { background: #f0fbf5; border: 1px solid #c5ecd8; }
+.ai-msg.info { background: #f1f7fd; border: 1px solid #d6e8f8; }
+.auth-whitelist { background: #f7fafd; border: 1px solid #dce8f5; border-radius: 10px; padding: 12px; margin-top: 10px; font-size: 12px; }
+
+/* ================= 场景 3：导演舱 ================= */
+.director-bar { padding: 12px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+.service-sign { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 6px; font-weight: 800; border: 2px solid var(--green); color: var(--green); background: #f2fcf7; cursor: pointer; letter-spacing: 1px; }
+.service-sign.closed { border-color: var(--red); color: var(--red); background: #fff4f5; }
+.dir-grid { display: grid; grid-template-columns: minmax(520px, 1.35fr) minmax(400px, 1fr); gap: 16px; align-items: start; }
+.booth-board { padding: 16px; }
+.booth-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+.booth { border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; background: #fbfdff; position: relative; transition: all .25s; }
+.booth.stuck { border-color: #f0a3ad; background: #fff7f8; }
+.booth.auth { border-color: #f4d28c; background: #fffdf6; }
+.booth .b-top { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+.booth .b-name { font-weight: 700; font-size: 14px; margin: 5px 0 3px; display: flex; justify-content: space-between; align-items: center; }
+.booth .b-task { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.booth .b-time { font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+.booth-paused-tag { position: absolute; inset: 0; background: rgba(12, 42, 72, .88); color: #ffe4a8; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 14px; letter-spacing: 3px; border: 1px solid #ffd479; animation: fadeIn .2s ease; }
+
+.insight-card { padding: 16px; border: 2px solid #f1b24a; background: linear-gradient(135deg, #fffdf7, #fff6e3); position: relative; overflow: hidden; margin-bottom: 14px; }
+.insight-card::after { content: ""; position: absolute; inset: 0; border-radius: 10px; box-shadow: 0 0 0 0 rgba(241,178,74,.35); animation: halo 2.4s infinite; pointer-events: none; }
+@keyframes halo { 0% { box-shadow: 0 0 0 0 rgba(241,178,74,.35); } 70% { box-shadow: 0 0 0 10px rgba(241,178,74,0); } 100% { box-shadow: 0 0 0 0 rgba(241,178,74,0); } }
+.cluster-bar { height: 10px; border-radius: 99px; background: #f1e5cb; overflow: hidden; margin: 10px 0 6px; }
+.cluster-bar i { display: block; height: 100%; width: 45%; background: linear-gradient(90deg, #f39c12, #e67e22); border-radius: 99px; }
+.ev-card { padding: 16px; }
+.ev-presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
+.ev-option { padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12.5px; cursor: pointer; margin-top: 6px; display: flex; align-items: center; gap: 8px; background: #fff; }
+.ev-option:hover { border-color: var(--brand); }
+.ev-option.picked { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-deep); font-weight: 600; }
+
+/* 投屏讲评覆盖层 */
+.projector-overlay { position: fixed; inset: 0; background: rgba(4, 15, 28, .86); z-index: 150; display: none; align-items: center; justify-content: center; padding: 32px; backdrop-filter: blur(4px); }
+.projector-overlay.show { display: flex; }
+.projector-screen { background: #fff; width: min(1180px, 96vw); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 90px rgba(0,0,0,.45); }
+.proj-hd { background: var(--navy); color: #fff; padding: 16px 26px; display: flex; justify-content: space-between; align-items: center; }
+.proj-hd h2 { margin: 0; font-size: 22px; letter-spacing: 1px; }
+.proj-body { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; padding: 26px; }
+.proj-voucher { border: 2px solid #d8cfb8; background: var(--paper); padding: 20px; border-radius: 8px; position: relative; }
+.proj-big-field { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border: 1px solid #e5ddcb; font-size: 20px; margin-top: 10px; position: relative; }
+.proj-big-field.wrong { border: 3px solid var(--red); background: #fff6f7; }
+.hand-circle { font-family: var(--kai); color: var(--red); font-size: 22px; font-weight: 700; margin-top: 10px; }
+.proj-rules { background: #f3f8fe; border-radius: 12px; padding: 20px; }
+.proj-rules h3 { margin: 0 0 12px; color: var(--brand-deep); font-size: 20px; }
+.rule-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 15px; }
+.rule-compare div { background: #fff; padding: 12px; border-radius: 8px; border: 1px solid #d8e7f5; line-height: 1.55; }
+.proj-ft { padding: 16px 26px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; background: #f8fbfe; }
+
+/* ================= 场景 4：护照与验收报告 ================= */
+.passport-top { display: grid; grid-template-columns: minmax(360px, .9fr) minmax(480px, 1.4fr); gap: 16px; margin-bottom: 18px; }
+.passport-card { padding: 18px; display: flex; gap: 18px; align-items: center; }
+.radar-wrap { width: 210px; height: 210px; flex: none; }
+.seal-wall { padding: 18px; }
+.seal-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px; margin-top: 12px; }
+.mini-seal { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.report-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px; }
+.a4-page { background: #fff; max-width: 960px; margin: 0 auto; padding: 40px 48px; box-shadow: 0 8px 30px rgba(16,36,59,.1); border: 1px solid #e5ecf3; font-family: var(--serif); color: #1a1a1a; position: relative; }
+.a4-header { text-align: center; border-bottom: 3px solid #b91c1c; padding-bottom: 14px; margin-bottom: 20px; }
+.a4-header .org { color: #b91c1c; font-size: 22px; font-weight: 800; letter-spacing: 4px; }
+.a4-header h1 { margin: 10px 0 6px; font-size: 24px; letter-spacing: 2px; color: #111; }
+.a4-header p { margin: 0; font-size: 12px; color: #666; font-family: var(--sans); }
+.a4-page h3 { font-size: 15px; margin: 20px 0 8px; color: #111; border-left: 4px solid #0066b3; padding-left: 8px; font-family: var(--sans); }
+.a4-table { width: 100%; border-collapse: collapse; font-family: var(--sans); font-size: 12px; margin-bottom: 6px; }
+.a4-table th, .a4-table td { border: 1px solid #cfd8e3; padding: 7px 9px; text-align: left; }
+.a4-table th { background: #f0f5fa; font-weight: 700; color: #243b53; }
+.a4-foot { margin-top: 26px; padding-top: 12px; border-top: 1px solid #ddd; display: flex; justify-content: space-between; align-items: flex-end; font-size: 11px; color: #666; font-family: var(--sans); position: relative; }
+.a4-seal { color: var(--red); opacity: .88; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px); background: rgba(7,24,43,.94); color: #fff;
+  padding: 10px 18px; border-radius: 10px; font-size: 13px; z-index: 300; opacity: 0; pointer-events: none; transition: all .22s ease; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+@media (max-width: 1180px) {
+  .teller-grid, .handoff-layout, .dir-grid, .passport-top { grid-template-columns: 1fr; }
+  .seal-grid { grid-template-columns: repeat(4, 1fr); }
+  .proj-body { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+/* 打印：只输出正式验收报告 */
+@media print {
+  @page { size: A4 portrait; margin: 12mm; }
+  body { background: #fff; }
+  .demo-top, .speaker-note, .app-topbar, .scene, .report-toolbar, .clean-exit, .toast { display: none !important; }
+  body.printing-report #scene-passport { display: block !important; }
+  body.printing-report .passport-top { display: none !important; }
+  body.printing-report #scene-passport > .card:not(.a4-wrap) { display: none !important; }
+  .a4-wrap { border: 0 !important; box-shadow: none !important; background: transparent !important; padding: 0 !important; }
+  .a4-page { box-shadow: none !important; border: 0 !important; max-width: none !important; padding: 0 !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- 演示导航条（非产品本体） -->
+<div class="demo-top">
+  <div class="demo-brand">
+    <span class="tag">概念原型 v3 · 交互演示</span>
+    <span>《真柜台 · 真师傅》教学模式现象级升级 —— 配套评审报告 <code style="color:#8fc4ea">teaching-mode-ui-ux-review-2026-12-29.md</code></span>
+  </div>
+  <div class="demo-scenes" id="sceneNav">
+    <button data-scene="desk" class="active">1 柜员双屏 · 师傅带教</button>
+    <button data-scene="handoff">2 三岗协同 · AI 数字同事</button>
+    <button data-scene="director">3 教师导演舱 · 一键微课</button>
+    <button data-scene="passport">4 能力护照 · 一键验收报告</button>
+  </div>
+  <div class="demo-tools">
+    <button id="toggleClean">隐藏讲解提示（纯净演示）</button>
+  </div>
+</div>
+<button class="clean-exit" id="exitClean">退出纯净演示 (Esc)</button>
+
+<div class="speaker-note" id="speakerNote">
+  <b>演示提示 · 本幕台词</b>
+  <div id="speakerText"></div>
+</div>
+
+<!-- ===================== 产品本体顶栏 ===================== -->
+<header class="app-topbar">
+  <div class="plat-brand">
+    <div class="plat-logo">银</div>
+    <div class="txt"><b>天择教育 · 数字银行实训平台</b><small>金融职业训练舱</small></div>
+  </div>
+  <div class="top-nav">
+    <span id="navLabel">柜面实训舱</span>
+    <span>差错登记簿</span>
+    <span>我的能力护照</span>
+  </div>
+  <div class="top-right">
+    <span class="pill green" id="globalClassPill">营业中 · 课堂同步正常</span>
+    <span><span class="avatar-dot" id="globalAvatar">张</span><b id="globalUser">张佳</b> · 2026 金融科技 1 班</span>
+  </div>
+</header>
+
+<main class="workspace">
+
+<!-- ===================== 场景 1 ===================== -->
+<section class="scene active" id="scene-desk">
+  <div class="card teller-bar">
+    <div class="teller-id">
+      <span class="term-badge">机构 <b>0001</b> · 终端 <b>T02</b></span>
+      <div class="role-chip"><span class="role-dot">柜</span>综合柜员岗 · 张佳</div>
+      <span class="pill blue">柜面业务 · 项目 4</span>
+    </div>
+    <div class="seg" id="modeSeg" aria-label="案例套次（对应教学法）">
+      <button data-mode="teach" class="active">教学案例 · 师傅带教</button>
+      <button data-mode="practice">练习案例 · 独立实训</button>
+      <button data-mode="exam">考试案例 · 严格考核</button>
+    </div>
+  </div>
+
+  <div class="mode-banner teach" id="modeBanner">
+    <span id="modeBannerText">师傅带教模式：允许当场订正；首次报错讲规则与法规依据（不直接印答案），改对当场盖「已更正」章。</span>
+    <span class="pill blue" id="scorePolicyPill">计入口径：首次独立 60% + 订正掌握 40%</span>
+  </div>
+
+  <div class="teller-grid">
+    <!-- 左屏：单证夹 -->
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card dossier">
+        <div class="dossier-hd">
+          <div class="dossier-title">
+            <b>业务单证夹</b>
+            <span class="pill">本节点相关 3 袋 · 已自动收起无关档案</span>
+          </div>
+          <div class="dossier-tabs" id="dossierTabs">
+            <button data-tab="change" class="active">要素变更通知书</button>
+            <button data-tab="acct">账户资料表</button>
+            <button data-tab="id">客户证件</button>
+          </div>
+        </div>
+        <div class="dossier-body">
+          <!-- 变更通知书 -->
+          <div class="doc-sheet" id="doc-change" data-doc="change">
+            <div class="doc-title">人民币结算账户要素变更通知书</div>
+            <div class="doc-sub">银行业务档案 · 编号 BG-20261229-0042 · 本日生效</div>
+            <table class="doc-table">
+              <tbody>
+                <tr><th>客户名称</th><td>深圳市国泰科技有限公司</td></tr>
+                <tr><th>客户号</th><td>88420196</td></tr>
+                <tr><th>原结算账号</th><td style="color:#8c826b;text-decoration:line-through">6228 4804 1298 3310</td></tr>
+                <tr><th>生效日期</th><td>2026-12-29 09:30 起</td></tr>
+              </tbody>
+            </table>
+            <div class="change-card">
+              <div class="hd"><span>变更后结算账号（本节点有效）</span><span class="pill amber">已变更</span></div>
+              <div class="change-after" id="changeAfterVal">6228 4804 7712 8821</div>
+              <div class="doc-hint-tip" style="padding-right:96px;">
+                <span>原值已划线停用，录入本节点请取「变更后」值</span>
+                <button class="btn sm primary" id="copyNewAcctBtn">核对后填入此账号</button>
+              </div>
+              <div style="position:absolute;right:12px;top:6px;opacity:.88;transform:rotate(-10deg);pointer-events:none;">
+                <div class="stamp red" style="width:76px;height:76px;font-size:11px;"><div>天择科技<br>核准变更<br><span style="font-size:9px">2026.12.29</span></div></div>
+              </div>
+            </div>
+            <div class="doc-hint-tip" style="color:#8c5a00;">
+              <span>演示小技巧：不点上方按钮，直接在右侧改成原账号尾号 3310 再送审，可看到「精准识别抄了原值」的诊断。</span>
+            </div>
+          </div>
+
+          <!-- 账户资料表 -->
+          <div class="doc-sheet" id="doc-acct" data-doc="acct" style="display:none">
+            <div class="doc-title">单位银行结算账户资料表</div>
+            <div class="doc-sub">开户档案联 · 机构号 0001 · 柜面留存</div>
+            <table class="doc-table">
+              <tbody>
+                <tr class="doc-row clickable" data-copy="acctName" data-val="深圳市国泰科技有限公司"><th>账户名称</th><td>深圳市国泰科技有限公司</td></tr>
+                <tr class="doc-row" id="acctNatureRow"><th>核准账户性质</th><td><b id="natureDocVal">基本存款账户</b> <span class="pill green" style="margin-left:6px">人民银行核准</span></td></tr>
+                <tr><th>开户银行机构号</th><td style="font-family:ui-monospace,Consolas,monospace">104584000123</td></tr>
+                <tr><th>法定代表人</th><td>孙华</td></tr>
+                <tr><th>注册资本</th><td>人民币 12,500,000.00 元</td></tr>
+              </tbody>
+            </table>
+            <div class="doc-hint-tip"><span>提示：点击带「账户名称」行可直接抄录核对；账户性质请对照人行核准项选择。</span></div>
+          </div>
+
+          <!-- 客户证件 -->
+          <div class="doc-sheet" id="doc-id" data-doc="id" style="display:none">
+            <div class="doc-title">客户身份信息核验单</div>
+            <div class="doc-sub">联网核查已通过 · 二代居民身份证</div>
+            <table class="doc-table">
+              <tbody>
+                <tr><th>法定代表人</th><td>孙华</td></tr>
+                <tr><th>证件类型</th><td>居民身份证</td></tr>
+                <tr><th>公民身份号码</th><td style="font-family:ui-monospace,Consolas,monospace">440304197805124419</td></tr>
+                <tr><th>客户号</th><td>88420196</td></tr>
+                <tr><th>联网核查结果</th><td style="color:#17714f">姓名、身份证号与照片一致 · 核查通过</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 今日流水 -->
+      <div class="card ledger-card">
+        <h4><span>今日业务流水（进度即流水，替代百分比进度条）</span><span class="pill green" id="doneCountPill">已入账 2 笔</span></h4>
+        <div class="ledger-lines" id="ledgerLines">
+          <div class="ledger-line"><span>09:05</span><span>C0101 柜员签到与钱箱领用</span><span>100</span><span>业务讫</span></div>
+          <div class="ledger-line"><span>09:22</span><span>C0102 个人客户信息建立</span><span>96</span><span>业务讫</span></div>
+          <div class="ledger-line" id="ledgerPending"><span>▍09:41</span><span id="ledgerCurName">C0104 单位结算账号变更</span><span>…</span><span id="ledgerCurState">办理中</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右屏：柜员终端 -->
+    <div class="card terminal">
+      <div class="term-head">
+        <div><b>单位客户信息变更</b><small>节点 3 / 6 · 传票号 004-03</small></div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn sm" id="openGuideBtn">📖 作业指导书</button>
+          <span class="pill blue" id="termStatusPill">受理中</span>
+        </div>
+      </div>
+      <div class="ledger-strip">
+        <span>交易码 <b>2104</b></span><span>币种 <b>CNY</b></span><span>柜员 <b>10086</b></span><span>授权限额 <b>¥500,000</b></span><span>记账日期 <b>2026-12-29</b></span>
+      </div>
+
+      <div class="voucher-wrap">
+        <div class="voucher-paper">
+          <div class="v-header">
+            <h3>人民币结算业务凭证</h3>
+            <p>第一联 · 银行留存 · 字段落于格位，键盘 Enter 跳格，Ctrl+Enter 送审</p>
+          </div>
+
+          <div class="field-grid" id="fieldGrid">
+            <!-- 客户号 -->
+            <div class="f-row" data-field="custNo">
+              <div class="f-label">客户号<span class="f-src" data-goto="id">📄 来源：客户证件袋 ↗</span></div>
+              <div class="f-ctrl">
+                <input type="text" id="f-custNo" value="88420196" />
+              </div>
+            </div>
+            <!-- 结算账号 -->
+            <div class="f-row" data-field="acctNo">
+              <div class="f-label">银行结算账号<span class="f-src" data-goto="change">📄 来源：变更通知书 ↗</span></div>
+              <div class="f-ctrl">
+                <input type="text" id="f-acctNo" value="6228 4804 1298 3310" />
+                <div id="fix-acctNo"></div>
+              </div>
+            </div>
+            <!-- 账户性质 -->
+            <div class="f-row" data-field="acctType">
+              <div class="f-label">账户性质<span class="f-src" data-goto="acct">📄 来源：账户资料表 ↗</span></div>
+              <div class="f-ctrl">
+                <select id="f-acctType">
+                  <option value="一般存款账户" selected>一般存款账户</option>
+                  <option value="基本存款账户">基本存款账户</option>
+                  <option value="专用存款账户">专用存款账户</option>
+                  <option value="临时存款账户">临时存款账户</option>
+                </select>
+                <div id="fix-acctType"></div>
+              </div>
+            </div>
+            <!-- 注册资本金额分位格 -->
+            <div class="f-row" data-field="amount">
+              <div class="f-label">注册资本（元）<span class="f-src" data-goto="acct">📄 来源：账户资料表 ↗</span></div>
+              <div class="f-ctrl">
+                <div class="amt-box" title="金额分位格：自动对齐角分位，左侧自动进位">
+                  <div class="amt-cells" id="amtCellsDisplay"></div>
+                </div>
+                <div class="amt-upper"><span>系统核对大写</span><b id="amtUpperVal">壹仟贰佰伍拾万元整</b></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="v-signrow">
+            <div class="sign-cols">
+              <div>经办柜员<b>张佳</b></div>
+              <div>复核柜员<b id="signReviewer">待复核</b></div>
+              <div>授权柜员<b id="signAuth">—</b></div>
+              <div>日期<b>2026-12-29</b></div>
+            </div>
+            <div class="big-stamp-slot" id="bigStampSlot"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sticky-dock">
+        <div class="dock-status">
+          <span id="dockFillText">必填 4/4 · 分位格已对齐</span>
+          <span class="pill green" id="dockAuthPill">✓ 本笔免授权（未超限额）</span>
+          <span class="pill red" id="errCountPill" style="display:none"></span>
+        </div>
+        <div class="dock-actions">
+          <button class="btn sm" id="fillDemoWrongBtn" title="一键填入典型错例，便于现场演示师傅诊断">填入典型错例</button>
+          <button class="btn primary" id="submitDeskBtn">送审</button>
+          <button class="btn" id="nextNodeBtn" disabled>下一节点 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 场景 2 ===================== -->
+<section class="scene" id="scene-handoff">
+  <div class="card teller-bar">
+    <div class="teller-id">
+      <span class="term-badge">业务品种 <b>大额现金支取</b></span>
+      <div class="role-chip" id="hoCurrentRole"><span class="role-dot">办</span>当前身份：经办柜员 · 张佳</div>
+      <span class="pill blue">跨 3 岗位制衡 · 柜员 → 复核 → 主管授权</span>
+    </div>
+    <div class="seg" id="handoffSeg">
+      <button data-ho="teacher" class="active">模式 A · 教师审批接力（教师端联动）</button>
+      <button data-ho="ai">模式 B · AI 数字同事（一人成组）</button>
+    </div>
+  </div>
+
+  <div class="card flow-lanes">
+    <div class="lane-node done" id="lane1">
+      <div class="lane-role">第一岗 · 经办</div><div class="lane-name">综合柜员 · 张佳</div>
+      <div class="lane-meta">传票 006-01 已录入，要素自检完成</div>
+      <div class="lane-stamp stamp green stamp-anim" style="width:64px;height:64px;font-size:10px;"><div>移交<br>已签</div></div>
+    </div>
+    <div class="lane-arrow">→</div>
+    <div class="lane-node active" id="lane2">
+      <div class="lane-role">第二岗 · 复核</div><div class="lane-name" id="lane2Name">待复核柜员接手</div>
+      <div class="lane-meta" id="lane2Meta">核对账实、校验凭证真伪与要素一致性</div>
+    </div>
+    <div class="lane-arrow">→</div>
+    <div class="lane-node wait" id="lane3">
+      <div class="lane-role">第三岗 · 授权</div><div class="lane-name" id="lane3Name">网点授权主管</div>
+      <div class="lane-meta" id="lane3Meta">超柜员权限（¥50 万以上）须主管授权</div>
+      <div class="lane-stamp" id="lane3Stamp"></div>
+    </div>
+  </div>
+
+  <div class="handoff-layout">
+    <!-- 左：交接面板 -->
+    <div class="card handoff-panel">
+      <!-- 模式 A：教师审批 -->
+      <div id="hoPanelTeacher">
+        <div class="section-title"><h3>岗位交接台 · 不弹红屏，球在谁脚下一目了然</h3><span class="pill amber" id="hoStatusPill">交接中</span></div>
+        <div style="background:#f5f9fe;border:1px solid #d9e8f6;border-radius:10px;padding:14px;font-size:13px;line-height:1.7;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <b id="hoBallWho">当前等待：任课教师（李文博）确认接手</b>
+            <span class="pill blue" id="hoWaitTimer">已等待 00:38</span>
+          </div>
+          <div style="color:var(--muted);font-size:12px;">教师侧入口（已修复旧版错位）：<b>课堂控制吸顶条「接力审批 (1)」+ 全局右上角铃铛</b>同步可见，老师无需找菜单。</div>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;" id="hoActionBtns">
+            <button class="btn" id="urgeTeacherBtn">一键催办教师</button>
+            <button class="btn primary" id="mockApproveBtn">▶ 演示：模拟教师一键批准</button>
+          </div>
+        </div>
+
+        <div class="handoff-doc" id="handoffPaper">
+          <div style="text-align:center;font-family:var(--serif);font-size:17px;font-weight:700;letter-spacing:2px;">柜面业务交接单</div>
+          <div style="text-align:center;font-size:11px;color:var(--muted);margin-top:3px;">交接编号 JJ-20261229-0018 · 现金与凭证实物已双人清点</div>
+          <table class="doc-table" style="margin-top:10px;">
+            <tbody>
+              <tr><th>移交内容</th><td>大额现金支取传票 1 笔 · 金额 ¥580,000.00 · 重要空白凭证第 0042 号</td></tr>
+              <tr><th>当前交接状态</th><td id="handoffStateText">待接收方签字确认</td></tr>
+            </tbody>
+          </table>
+          <div class="sign-grid">
+            <div class="sign-box"><div class="who">移交人（经办柜员）</div><div class="sig">张佳</div></div>
+            <div class="sign-box empty" id="signBox2"><div class="who">接收人（复核柜员）</div><div class="sig">待签</div></div>
+            <div class="sign-box empty" id="signBox3"><div class="who">监交人（教师/主管）</div><div class="sig">待签</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模式 B：AI 数字同事 -->
+      <div id="hoPanelAI" style="display:none;">
+        <div class="section-title"><h3>召唤数字同事 · 一个人的内控三岗制衡</h3><span class="pill blue">离线规则引擎驱动 · 零幻觉</span></div>
+        <div class="ai-cards">
+          <div class="ai-person selected">
+            <div class="ai-avatar">周</div>
+            <div><b>复核员 · 老周</b><small>按制度逐单审要素，只挑风险点退回，绝不直接替你写答案</small></div>
+          </div>
+          <div class="ai-person" id="mgrCard">
+            <div class="ai-avatar mgr">林</div>
+            <div><b>授权主管 · 林经理</b><small>只核敏感要素授权（金额/账号/用途），批的是哪几项明明白白</small></div>
+          </div>
+        </div>
+
+        <div style="background:var(--paper);border:1px solid #e3dac5;padding:14px;border-radius:8px;">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px;font-weight:700;">当前送审单据（大额现金支票支取 ¥580,000.00）</div>
+          <table class="doc-table">
+            <tbody>
+              <tr><th>收款单位</th><td>深圳市国泰科技有限公司</td></tr>
+              <tr><th>支取金额（小写）</th><td>¥ <input type="text" id="aiAmt" value="580,000" style="width:110px;border:1px solid #c5d2e0;border-radius:4px;padding:3px 6px;font-weight:700" /> 元</td></tr>
+              <tr><th>资金用途（须与支票一致）</th><td><input type="text" id="aiPurpose" value="差旅费" style="width:180px;border:1px solid #c5d2e0;border-radius:4px;padding:3px 6px;font-weight:700" /></td></tr>
+              <tr><th>支票票面记载用途</th><td><b>设备采购款</b> <span style="color:#8c6b2f;font-size:11px">（原始凭证影像）</span></td></tr>
+            </tbody>
+          </table>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <button class="btn primary" id="aiReviewBtn">送老周复核</button>
+            <button class="btn" id="aiFixBtn">按凭证改对用途</button>
+            <button class="btn green" id="aiAuthBtn" disabled>提请林经理授权</button>
+          </div>
+          <div class="ai-timeline" id="aiTimeline">
+            <div class="ai-msg info"><div class="who-av">导</div><div>当前送审单里预置了一个典型差错：<b>资金用途填了「差旅费」，但支票票面上写的是「设备采购款」</b>。直接点「送老周复核」，看复核员怎么退单。</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右：教师视角 / 授权白名单 -->
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div class="card handoff-panel">
+        <div class="section-title"><h3>教师视角 · 实时接力工单 <small style="font-weight:400;font-size:11px;color:var(--muted)">（与上方模式 A 联动）</small></h3><span class="pill red" id="teacherBadge">待办 1</span></div>
+        <div id="teacherTicketBox" style="border:1px solid var(--line);border-radius:10px;padding:14px;background:#fff;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b>张佳 · 柜面业务 · 大额现金支取</b>
+            <span class="pill blue">请求接手「复核柜员」</span>
+          </div>
+          <p style="font-size:12px;color:var(--muted);margin:8px 0 12px;">卡在「待岗位接力」 · 经办已完成 · 课堂控制页与教学总览同步推送（不再藏进 KPI 弹窗）</p>
+          <div style="display:flex;gap:8px;">
+            <button class="btn primary sm" id="teacherApproveHereBtn">批准接手</button>
+            <button class="btn sm" id="teacherSwitchPolicyBtn">本节课切换为「学生自助换岗」</button>
+          </div>
+        </div>
+        <p style="font-size:12px;color:var(--green);margin:10px 0 0;" id="teacherFeedback">✓ 批准后学生端将自动换岗、自动清理本地脏草稿，不再出现「底部绿字已批准、弹窗红字报错」。</p>
+      </div>
+
+      <div class="auth-whitelist">
+        <b style="color:var(--brand-deep);font-size:13px;">授权为什么永不死循环？——「敏感要素白名单 + 先看后锁」</b>
+        <ul style="margin:8px 0 0;padding-left:18px;line-height:1.8;color:var(--ink-2);font-size:12px;">
+          <li><b>先补齐再授权</b>：申请授权前先跑完整必填检查，不再「先逼授权 → 补漏填 → 授权失效」死循环。</li>
+          <li><b>只锁 5 类敏感要素</b>：账号、金额、币种、利率、户名。改错别字、补联系电话不再触发重授。</li>
+          <li><b>授权看得见</b>：授权单直接列出本次核准的金额、账号与用途，不再盲批。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 场景 3 ===================== -->
+<section class="scene" id="scene-director">
+  <div class="card director-bar">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+      <div class="service-sign" id="serviceSign">● 营业中</div>
+      <b>营业导演舱 · 2026 金融科技 1 班</b>
+      <span class="pill" id="onlinePill">在线柜口 45 / 45</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <input type="text" id="bcInput" placeholder="向全班广播提示…" style="height:34px;border:1px solid var(--line-strong);border-radius:8px;padding:0 10px;width:220px;" />
+      <button class="btn" id="sendBcBtn">广播</button>
+      <button class="btn warn" id="openHandoffFromDir">接力审批 (2)</button>
+      <button class="btn primary" id="goReportBtn">生成验收报告 →</button>
+    </div>
+  </div>
+  <div id="broadcastBanner" style="display:none;background:#eaf4fc;border:1px solid #bfe0fa;color:#0b4f86;padding:9px 14px;border-radius:10px;margin-bottom:12px;font-size:13px;"></div>
+
+  <div class="dir-grid">
+    <div class="card booth-board">
+      <div class="section-title">
+        <h3>柜口实时看板 <small style="font-weight:400;color:var(--muted);font-size:12px">（按「卡住时长」自动置顶，替代 45×N 静态色块矩阵）</small></h3>
+        <div style="font-size:12px;color:var(--muted);">红=卡住超时 · 黄=待授权 · 蓝=暂停服务中</div>
+      </div>
+      <div class="booth-grid" id="boothGrid"></div>
+      <div style="margin-top:14px;padding:12px;background:#f5f9fe;border-radius:10px;border:1px solid #d9e9f7;font-size:12.5px;color:var(--ink-2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span id="interventionFeed"><b>课堂干预记录</b>：本节课暂未发起全班讲评（你在右侧发起的微课会自动记入验收报告）。</span>
+        <span class="pill green">留痕可导出</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="card insight-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="pill amber">实时错误聚类雷达</span>
+          <span style="font-size:12px;color:var(--muted);">近 2 分钟提交聚合</span>
+        </div>
+        <h3 style="margin:10px 0 4px;font-size:17px;">《单位客户信息建立》节点 3：账户性质判断失误</h3>
+        <div style="font-size:13px;color:var(--ink-2);">全班 <b>19 / 42 人（45%）</b>将「基本存款账户」误填为「一般存款账户」，共性错因：混淆存款人主办账户与借款结算账户用途。</div>
+        <div class="cluster-bar"><i></i></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px;">
+          <span style="font-size:12px;color:#8a5a00;">建议干预：3 分钟微讲解即可消除共性错误</span>
+          <button class="btn warn" id="startMicroLessonBtn">⚡ 就此考点讲 3 分钟</button>
+        </div>
+      </div>
+
+      <div class="card ev-card">
+        <div class="section-title"><h3>突发事件演练（替换「只弹一行字」的假注入）</h3><span class="pill blue">带倒计时 · 可评分</span></div>
+        <div class="ev-presets" id="evPresets">
+          <button class="btn sm" data-ev="counterfeit">疑似假币处置</button>
+          <button class="btn sm" data-ev="aml">大额可疑交易</button>
+          <button class="btn sm" data-ev="idmismatch">客户人证不符</button>
+        </div>
+        <div id="evSimBox" style="background:#fbfdff;border:1px solid var(--line);border-radius:10px;padding:12px;">
+          <div style="font-size:12px;color:var(--muted);">点击上方事件后，模拟学生端收到处置单并完成作答，观看右侧生成全班处置战报。</div>
+        </div>
+        <div id="evResultBox" style="margin-top:10px;"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 场景 4 ===================== -->
+<section class="scene" id="scene-passport">
+  <div class="passport-top">
+    <div class="card passport-card">
+      <div class="radar-wrap" id="radarSvgBox"></div>
+      <div style="flex:1;">
+        <span class="pill blue">金融职业能力护照</span>
+        <h3 style="margin:8px 0 4px;font-size:20px;">张佳 · 工牌等级：正式柜员 ★★</h3>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px;">晋级条件：独立完成 20 笔业务 + 授权合规率 ≥ 95%（当前进度 14/20）。</p>
+        <div style="font-size:12px;line-height:1.8;">
+          <div>独立正确率（真本事）：<b style="color:var(--green)">91.4%</b></div>
+          <div>订正完成率（学习力）：<b style="color:var(--brand)">97.2%</b></div>
+          <div>合规与授权规范：<b style="color:var(--ink)">100%</b></div>
+        </div>
+      </div>
+    </div>
+    <div class="card seal-wall">
+      <div class="section-title" style="margin-bottom:0;"><h3>电子印章墙与「一单一档」成长轨迹</h3><span class="pill green">每一笔都可溯源</span></div>
+      <div class="seal-grid" id="sealGrid"></div>
+      <div style="margin-top:12px;background:#f6fafd;border-radius:8px;padding:10px 12px;font-size:12px;color:var(--ink-2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span>📜 项目 4《单位结算账号变更》档案：初稿 2 处错（抄了原账号）→ 师傅讲法规 → 查变更单订正 → <b>独立掌握</b></span>
+        <span class="pill blue">证明是「学会的」，不是「抄会的」</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="report-toolbar">
+    <div style="font-size:13px;color:var(--ink-2);">
+      <b>甲方验收临门一脚</b>：下面是一份可直接放进专业评估材料盒的 A4 正式报告（OBE 目标达成度 + 干预实证）。
+      <span id="reportLiveHint" class="pill green" style="margin-left:8px;">实时联动：包含你在场景 3 刚发起的课堂干预</span>
+    </div>
+    <button class="btn primary" id="printReportBtn">🖨 打印 / 另存为 PDF</button>
+  </div>
+
+  <div class="card a4-wrap" style="padding:20px;background:#dfe7f0;">
+    <div class="a4-page" id="printArea">
+      <div class="a4-header">
+        <div class="org">天择教育 · 数字银行实训平台</div>
+        <h1>课程实施与教学目标达成度报告</h1>
+        <p>生成时间：2026-12-29 16:45 · 教学班：2026 金融科技 1 班 · 任课教师：李文博 · 报告编号：SB-OBE-20261229-01</p>
+      </div>
+
+      <h3>一、课程包与实施范围</h3>
+      <table class="a4-table">
+        <tbody>
+          <tr><th style="width:18%">课程名称</th><td style="width:32%">商业银行综合柜面与结算业务实训</td><th style="width:18%">计划学时</th><td style="width:32%">64 学时（理论 16 / 实训 48）</td></tr>
+          <tr><th>覆盖业务模块</th><td>柜面、支付结算、信贷、国际结算</td><th>内容与节点规模</th><td>60 个实训项目 · 520+ 标准业务节点 · 5121 字段级核验点</td></tr>
+          <tr><th>案例套次配置</th><td>教学案例 30%（带教） / 练习案例 30%（实训） / 考试案例 40%（考核）</td><th>仿真营业日占比</th><td>0%（教学模式纯课程评价，教师可配置）</td></tr>
+        </tbody>
+      </table>
+
+      <h3>二、教学目标（OBE 指标点）达成度矩阵</h3>
+      <table class="a4-table">
+        <thead><tr><th>课程目标编号</th><th>能力目标描述</th><th>支撑模块 / 业务证据</th><th>班级达成值</th><th>目标值</th><th>达成判定</th></tr></thead>
+        <tbody>
+          <tr><td>CO-1</td><td>规范完成柜面开户、变更、存取与凭证审核</td><td>柜面业务 23 项目 · 152 节点 · 单笔凭证电子档案</td><td><b>0.89</b></td><td>≥ 0.70</td><td style="color:#17714f;font-weight:700">达成</td></tr>
+          <tr><td>CO-2</td><td>运用支付结算法规完成票据与汇兑清算</td><td>支付结算 12 项目 · 随堂检验与变更单证据</td><td><b>0.84</b></td><td>≥ 0.70</td><td style="color:#17714f;font-weight:700">达成</td></tr>
+          <tr><td>CO-3</td><td>执行经办—复核—授权内控制衡与合规授权</td><td>岗位交接单三方签章 · 授权日志 312 条</td><td><b>0.93</b></td><td>≥ 0.75</td><td style="color:#17714f;font-weight:700">达成</td></tr>
+          <tr><td>CO-4</td><td>识别柜面操作风险与突发事件并按规程处置</td><td>突发事件处置单（假币 / 反洗钱 / 人证核验）</td><td><b id="co4Value">0.82</b></td><td>≥ 0.70</td><td style="color:#17714f;font-weight:700">达成</td></tr>
+        </tbody>
+      </table>
+
+      <h3>三、高频差错 TOP5 与教学干预实证</h3>
+      <table class="a4-table">
+        <thead><tr><th>排名</th><th>高频差错点（字段级聚合）</th><th>初错人数占比</th><th>教学干预方式</th><th>干预后订正通过率</th></tr></thead>
+        <tbody id="interventionTableBody">
+          <tr><td>1</td><td>账户性质误选（基本户 / 一般户混同）</td><td>45%（19/42）</td><td>课堂广播提醒</td><td>68%</td></tr>
+          <tr><td>2</td><td>结算账号抄录原值（未取变更后值）</td><td>33%（14/42）</td><td>随堂自查</td><td>71%</td></tr>
+          <tr><td>3</td><td>金额分位格与中文大写不一致</td><td>24%（10/42）</td><td>个人错题强化</td><td>85%</td></tr>
+        </tbody>
+      </table>
+
+      <h3>四、过程性评价证据附件索引</h3>
+      <p style="font-size:12px;font-family:var(--sans);color:#333;line-height:1.7;margin:0;">
+        本报告所有数据均来自实训平台实时落库记录，可追溯核查：① 学生逐字段提交与订正轨迹表（CSV 导出）；② 岗位接力三方签字交接单（编号 JJ-20261229-*）；③ 业务授权白名单审批记录；④ 课堂冻结与微课干预时间戳日志；⑤ 学生职业能力护照（五维画像与电子印章）。
+      </p>
+
+      <div class="a4-foot">
+        <div>数据来源：天择教育数字银行实训平台 · 数据快照哈希 <code>a91f3c72</code><br/>本报告可由任课教师签字后归档，作为课程目标达成评价与持续改进佐证。</div>
+        <div style="width:120px;display:flex;justify-content:center;">
+          <div class="stamp red a4-seal" style="width:108px;height:108px;font-size:11px;"><div>天择教育<br>实训数据中心<br><span style="font-size:10px">数据存证专用</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- 投屏讲评覆盖层 -->
+<div class="projector-overlay" id="projectorOverlay">
+  <div class="projector-screen">
+    <div class="proj-hd">
+      <h2>暂停服务 · 集中讲评 ｜ 账户性质：基本户 vs 一般户</h2>
+      <span class="pill amber" style="font-size:13px;">全班 45 个柜口已同步冻结录入</span>
+    </div>
+    <div class="proj-body">
+      <div class="proj-voucher">
+        <div style="text-align:center;font-family:var(--serif);font-size:20px;font-weight:700;">匿名典型错单 · 人民币结算业务凭证</div>
+        <div class="proj-big-field"><span>客户名称</span><b>深圳市国泰科技有限公司</b></div>
+        <div class="proj-big-field wrong"><span>账户性质</span><b style="color:var(--red)">一般存款账户 ✕</b></div>
+        <div class="hand-circle">↳ 原开户资料中人行核准为「基本存款账户」——基本户是单位的主办账户，只能开一个；一般户因借款转存开立，不能支取现金。先找「核准」二字！</div>
+        <div style="position:absolute;right:16px;top:10px;" class="stamp red stamp-anim"><div style="width:76px;height:76px;display:grid;place-items:center;font-size:12px;">课堂讲评<br>示例</div></div>
+      </div>
+      <div class="proj-rules">
+        <h3>30 秒记住这条规矩</h3>
+        <div class="rule-compare">
+          <div><b style="color:var(--brand)">基本存款账户</b><br/>单位的主办账户，日常转账结算和<b>现金收付</b>都走它；一家单位原则上<b>只能开一个</b>。</div>
+          <div><b style="color:#8a5a00">一般存款账户</b><br/>因借款或其他结算需要，在<b>基本户以外的银行</b>开立；可以转存借款，但<b>不得支取现金</b>。</div>
+        </div>
+        <div style="margin-top:16px;padding:12px;background:#fff;border-radius:8px;border:1px solid #cfe3f5;font-size:14px;line-height:1.7;">
+          <b>制度依据</b>：《人民币银行结算账户管理办法》第十一条、第十六条。<br/>
+          <span style="color:var(--green);font-weight:600;">恢复上课后：刚才答错的 19 位同学，屏幕会自动弹出这道字段的就地订正框，当场改对为止。</span>
+        </div>
+      </div>
+    </div>
+    <div class="proj-ft">
+      <span style="font-size:13px;color:var(--muted);">① 全班冻结已生效 → ② 投屏讲评中 → ③ 点击右侧恢复上课并自动下发订正</span>
+      <button class="btn primary" style="font-size:15px;padding:10px 22px;" id="endMicroLessonBtn">讲完了，恢复营业并推送就地订正 →</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  /* ---------------- 全局 Toast 与场景切换 ---------------- */
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 3200);
+  }
+
+  var speakerNotes = {
+    desk: "台词：「别的系统是交错了扣一分让你下一题，孩子永远学不会。我们的教学案例允许当场订正——首次只讲规则和金融法规依据，不直接印答案，改对了当场盖章。左边是他手里的原始单证，字段旁标了去哪袋找，既不直接喂答案，也不再让孩子在一屏几百行表格里找瞎眼。」 操作：直接点右下角「送审」（已预置 2 个典型错例：抄了原账号、账户性质选错），看红笔批注；再点批注里的「打开对应凭证核对」和「填入正确示范」，看订正后盖「业务讫」红章、左侧流水自动打印。再切顶部「练习案例」试一次，体验不给答案只给位置的差异。",
+    handoff: "台词：「过去 50 个学生一个老师，跨岗审批根本批不过来，只能让学生自己批自己走过场。现在第一，交接状态明明白白，教师端入口全局可达、一键批准，批准后学生自动换岗绝不卡红屏；第二，如果课后自学没人搭档，可以召唤 AI 数字同事——复核员老周真按规则审单退错，授权主管林经理只锁敏感要素授权。一个人也能练真正的银行三岗内控制衡。」 操作：先点「模拟教师一键批准」看交接单三方落签名、自动换岗；再切「模式 B」点「送老周复核」看退单 → 点「按凭证改对用途」再送审 → 「提请林经理授权」。",
+    director: "台词：「老师看系统不是为了看一张全是绿色的表，而是知道现在全班卡在哪、并当场讲透。系统实时聚类发现 45% 的孩子把账户性质填错，老师只需要点一下这个按钮：自动冻结全班、把匿名典型错单投屏讲评、再一键恢复营业，刚才错的学生电脑自动弹出订正框。讲评内容和时间戳还会自动写进期末的达成度报告。」 操作：点橙色按钮「⚡ 就此考点讲 3 分钟」→ 看柜口全部挂暂停牌 + 投屏讲评 → 点「恢复营业」。再点「疑似假币处置」→「加速演示：45 人提交」看突发战报。",
+    passport: "台词：「最后给主任和验收专家看这一页。学生学完带走的是五维能力护照和电子印章墙，每个分数背后都有初稿、订正、法规学习的证据链。老师点一下，直接打印出一份 A4《课程实施与目标达成度报告》——注意第三张表第一行，刚才我们在课堂上演示的那次微课干预，已经自动写进这份报告里了。期末教学评估、课程目标达成度归档，不需要老师再做一个月的 Excel。」 操作：点「打印 / 另存为 PDF」体验真正的打印输出。"
+  };
+
+  function switchScene(key) {
+    $$("#sceneNav button").forEach(function (b) { b.classList.toggle("active", b.dataset.scene === key); });
+    $$(".scene").forEach(function (s) { s.classList.toggle("active", s.id === "scene-" + key); });
+    $("speakerText").textContent = speakerNotes[key];
+    var navMap = { desk: "柜面实训舱 · 业务办理", handoff: "柜面实训舱 · 岗位协同", director: "教师工作台 · 营业导演舱", passport: "学情与评价 · 成果归档" };
+    $("navLabel").textContent = navMap[key];
+    var isTeacher = key === "director";
+    $("globalUser").textContent = isTeacher ? "李文博（教师）" : "张佳";
+    $("globalAvatar").textContent = isTeacher ? "李" : "张";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  $$("#sceneNav button").forEach(function (b) {
+    b.addEventListener("click", function () { switchScene(b.dataset.scene); });
+  });
+  $("goReportBtn").addEventListener("click", function () { switchScene("passport"); });
+
+  function setClean(on) { document.body.classList.toggle("clean-mode", on); }
+  $("toggleClean").addEventListener("click", function () { setClean(true); toast("已切换纯净产品界面，按 Esc 恢复演示讲解提示"); });
+  $("exitClean").addEventListener("click", function () { setClean(false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if ($("projectorOverlay").classList.contains("show")) return; // 投屏中须走讲完流程
+      setClean(false);
+    }
+  });
+
+  /* ================= 场景 1 逻辑 ================= */
+  var mode = "teach"; // teach | practice | exam
+  var submittedOnce = false;
+  var finished = false;
+  var correctedFields = { acctNo: false, acctType: false };
+  var ANSWERS = { custNo: "88420196", acctNo: "6228480477128821", acctType: "基本存款账户" };
+
+  function normDigits(s) { return String(s || "").replace(/[\s,]/g, ""); }
+
+  function renderAmtCells(val) {
+    // 演示固定金额：12,500,000.00 → 千万/百万/十万/万/千/百/十/元 | 角/分
+    var box = $("amtCellsDisplay");
+    var digits = ["", "", "1", "2", "5", "0", "0", "0", "0"];
+    // 千万 1、百万 2、十万 5、万 0、千 0、百 0、十 0、元 0、角 0、分 0
+    digits = ["1", "2", "5", "0", "0", "0", "0", "0", "0", "0"];
+    var html = "";
+    for (var i = 0; i < digits.length; i++) {
+      if (i === 8) html += '<span class="dot-sep">·</span>';
+      html += '<span class="' + (i >= 8 ? "amt-decimal" : "") + '" style="color:' + (digits[i] ? "#10243b" : "#b6c4d4") + '">' + digits[i] + "</span>";
+    }
+    box.innerHTML = html;
+  }
+  renderAmtCells();
+
+  function setDossierTab(tab) {
+    $$("#dossierTabs button").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
+    $$(".doc-sheet").forEach(function (d) { d.style.display = d.dataset.doc === tab ? "block" : "none"; });
+  }
+  $$("#dossierTabs button").forEach(function (b) {
+    b.addEventListener("click", function () { setDossierTab(b.dataset.tab); });
+  });
+
+  function spotlightDoc(tab, highlightSel) {
+    setDossierTab(tab);
+    var doc = $("doc-" + tab);
+    doc.classList.add("spotlight");
+    setTimeout(function () { doc.classList.remove("spotlight"); }, 2400);
+    if (highlightSel) {
+      var target = doc.querySelector(highlightSel) || $("changeAfterVal");
+      if (target) {
+        target.classList.add("hl");
+        setTimeout(function () { target.classList.remove("hl"); }, 2800);
+      }
+    }
+  }
+
+  // 来源签点击：定位到资料袋，但不自动填答案（符合教学理念）
+  $$(".f-src").forEach(function (s) {
+    s.addEventListener("click", function () {
+      var docKey = s.dataset.goto;
+      spotlightDoc(docKey, docKey === "change" ? ".change-after" : (docKey === "acct" ? "#acctNatureRow" : null));
+      toast("已为你定位到对应凭证位置——值由你自己核对录入");
+    });
+  });
+  $$(".doc-row.clickable").forEach(function (r) {
+    r.addEventListener("click", function () {
+      if (finished || mode === "exam" && submittedOnce) return;
+      var target = r.dataset.copy === "acctName" ? $("f-custNo") : null;
+      if (target) { target.value = r.dataset.val; toast("已抄录并保留来源记录"); }
+    });
+  });
+
+  $("copyNewAcctBtn").addEventListener("click", function () {
+    if (finished || (mode !== "teach" && submittedOnce)) { toast("当前状态不可修改表单"); return; }
+    $("f-acctNo").value = "6228 4804 7712 8821";
+    $("f-acctNo").focus();
+    toast("已对照《变更通知书》填入变更后账号");
+  });
+
+  // 聚焦字段 -> 左侧资料袋描边提示（教学/练习模式开启，考试关闭）
+  var focusMap = { custNo: "id", acctNo: "change", acctType: "acct", amount: "acct" };
+  Object.keys(focusMap).forEach(function (key) {
+    var input = $("f-" + key);
+    if (!input) return;
+    input.addEventListener("focus", function () {
+      if (mode === "exam" || finished) return;
+      var tab = focusMap[key];
+      setDossierTab(tab);
+      $("doc-" + tab).classList.add("spotlight");
+      setTimeout(function () { $("doc-" + tab).classList.remove("spotlight"); }, 1400);
+      $$(".f-row").forEach(function (r) { r.classList.toggle("focus-src", r.dataset.field === key); });
+    });
+  });
+
+  function setFieldState(key, state) {
+    var input = $("f-" + key);
+    if (input) { input.classList.remove("err", "ok"); if (state) input.classList.add(state); }
+  }
+
+  function clearFix(key) {
+    var box = $("fix-" + key);
+    if (box) box.innerHTML = "";
+  }
+
+  function renderFixNotes(errs) {
+    // errs: [{key, title, reason, basis}]
+    var self = this;
+    errs.forEach(function (err) {
+      var box = $("fix-" + err.key);
+      if (!box) return;
+      if (mode === "practice") {
+        box.innerHTML = '<div style="font-size:12px;color:var(--red);margin-top:5px;font-weight:600;">⚠ 本栏要素有误，请返回左侧「' + (err.key === "acctNo" ? "变更通知书" : "账户资料表") + '」重新核对（练习模式不直接给解析）</div>';
+        return;
+      }
+      if (mode === "exam") {
+        box.innerHTML = '<div style="font-size:12px;color:var(--red);margin-top:5px;">本栏核验未通过（考试案例不作答中提示）</div>';
+        return;
+      }
+      box.innerHTML =
+        '<div class="fix-note">' +
+          '<div class="fix-head"><span>✎ 师傅批注 · ' + err.title + '</span><span class="pill red">待订正</span></div>' +
+          '<div>' + err.reason + '</div>' +
+          '<div class="fix-basis">📜 制度依据：' + err.basis + '</div>' +
+          '<div class="fix-actions">' +
+            '<button class="btn sm" data-act="locate" data-key="' + err.key + '">🔍 打开对应凭证核对</button>' +
+            '<button class="btn sm" data-act="demo" data-key="' + err.key + '">查看示范（记为辅助学习）</button>' +
+          '</div>' +
+        '</div>';
+    });
+
+    $$("#fieldGrid [data-act]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var k = btn.dataset.key;
+        if (btn.dataset.act === "locate") {
+          if (k === "acctNo") spotlightDoc("change", ".change-after");
+          else spotlightDoc("acct", "#acctNatureRow");
+        } else {
+          if (k === "acctNo") $("f-acctNo").value = "6228 4804 7712 8821";
+          if (k === "acctType") $("f-acctType").value = "基本存款账户";
+          toast("已填入示范值，提交订正后将记录为「辅助学习后掌握」");
+        }
+      });
+    });
+  }
+
+  function checkErrors() {
+    var errs = [];
+    if (normDigits($("f-acctNo").value) !== ANSWERS.acctNo) {
+      var isOld = normDigits($("f-acctNo").value) === "6228480412983310";
+      errs.push({
+        key: "acctNo",
+        title: isOld ? "你填的是「变更前原账号」" : "结算账号与变更通知不一致",
+        reason: isOld
+          ? "系统比对你的输入与资料袋记录，识别出这是尾号 3310 的<b>原结算账号</b>（已于今日 09:30 停用）。请不要把划线原值录入本栏，应取《变更通知书》中的<b>变更后账号</b>。"
+          : "当前填写与生效中的结算账号不符，请核对数字位数与段落，注意区分变更前后的账号。",
+        basis: "《人民币银行结算账户管理办法》第四十七条：存款人变更账户要素应及时向开户银行办理变更手续，以变更后生效要素为准。"
+      });
+    }
+    if ($("f-acctType").value !== ANSWERS.acctType) {
+      errs.push({
+        key: "acctType",
+        title: "账户性质与人民银行核准记录不符",
+        reason: "你选择了「" + $("f-acctType").value + "」。请翻回「账户资料表」，找到加盖人行核准的账户性质一栏：基本户是存款人的主办账户。",
+        basis: "《人民币银行结算账户管理办法》第十一条、第十六条：基本存款账户是存款人因日常转账结算和现金收付需要开立的银行结算账户。"
+      });
+    }
+    return errs;
+  }
+
+  function lockForm(lock) {
+    $("f-custNo").classList.toggle("lock", lock);
+    $("f-acctNo").classList.toggle("lock", lock);
+    $("f-custNo").readOnly = lock;
+    $("f-acctNo").readOnly = lock;
+    $("f-acctType").disabled = lock;
+  }
+
+  function placeStamp(type, text, sub) {
+    var slot = $("bigStampSlot");
+    slot.innerHTML = "";
+    var d = document.createElement("div");
+    if (type === "circle") {
+      d.className = "stamp red stamp-anim";
+      d.style.width = "108px"; d.style.height = "108px"; d.style.fontSize = "17px";
+      d.innerHTML = "<div>天择科技银行<br><span style='font-size:20px'>" + text + "</span><br><span style='font-size:10px'>" + (sub || "2026.12.29") + "</span></div>";
+    } else {
+      d.className = "stamp-box blue stamp-anim";
+      d.style.fontSize = "16px";
+      d.innerHTML = text + (sub ? '<div style="font-size:11px;font-weight:400;margin-top:2px">' + sub + '</div>' : "");
+    }
+    slot.appendChild(d);
+  }
+
+  function submitDesk() {
+    if (finished) { toast("本节点已办结，可点「下一节点」继续"); return; }
+    if (mode !== "teach" && submittedOnce) {
+      toast(mode === "exam" ? "考试案例已交卷锁定" : "练习案例本节点已锁定，可在完成项目后统一重练");
+      return;
+    }
+    submittedOnce = true;
+    var errs = checkErrors();
+    var ep = $("errCountPill");
+
+    // 清理已改对字段的红框与旧提示
+    ["acctNo", "acctType"].forEach(function (k) {
+      var stillBad = errs.some(function (e) { return e.key === k; });
+      if (!stillBad) {
+        var box = $("fix-" + k);
+        if (box && box.querySelector(".fix-note")) {
+          box.innerHTML = '<div style="font-size:12px;color:var(--green);margin-top:5px;font-weight:700;">✓ 已复核更正 <span class="revise-stamp">已更正</span></div>';
+        } else if (box) box.innerHTML = "";
+        setFieldState(k, "ok");
+      }
+    });
+
+    if (errs.length === 0) {
+      finished = true;
+      lockForm(true);
+      $("termStatusPill").className = "pill green";
+      $("termStatusPill").textContent = "已办结 · 业务讫";
+      $("signReviewer").textContent = "系统复核通过";
+      $("signAuth").textContent = "—（未达限额）";
+      placeStamp("circle", "业务讫", "经办：张佳");
+      $("submitDeskBtn").disabled = true;
+      $("nextNodeBtn").disabled = false;
+      ep.style.display = "none";
+      var wasRevised = errs.length === 0 && ($("fix-acctNo").innerHTML.indexOf("已更正") >= 0 || $("fix-acctType").innerHTML.indexOf("已更正") >= 0);
+      $("dockFillText").innerHTML = wasRevised ? "订正后独立完成 · 已记入学情档案" : "首次提交全部正确 · 优秀！";
+
+      // 打印流水
+      $("ledgerCurState").textContent = "业务讫";
+      $("ledgerPending").classList.add("new");
+      $("ledgerPending").innerHTML = '<span>09:43</span><span>C0104 单位结算账号变更</span><span>100</span><span>已入账</span>';
+      $("doneCountPill").textContent = "已入账 3 笔";
+      toast("🎉 落章办结！本节点 100 分，业务流水已打印，下一节点已解锁。");
+      return;
+    }
+
+    errs.forEach(function (e) { setFieldState(e.key, "err"); });
+    $("signReviewer").textContent = "复核未通过";
+
+    if (mode === "teach") {
+      placeStamp("box", "待订正", "师傅带教 · 第 1 次退回");
+      renderFixNotes(errs);
+      ep.style.display = "inline-flex";
+      ep.textContent = "待订正 " + errs.length + " 处（不锁死，当场改会）";
+      $("dockFillText").innerHTML = "<b style='color:#c82333'>红笔已圈出 " + errs.length + " 处：先看法规错因，再回左侧凭证改对</b>";
+      toast("已退回订正（节点未锁死）：点击红批下方的「打开对应凭证核对」体验师傅引导。");
+    } else if (mode === "practice") {
+      placeStamp("box", "退回", "仅标位置 · 不给答案");
+      renderFixNotes(errs);
+      ep.style.display = "inline-flex";
+      ep.textContent = "错 " + errs.length + " 处（练习模式只定位不给解析）";
+      lockForm(true);
+      $("submitDeskBtn").disabled = true;
+      toast("练习模式：只告诉哪一栏错了，不给答案——需要学生自己回凭证找。");
+    } else {
+      placeStamp("box", "已交卷", "考试锁定");
+      renderFixNotes(errs);
+      lockForm(true);
+      $("submitDeskBtn").disabled = true;
+      ep.style.display = "inline-flex";
+      ep.textContent = "考试已交卷锁定";
+      toast("考试模式：提交即锁定，作答中不提供提示与解析。");
+    }
+  }
+
+  $("submitDeskBtn").addEventListener("click", submitDesk);
+  $("nextNodeBtn").addEventListener("click", function () {
+    toast("进入下一节点：上一节点已入账，业务数据（如客户号/账号）自动流转到新传票。");
+  });
+  $("fillDemoWrongBtn").addEventListener("click", function () {
+    if (finished || (mode !== "teach" && submittedOnce)) { toast("当前已锁定，请切到「教学案例」重新体验"); return; }
+    $("f-acctNo").value = "6228 4804 1298 3310";
+    $("f-acctType").value = "一般存款账户";
+    toast("已填入典型错例：① 抄了原账号 ② 账户性质误选一般户 —— 点「送审」看师傅诊断");
+  });
+
+  $("modeSeg").addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (!btn) return;
+    mode = btn.dataset.mode;
+    $$("#modeSeg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
+    // 重置本节点现场以便对比三种教学法
+    finished = false;
+    submittedOnce = false;
+    lockForm(false);
+    $("submitDeskBtn").disabled = false;
+    $("nextNodeBtn").disabled = true;
+    $("bigStampSlot").innerHTML = "";
+    ["acctNo", "acctType"].forEach(function (k) { clearFix(k); setFieldState(k, ""); });
+    $("errCountPill").style.display = "none";
+    $("signReviewer").textContent = "待复核";
+    $("dockFillText").textContent = "必填 4/4 · 分位格已对齐";
+
+    var banner = $("modeBanner");
+    banner.className = "mode-banner " + mode;
+    var info = {
+      teach: ["师傅带教模式：允许当场订正；首次报错讲规则与法规依据（不直接印答案），改对当场盖「已更正」章。", "计入口径：首次独立 60% + 订正掌握 40%"],
+      practice: ["独立实训模式：提交后只告诉「哪一栏错」，不显示正确答案与法规解析，逼学生回凭证自己找一次。", "计入口径：按首次独立正确率计主分"],
+      exam: ["严格考核模式：作答中无提示、无来源袋高亮、无解析，提交即锁定盖「已交卷」章，考后统一讲评。", "计入口径：考试权重 40%（可配置）"]
+    };
+    $("modeBannerText").textContent = info[mode][0];
+    $("scorePolicyPill").textContent = info[mode][1];
+    $("f-acctNo").value = "6228 4804 1298 3310";
+    $("f-acctType").value = "一般存款账户";
+    if (mode === "exam") $("modeBannerText").textContent += "（当前输入了 2 处错误用于演示）";
+  });
+
+  $("openGuideBtn").addEventListener("click", function () {
+    toast("作业指导书抽屉：业务规则、岗位职责、术语卡与法规原文都收进这里，平时不抢占表单首屏。");
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && $("scene-desk").classList.contains("active")) {
+      e.preventDefault();
+      submitDesk();
+    }
+  });
+
+  /* ================= 场景 2 逻辑 ================= */
+  var hoMode = "teacher";
+  var hoApproved = false;
+  var urgeCooldown = false;
+  $("handoffSeg").addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (!btn) return;
+    hoMode = btn.dataset.ho;
+    $$("#handoffSeg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
+    $("hoPanelTeacher").style.display = hoMode === "teacher" ? "block" : "none";
+    $("hoPanelAI").style.display = hoMode === "ai" ? "block" : "none";
+  });
+
+  function approveHandoffFlow() {
+    if (hoApproved) { toast("该交接已完成，张佳已以复核柜员身份办理"); return; }
+    hoApproved = true;
+    $("lane2Name").textContent = "复核柜员 · 张佳（已接手）";
+    $("lane2Meta").textContent = "交接自动完成 · 本地残留草稿已清理";
+    $("hoCurrentRole").innerHTML = '<span class="role-dot">核</span>当前身份：复核柜员 · 张佳';
+    $("hoStatusPill").className = "pill green";
+    $("hoStatusPill").textContent = "已接手";
+    $("hoBallWho").textContent = "交接完成！你现在是：复核柜员 张佳";
+    $("hoWaitTimer").textContent = "刚刚完成";
+    $("hoActionBtns").innerHTML = '<button class="btn primary" id="enterReviewBtn">立即开始复核办理 →</button>';
+    $("enterReviewBtn").addEventListener("click", function () { toast("无缝进入复核表单：上一岗数据已带入，身份已是复核柜员"); });
+    $("handoffStateText").textContent = "三方确认完毕，交接生效（自动落章）";
+
+    var sb2 = $("signBox2");
+    sb2.className = "sign-box";
+    sb2.innerHTML = '<div class="who">接收人（复核柜员）</div><div class="sig stamp-anim">张佳</div>';
+    var sb3 = $("signBox3");
+    sb3.className = "sign-box";
+    sb3.innerHTML = '<div class="who">监交人（教师）</div><div class="sig stamp-anim">李文博</div>';
+
+    $("lane3").className = "lane-node active";
+    $("teacherBadge").textContent = "待办 0";
+    $("teacherBadge").className = "pill green";
+    $("teacherTicketBox").innerHTML = '<div style="padding:8px 0;color:var(--green);font-weight:700;">✓ 已批准张佳接手「复核柜员」（已记入操作审计日志）</div>';
+    $("teacherFeedback").textContent = "✓ 学生端同步结果：自动切岗 + 清空旧草稿 + 交接单落三方签章，无需学生再点第二次按钮。";
+    toast("批准成功：交接单已三方落章，学生端自动切换为复核柜员。");
+  }
+
+  $("mockApproveBtn").addEventListener("click", approveHandoffFlow);
+  $("teacherApproveHereBtn").addEventListener("click", approveHandoffFlow);
+  $("teacherSwitchPolicyBtn").addEventListener("click", function () {
+    toast("已将本节课接力策略改为「单人换岗」并同步到全部学生端，缓解教师批量审批压力。");
+  });
+  $("urgeTeacherBtn").addEventListener("click", function () {
+    if (urgeCooldown) { toast("已催办过了，请稍候（防刷屏冷却 30 秒）"); return; }
+    urgeCooldown = true;
+    toast("已向李文博老师的课堂控制页和消息中心推送催办提醒（附声音角标）");
+    setTimeout(function () { urgeCooldown = false; }, 8000);
+  });
+  $("openHandoffFromDir").addEventListener("click", function () {
+    switchScene("handoff");
+    toast("从课堂控制吸顶条直接打开接力审批：这就是修复后老师的真实处理入口。");
+  });
+
+  // AI 数字同事
+  var aiReviewPassed = false;
+  $("aiFixBtn").addEventListener("click", function () {
+    $("aiPurpose").value = "设备采购款";
+    toast("已按支票票面凭证将用途更正为「设备采购款」");
+  });
+  $("aiReviewBtn").addEventListener("click", function () {
+    var tl = $("aiTimeline");
+    var thinking = document.createElement("div");
+    thinking.className = "ai-msg info";
+    thinking.innerHTML = '<div class="who-av">周</div><div>老周正在翻单核对：传票金额 ↔ 支票票面 ↔ 用途一致性校验中…</div>';
+    tl.appendChild(thinking);
+    tl.parentElement.scrollTop = tl.parentElement.scrollHeight;
+    setTimeout(function () {
+      tl.removeChild(thinking);
+      var purposeOk = $("aiPurpose").value.trim() === "设备采购款";
+      var amtOk = $("aiAmt").value.replace(/,/g, "").trim() === "580000";
+      if (!purposeOk || !amtOk) {
+        aiReviewPassed = false;
+        $("aiAuthBtn").disabled = true;
+        var msg = document.createElement("div");
+        msg.className = "ai-msg reject";
+        msg.innerHTML = '<div class="who-av" style="background:#b42333">周</div><div><b>老周盖下「复核退回」章（退回第 1 处高风险项）：</b><br/>' +
+          (!purposeOk ? "传票上的资金用途「" + $("aiPurpose").value.trim() + "」与所附现金支票票面记载的<b>「设备采购款」不一致</b>，不得按错误用途记账。请对照原始凭证改对后再送我复核。" : "传票金额与支票票面大写金额不符，请重新核对分位。") +
+          '<div style="margin-top:6px;font-family:var(--serif);color:#c82333;font-weight:800;font-size:14px;border:1.5px solid #c82333;display:inline-block;padding:2px 8px;border-radius:4px;transform:rotate(-5deg)">复核退回 · 老周</div></div>';
+        tl.appendChild(msg);
+        toast("老周退单了：只退风险点、不替你写完整答案。");
+      } else {
+        aiReviewPassed = true;
+        $("aiAuthBtn").disabled = false;
+        $("lane2Name").textContent = "复核柜员 · 老周（数字同事）";
+        $("lane2Meta").textContent = "复核通过 · 已电子签名";
+        var msg2 = document.createElement("div");
+        msg2.className = "ai-msg pass";
+        msg2.innerHTML = '<div class="who-av" style="background:#17714f">周</div><div><b>复核通过，我已签字！</b>传票要素与票面凭证一致。这笔金额 ¥580,000 超过柜员 ¥50 万权限，点击右侧「提请林经理授权」，请他审关键要素。</div>';
+        tl.appendChild(msg2);
+        $("lane3").className = "lane-node active";
+        toast("老周复核通过并签名，流转到授权主管林经理。");
+      }
+    }, 900);
+  });
+
+  $("aiAuthBtn").addEventListener("click", function () {
+    if (!aiReviewPassed) return;
+    $("mgrCard").classList.add("selected");
+    var tl = $("aiTimeline");
+    var box = document.createElement("div");
+    box.className = "ai-msg pass";
+    box.innerHTML =
+      '<div class="who-av mgr" style="background:#3c2f17">林</div><div style="flex:1;">' +
+      '<b>林经理授权核准（敏感要素白名单核验）</b>：' +
+      '<div class="auth-whitelist" style="margin:8px 0;background:#fff;">核准范围锁定：<b>金额 ¥580,000.00</b> · <b>收款单位 深圳市国泰科技有限公司</b> · <b>用途 设备采购款</b><br/><span style="color:var(--muted);font-size:11px;">注：后续若只修改备注或联系电话，本授权持续有效；改动以上三项才需重授。</span></div>' +
+      '<span style="display:inline-block;border:2.5px solid #c82333;color:#c82333;border-radius:50%;width:84px;height:84px;text-align:center;line-height:20px;padding-top:18px;font-family:var(--serif);font-weight:800;font-size:12px;" class="stamp-anim">授权业务讫<br/>林经理<br/>211008</span>' +
+      "</div>";
+    tl.appendChild(box);
+    $("lane3").className = "lane-node done";
+    $("lane3Stamp").innerHTML = '<div class="stamp red stamp-anim" style="width:64px;height:64px;font-size:10px;"><div>授权<br>通过</div></div>';
+    $("aiAuthBtn").disabled = true;
+    toast("全链路打通！经办（张佳）→ 复核（老周）→ 授权（林经理）三岗签章完整入账。");
+  });
+
+  /* ================= 场景 3 逻辑 ================= */
+  var booths = [
+    { no: "03", name: "陈墨", task: "票据承兑 · 背书连续审查", time: "14:02", state: "stuck" },
+    { no: "11", name: "周予安", task: "单位客户信息建立", time: "11:30", state: "stuck" },
+    { no: "05", name: "钱多多", task: "大额支取授权确认", time: "06:41", state: "auth" },
+    { no: "18", name: "林晓", task: "基本户开户资料审核", time: "08:12", state: "normal" },
+    { no: "22", name: "何欢", task: "账户性质要素录入", time: "03:18", state: "normal" },
+    { no: "09", name: "郑好", task: "支票金额大写核对", time: "02:55", state: "normal" },
+    { no: "31", name: "郭亮", task: "单位客户信息建立", time: "05:44", state: "auth" },
+    { no: "16", name: "许宁", task: "客户证件联网核查", time: "01:36", state: "normal" },
+    { no: "27", name: "唐悦", task: "重要空白凭证领用", time: "04:10", state: "normal" }
+  ];
+  var globalPaused = false;
+
+  function renderBooths() {
+    $("boothGrid").innerHTML = booths.map(function (b) {
+      var pill = b.state === "stuck" ? '<span class="pill red">卡住超时</span>' : b.state === "auth" ? '<span class="pill amber">待授权</span>' : '<span class="pill green">办理中</span>';
+      return '<div class="booth ' + b.state + '">' +
+        '<div class="b-top"><span>柜口 ' + b.no + '</span><span class="b-time">' + b.time + '</span></div>' +
+        '<div class="b-name"><span>' + b.name + '</span>' + pill + '</div>' +
+        '<div class="b-task">' + b.task + '</div>' +
+        (globalPaused ? '<div class="booth-paused-tag">暂 停 服 务</div>' : '') +
+        "</div>";
+    }).join("");
+    $("serviceSign").className = globalPaused ? "service-sign closed" : "service-sign";
+    $("serviceSign").textContent = globalPaused ? "❚❚ 暂停服务" : "● 营业中";
+    $("globalClassPill").className = globalPaused ? "pill red" : "pill green";
+    $("globalClassPill").textContent = globalPaused ? "课堂已冻结" : "营业中 · 课堂同步正常";
+  }
+  renderBooths();
+
+  $("serviceSign").addEventListener("click", function () {
+    globalPaused = !globalPaused;
+    renderBooths();
+    toast(globalPaused ? "已冻结全班：学生端挂出同款「暂停服务」牌并停止提交。" : "已恢复营业，学生端同步解除暂停。");
+  });
+
+  $("sendBcBtn").addEventListener("click", function () {
+    var v = $("bcInput").value.trim() || "请优先完成第 1 项目，老师稍后集中讲评易错点";
+    $("broadcastBanner").style.display = "block";
+    $("broadcastBanner").textContent = "📢 课堂广播（已同步至全部学生端顶部横幅与消息中心）：" + v;
+    toast("广播已发出");
+  });
+
+  $("startMicroLessonBtn").addEventListener("click", function () {
+    globalPaused = true;
+    renderBooths();
+    $("projectorOverlay").classList.add("show");
+  });
+
+  $("endMicroLessonBtn").addEventListener("click", function () {
+    $("projectorOverlay").classList.remove("show");
+    globalPaused = false;
+    renderBooths();
+    var timeStr = new Date().toTimeString().slice(0, 5);
+    $("interventionFeed").innerHTML = "<b>课堂干预记录（已写入验收报告）</b>：" + timeStr + " 针对「账户性质误选（19/42 人）」发起 3 分钟全班投屏微课；19 名错选学生已收到就地订正框。";
+    // 联动写入验收报告表第一行
+    var tbody = $("interventionTableBody");
+    var firstRow = tbody.querySelector("tr");
+    if (firstRow) {
+      firstRow.children[3].textContent = "一键微课讲评（" + timeStr + "）";
+      firstRow.children[4].innerHTML = "<b style='color:#17714f'>96%（订正中实时更新）</b>";
+    }
+    $("co4Value").textContent = "0.86";
+    $("reportLiveHint").textContent = "已实时收录刚才的课堂干预（" + timeStr + "）";
+    toast("已恢复营业！刚才错选的 19 名学生屏幕已自动弹出「就地订正」框，本次干预已记入报告。");
+  });
+
+  // 突发事件演练
+  var EV_CONFIG = {
+    counterfeit: {
+      title: "突发风险 · 柜台收到疑似假币",
+      desc: "客户持一张百元纸币要求存入，柜员紫外灯验钞发现磁性安全线异常。请按《假币收缴、鉴定管理办法》完成处置：",
+      opts: ["双人当面收缴，加盖蓝色「假币」戳记", "向客户出具《假币收缴凭证》", "告知客户 3 个工作日内可申请人民银行鉴定权利"],
+      leakIdx: 2, leakText: "漏选「告知客户可申请鉴定权利」"
+    },
+    aml: {
+      title: "突发风险 · 大额可疑交易报告",
+      desc: "同一账户当日分 6 笔存入现金合计 48 万元（刻意拆分规避 50 万报告限额）。请选择正确动作：",
+      opts: ["识别为「分拆交易规避限额」可疑特征", "照常办理但不出具任何记录", "登记客户身份与交易明细，提交大额/可疑交易报告"],
+      leakIdx: 2, leakText: "未提交可疑交易报告"
+    },
+    idmismatch: {
+      title: "突发风险 · 客户人证不一致",
+      desc: "客户持本人身份证代办大额取款，但人脸识别相似度仅 42%，神态慌张拒绝回答预留电话核验。请选择：",
+      opts: ["拒绝办理并妥善留存证件核查记录", "为避免投诉直接办理取款", "报告现场主管并按反洗钱异常预案升级处理"],
+      leakIdx: 0, leakText: "漏做「拒绝办理并留存核查记录」"
+    }
+  };
+  var currentEv = null;
+
+  $$("#evPresets button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      currentEv = btn.dataset.ev;
+      var cfg = EV_CONFIG[currentEv];
+      var picked = [true, currentEv === "counterfeit" ? false : true, true];
+      $("evSimBox").innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b style="color:var(--red)">⚠ ' + cfg.title + '</b><span class="pill red">倒计时 01:58</span></div>' +
+        '<div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-bottom:8px;">' + cfg.desc + '</div>' +
+        '<div id="evOpts">' + cfg.opts.map(function (o, i) {
+          return '<div class="ev-option' + (picked[i] ? " picked" : "") + '" data-i="' + i + '"><span>' + (picked[i] ? "☑" : "☐") + '</span> ' + o + "</div>";
+        }).join("") + "</div>" +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:6px;">' +
+          '<button class="btn sm" id="evSelfSubmit">以当前选择模拟 1 名学生提交</button>' +
+          '<button class="btn sm primary" id="evFastAll">▶ 加速演示：45 人作答完成出战报</button>' +
+        "</div>";
+      var options = $$("#evOpts .ev-option");
+      options.forEach(function (op) {
+        op.addEventListener("click", function () {
+          op.classList.toggle("picked");
+          op.firstElementChild.textContent = op.classList.contains("picked") ? "☑" : "☐";
+        });
+      });
+      $("evResultBox").innerHTML = "";
+      $("evSelfSubmit").addEventListener("click", function () {
+        var pickedIdx = options.map(function (o, i) { return o.classList.contains("picked") ? i : -1; }).filter(function (i) { return i >= 0; });
+        var miss = [];
+        cfg.opts.forEach(function (_, i) { if (pickedIdx.indexOf(i) < 0) miss.push(i); });
+        var score = 100 - miss.length * 25 - pickedIdx.filter(function (i) { return i === 1 && currentEv === "aml" || i === 1 && currentEv === "idmismatch"; }).length * 25;
+        score = Math.max(0, score);
+        toast("处置单已提交：本笔风险处置得分 " + score + " 分，计入「风险应对能力」维度！");
+      });
+      $("evFastAll").addEventListener("click", function () { finishEvSimulation(cfg); });
+    });
+  });
+
+  function finishEvSimulation(cfg) {
+    $("evResultBox").innerHTML =
+      '<div style="background:#f0fbf5;border:1px solid #c5ecd8;border-radius:10px;padding:12px;">' +
+      '<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;"><b style="color:var(--green)">全班处置战报 · ' + cfg.title + '</b><span>45/45 已交 · 平均用时 01:12</span></div>' +
+      '<div style="height:8px;border-radius:99px;background:#d5efe2;overflow:hidden;margin-bottom:8px;"><div style="width:82%;height:100%;background:#27ae60"></div></div>' +
+      '<div style="font-size:12px;color:var(--ink-2);line-height:1.7;">处置规范率 <b>82%</b>（优秀 15 人 / 良好 21 人 / 待重练 9 人）<br/>最常见漏项：<b style="color:var(--red)">' + cfg.leakText + '（11 人）</b><br/>已自动记入能力护照「风险处置」维度与报告 CO-4 达成值。</div>' +
+      '<button class="btn sm" style="margin-top:8px" id="evReviewBtn">一键推送错题给待重练的 9 人</button></div>';
+    $("evReviewBtn").addEventListener("click", function () { toast("已向 9 名未达标学生推送该事件重练任务，已记入教学闭环。"); });
+    toast("突发事件战报已生成，风险应对能力已计入课程目标 CO-4！");
+  }
+
+  /* ================= 场景 4：雷达图与印章墙 ================= */
+  function renderRadar() {
+    var vals = [92, 88, 96, 86, 90];
+    var labels = ["单证审核", "金额核算", "合规授权", "岗位协同", "风险处置"];
+    var cx = 105, cy = 108, R = 74;
+    function pt(i, r) {
+      var a = (-90 + i * 72) * Math.PI / 180;
+      return (cx + Math.cos(a) * r).toFixed(1) + "," + (cy + Math.sin(a) * r).toFixed(1);
+    }
+    var svg = '<svg viewBox="0 0 210 210" width="100%" height="100%">';
+    [0.25, 0.5, 0.75, 1].forEach(function (k) {
+      var poly = labels.map(function (_, i) { return pt(i, R * k); }).join(" ");
+      svg += '<polygon points="' + poly + '" fill="none" stroke="#dce7f3" stroke-width="1"/>';
+    });
+    labels.forEach(function (_, i) {
+      svg += '<line x1="' + cx + '" y1="' + cy + '" x2="' + pt(i, R).split(",")[0] + '" y2="' + pt(i, R).split(",")[1] + '" stroke="#dce7f3"/>';
+    });
+    var polyVals = vals.map(function (v, i) { return pt(i, R * v / 100); }).join(" ");
+    svg += '<polygon points="' + polyVals + '" fill="rgba(0,102,179,0.22)" stroke="#0066b3" stroke-width="2.5"/>';
+    vals.forEach(function (v, i) {
+      var p = pt(i, R * v / 100).split(",");
+      svg += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="3.5" fill="#0066b3"/>';
+      var lp = pt(i, R + 22).split(",");
+      svg += '<text x="' + lp[0] + '" y="' + (Number(lp[1]) + 4) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#2a4360">' + labels[i] + '</text>';
+      svg += '<text x="' + lp[0] + '" y="' + (Number(lp[1]) + 17) + '" text-anchor="middle" font-size="10" fill="#0066b3" font-weight="700">' + v + '</text>';
+    });
+    svg += "</svg>";
+    $("radarSvgBox").innerHTML = svg;
+  }
+  renderRadar();
+
+  var seals = ["柜面建档", "结算账户", "现金收付", "票据承兑", "汇兑清算", "信贷审查", "信用证", "内控授权"];
+  $("sealGrid").innerHTML = seals.map(function (name, i) {
+    var rot = -8 + (i % 3) * 6;
+    return '<div class="mini-seal"><div class="stamp red" style="width:68px;height:68px;font-size:11px;line-height:1.2;transform:rotate(' + rot + 'deg)"><div style="letter-spacing:1px">' + name.slice(0,2) + '<br/>' + name.slice(2) + '<br/><span style="font-size:8px;letter-spacing:0">2026</span></div></div><span style="font-size:11px">' + name + '</span></div>';
+  }).join("");
+
+  // 打印报告
+  $("printReportBtn").addEventListener("click", function () {
+    document.body.classList.add("printing-report");
+    window.print();
+    setTimeout(function () { document.body.classList.remove("printing-report"); }, 500);
+  });
+  window.addEventListener("afterprint", function () { document.body.classList.remove("printing-report"); });
+
+  // 初始化讲解提示
+  $("speakerText").textContent = speakerNotes.desk;
+})();
+</script>
+</body>
+</html>
