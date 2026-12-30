@@ -973,6 +973,25 @@
     </div>
 <script>
       (function () {
+        /* 单点登录（URL 带智云 Token）不播开屏动画，直接露出登录/大厅界面。 */
+        (function () {
+          var keys = ['token', 'TOKEN', 'accessToken']
+          function hasToken(params) {
+            for (var i = 0; i < keys.length; i++) if (params.get(keys[i])) return true
+            return false
+          }
+          var hit = hasToken(new URLSearchParams(window.location.search))
+          var rawHash = window.location.hash.replace(/^#/, '')
+          if (!hit && rawHash) {
+            hit = hasToken(new URLSearchParams(rawHash))
+            if (!hit) {
+              var qi = rawHash.indexOf('?')
+              if (qi >= 0) hit = hasToken(new URLSearchParams(rawHash.slice(qi + 1)))
+            }
+          }
+          if (hit) document.documentElement.dataset.introOff = '1'
+        })()
+
         var intro = document.getElementById('intro')
         if (!intro) return
         if (document.documentElement.dataset.introOff) {
