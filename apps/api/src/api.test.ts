@@ -3402,6 +3402,13 @@ describe("验收修复：授权金额、考试沿用、办结重做、权限与�
       // 资料卡「本笔业务要素」三种凭证各有起止号码。
       const rt = initialRuntime("counter", 2, caseNo);
       const cards = caseCardsOf("counter", 2, rt, caseNo);
+      // 「账户与产品要素」逐种列出 903 / 604 / 605 三种凭证类型。
+      const acctCard = cards.find((group) => group.source === "账户与产品要素");
+      expect(acctCard?.items).toEqual([
+        { label: "凭证类型 ①", value: "903 金卡(磁条彩卡)" },
+        { label: "凭证类型 ②", value: "604 现金支票" },
+        { label: "凭证类型 ③", value: "605 人民币转账支票" },
+      ]);
       const biz = cards.find((group) => group.source === "本笔业务要素");
       const bizMap = Object.fromEntries((biz?.items ?? []).map((item) => [item.label, item.value]));
       expect(bizMap).toMatchObject({

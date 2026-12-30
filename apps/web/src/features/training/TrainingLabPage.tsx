@@ -59,10 +59,11 @@ const moduleNames: Record<TrainingModuleKey, string> = {
 const cellLabels = ["千万", "百万", "十万", "万", "千", "百", "十", "元", "角", "分"];
 
 /**
- * 凭证流程「库管员凭证下发 / 柜员凭证领用」节点：同批申请的 604 现金支票、605 人民币转账支票
+ * 凭证流程「库管员凭证下发 / 柜员凭证领用」节点：同批申请的 903 金卡、604 现金支票、605 人民币转账支票
  * 各自成组（凭证类型 / 起始号码 / 终止号码），组头带【下发】/【领用】确认按钮。
  */
 const VOUCHER_ACTION_GROUPS = [
+  { id: "1", title: "凭证 ①", keys: ["voucherType", "startNo", "endNo"] },
   { id: "2", title: "凭证 ②", keys: ["vt2", "startNo2", "endNo2"] },
   { id: "3", title: "凭证 ③", keys: ["vt3", "startNo3", "endNo3"] },
 ] as const;
@@ -2688,7 +2689,7 @@ export function TrainingLabPage() {
   const fieldDisabled = done || spec.readOnly || blocked || frozen;
   const showHintButton = !done && !examMode && !spec.readOnly && !blocked && !frozen;
 
-  // 凭证流程（库管员凭证下发 / 柜员凭证领用）：表单含 903 金卡与 ②③ 两种凭证，②③ 各自成组并带【下发】/【领用】确认按钮。
+  // 凭证流程（库管员凭证下发 / 柜员凭证领用）：表单含 903 金卡与 ②③ 两种凭证，①②③ 各自成组并带【下发】/【领用】确认按钮。
   const nodeFieldKeys = new Set(spec.node.fields.map((field) => field.key));
   const voucherFlow = VOUCHER_ACTION_GROUPS.every((group) => group.keys.every((key) => nodeFieldKeys.has(key)));
   const voucherVerb = spec.node.name.includes("领用") ? "领用" : "下发";

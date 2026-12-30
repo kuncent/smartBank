@@ -1306,7 +1306,26 @@ export function caseCardsOf(
     }
     const acct = asRecord(caseData.acct) ?? {};
     const biz = asRecord(caseData.biz) ?? {};
-    if (Object.keys(acct).some((key) => !TELLER_KEYS.has(key))) addCard("账户与产品要素", cardItemsOf(context, moduleKey, acct));
+    // 凭证流程（项目二）：库存管理三种凭证（903 金卡 / 604 现金支票 / 605 人民币转账支票），
+    // 「账户与产品要素」逐种列出凭证类型 ① ② ③（案例 acct 只给了 903，另外两种取项目库存号段）。
+    const stockRanges = rawProjectOf(moduleKey, projectId)?.stockRanges ?? [];
+    const acctItems = cardItemsOf(context, moduleKey, acct);
+    if (stockRanges.length) {
+      const circled = ["①", "②", "③", "④", "⑤", "⑥"];
+      const voucherItems: TrainingMaterialGroup["items"] = stockRanges.map((range, index) => {
+        const value = String(range.name ?? "").trim();
+        const item: TrainingMaterialGroup["items"][number] = {
+          label: `凭证类型 ${circled[index] ?? index + 1}`,
+          value,
+        };
+        if (value.includes("→")) item.changed = true;
+        return item;
+      });
+      const otherAcctItems = acctItems.filter((item) => item.label !== labelOf(context, moduleKey, "voucherType"));
+      addCard("账户与产品要素", [...voucherItems, ...otherAcctItems]);
+    } else if (acctItems.length) {
+      addCard("账户与产品要素", acctItems);
+    }
     if (Object.keys(biz).length) {
       // 凭证流程（项目二）：903 金卡沿用原 startNo/endNo 键，资料卡补上凭证名称，与 604/605 的号段区分开。
       const bizLabels = projectId === 2 ? { startNo: "903 金卡起始号码", endNo: "903 金卡终止号码" } : undefined;
@@ -1315,7 +1334,6 @@ export function caseCardsOf(
     // 凭证 · 柜员与授权：四行固定信息，凭证类要素存在时追加「凭证号段」一行。
     const tellerRows = tellerAuthItems(context);
     // 凭证流程（项目二）：申请、下发的 903 / 604 / 605 三种凭证各有 100 个号的库存号段，同一行内逐种列出。
-    const stockRanges = rawProjectOf(moduleKey, projectId)?.stockRanges ?? [];
     if (stockRanges.length) {
       tellerRows.push({
         label: "凭证号段",
