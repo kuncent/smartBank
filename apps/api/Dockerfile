@@ -17,6 +17,7 @@ COPY packages/contracts/src ./packages/contracts/src
 COPY apps/api/src ./apps/api/src
 COPY apps/api/vendor ./apps/api/vendor
 COPY apps/api/tsconfig.json ./apps/api/tsconfig.json
+COPY apps/api/tsup.config.ts ./apps/api/tsup.config.ts
 RUN pnpm --filter @smartbank/api build
 RUN pnpm --filter @smartbank/api deploy --legacy --prod deploy
 

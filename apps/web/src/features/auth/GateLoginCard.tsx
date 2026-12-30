@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, KeyRound, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { clearSessionExpired, readSessionExpired } from "../../lib/api";
@@ -22,18 +22,26 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
     clearSessionExpired();
   }, []);
 
-  // 外部平台可能直接带 ?token= / #token= 进入：把 Token 回填到「智云 Token」输入框并切到 Token 登录方式，
-  // 由用户确认后点击「进入网点大厅」发起核验，不自动提交。
-  // Token 一读完就从地址栏抹掉，避免留在历史记录或 Referer 中。
+  // 外部平台带 ?token= / #token= 进入：直接以该 Token 调用智云登录，无需再点按钮。
+  // Token 一读完就从地址栏抹掉，避免留在历史记录或 Referer 中；失败时回填输入框并展示原因，便于手动重试。
+  const autoLoginStarted = useRef(false);
   useEffect(() => {
     const urlToken = readLoginToken(window.location.search, window.location.hash);
     if (!urlToken) return;
     stripLoginTokenFromLocation();
     setMode("token");
     setToken(urlToken);
+    if (autoLoginStarted.current) return;
+    autoLoginStarted.current = true;
     setError("");
     setNotice("");
-  }, []);
+    // 单点登录跳过入店运镜：由 TwinShowcasePage 的入店逻辑读取并消费该标记。
+    sessionStorage.setItem("smartbank_sso_skip_entry", "1");
+    void login({ token: urlToken }).catch((err: unknown) => {
+      sessionStorage.removeItem("smartbank_sso_skip_entry");
+      setError(err instanceof Error ? err.message : "身份核验失败，请稍后重试");
+    });
+  }, [login]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

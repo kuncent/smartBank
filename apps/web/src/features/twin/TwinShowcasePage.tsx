@@ -474,7 +474,10 @@ export function TwinShowcasePage() {
   // 起飞条件放在 effect 里判断：登录回调拿到的是登录前的旧闭包，不能直接读 sceneSettled。
   const handleDepart = useCallback(() => {
     if (!userRef.current) return;
-    if (!webgl || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    // 单点登录（URL 带 Token 自动核验）直接进大厅，不播入店运镜、不等场景预热。
+    const ssoSkip = sessionStorage.getItem("smartbank_sso_skip_entry") === "1";
+    if (ssoSkip) sessionStorage.removeItem("smartbank_sso_skip_entry");
+    if (!webgl || ssoSkip || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finishEntry();
       return;
     }
