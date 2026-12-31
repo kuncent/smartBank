@@ -606,7 +606,7 @@ export function drawModuleScreen(context: CanvasRenderingContext2D, input: Modul
 
   context.fillStyle = text;
   context.font = font(18, 700);
-  context.fillText("天择教育数字银行实训平台", 28, 39);
+  context.fillText("天择科技数字银行实训平台", 28, 39);
   context.fillStyle = "#8a9ab0";
   context.font = font(10, 400);
   context.fillText(preset.system, 28, 56);

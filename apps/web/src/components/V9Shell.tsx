@@ -254,7 +254,7 @@ export function V9Shell({ sub, nav, tools, leftPill, rightPill, fixed, chrome, c
               银
             </span>
             <div>
-              <b>天择教育数字银行</b>
+              <b>天择科技数字银行</b>
               <small>实训平台 · {sub}</small>
             </div>
           </div>

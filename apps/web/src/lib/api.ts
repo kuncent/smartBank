@@ -329,7 +329,7 @@ export function csvCell(value: string | number | null | undefined) {
 
 /** 导出文件名统一为「平台名_对象_主题_日期」，与教师端的导出约定一致。 */
 export function exportFileName(owner: string, topic: string) {
-  return `天择教育数字银行实训平台_${owner.trim() || "未命名"}_${topic}_${new Date().toISOString().slice(0, 10)}.csv`;
+  return `天择科技数字银行实训平台_${owner.trim() || "未命名"}_${topic}_${new Date().toISOString().slice(0, 10)}.csv`;
 }
 
 export function downloadCsv(filename: string, rows: Array<Array<string | number>>) {

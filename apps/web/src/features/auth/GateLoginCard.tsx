@@ -71,8 +71,8 @@ export function GateLoginCard({ departing }: { departing: boolean }) {
     <>
       <header className="gate-brand">
         <div>
-          <strong>天择教育数字银行实训平台</strong>
-          <span>TIANZE EDU · DIGITAL BANK TRAINING</span>
+          <strong>天择科技数字银行实训平台</strong>
+          <span>TIANZE TECH · DIGITAL BANK TRAINING</span>
         </div>
       </header>
 

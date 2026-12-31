@@ -89,7 +89,7 @@
     }).join("");
     var el = document.createElement("header");
     el.className = "topbar";
-    el.innerHTML = '<div class="brand"><span class="tz-mark">银</span><div><b>天择教育数字银行</b><small>实训平台 · ' + board.getAttribute("data-sub") + "</small></div></div>" +
+    el.innerHTML = '<div class="brand"><span class="tz-mark">银</span><div><b>天择科技数字银行</b><small>实训平台 · ' + board.getAttribute("data-sub") + "</small></div></div>" +
       '<nav class="nav" data-nav><span class="ind"></span>' + nav + "</nav>" +
       '<div class="tools"><button class="ib" data-say="搜索实训项目与业务节点"><i data-icon="search"></i></button><button class="ib" data-say="课堂通知：教师广播与事件"><i data-icon="bell"></i></button><button class="ib" data-say="帮助"><i data-icon="circle-help"></i></button><span class="sep"></span><span class="avatar" data-say="赵佳正 · 产品演示班 · 实习生 · 头像菜单可退出登录">赵</span></div>';
     board.insertBefore(el, board.firstChild);

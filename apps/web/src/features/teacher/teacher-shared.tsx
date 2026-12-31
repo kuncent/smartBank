@@ -7,7 +7,7 @@ import "./teacher-pages.css";
 
 /** 教师端共用的小工具：导出文件名、接口错误文案、加载失败提示，以及 v9 外壳的导航与药丸。 */
 
-export const PLATFORM_NAME = "天择教育数字银行实训平台";
+export const PLATFORM_NAME = "天择科技数字银行实训平台";
 
 /** 本地日期：北京时间 0–8 点导出时不能落到前一天（UTC 还在昨天）。 */
 export function todayStamp() {
