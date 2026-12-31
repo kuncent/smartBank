@@ -231,7 +231,8 @@
     "hd hd"
     "sub sub"
     "track track"
-    "score act";
+    "score score"
+    "act act";
   align-items: center;
   gap: 8px 10px;
   padding: 12px 14px;
@@ -372,25 +373,44 @@
   overflow: hidden;
 }
 
-.ct-score {
+/* 项目卡片得分：首次得分 / 平均分 / 历史最高分三口径并排；未提交时显示「—」。 */
+.ct-stats {
   grid-area: score;
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 6px;
   min-width: 0;
 }
 
-.ct-score b {
-  display: block;
-  font-family: var(--v9-num);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.1;
+.ct-stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 8px 4px;
+  border: 1px solid rgba(46, 143, 214, 0.16);
+  border-radius: 10px;
+  background: #eef5fc;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 
-.ct-score span {
-  font-size: 12px;
+.ct-stat b {
+  font-family: var(--v9-num);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--v9-ink);
+}
+
+.ct-stat span {
   color: var(--v9-ink-3);
+  font-size: 11px;
+}
+
+.ct-stat:last-child b {
+  color: #0a6b52;
 }
 
 .ct-act {

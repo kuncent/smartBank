@@ -176,6 +176,17 @@ export interface ProjectSummary {
   scoreSum: number;
 }
 
+/** 项目三口径得分汇总（首次 / 平均 / 最高）：各节点按口径取分后求和，配合节点总数换算项目得分。 */
+export interface ProjectScoreStats {
+  moduleKey: TrainingModuleKey;
+  projectId: number;
+  caseNo: number;
+  contentVersion: number;
+  firstSum: number;
+  averageSum: number;
+  bestSum: number;
+}
+
 /** 节点统计列：教师端学情用，免去解析每个节点的明细 JSON。 */
 export interface NodeAggregate {
   moduleKey: TrainingModuleKey;
@@ -602,6 +613,31 @@ export class TrainingRepository {
       nodeCount: Number(row.node_count ?? 0),
       doneNodes: Number(row.done_nodes ?? 0),
       scoreSum: Number(row.score_sum ?? 0),
+    }));
+  }
+
+  /** 某学生全部项目（项目 × 套次）的三口径得分汇总：首次 / 平均 / 最高。 */
+  projectScoreStats(userKey: string): ProjectScoreStats[] {
+    const rows = this.statement(
+      `SELECT p.module_key, p.project_id, p.case_no, p.content_version,
+              SUM(CASE WHEN n.done = 1 OR n.score_first IS NOT NULL THEN COALESCE(n.score_first, n.score) ELSE 0 END) AS first_sum,
+              SUM(CASE WHEN n.done = 1 OR n.score_avg IS NOT NULL THEN COALESCE(n.score_avg, n.score) ELSE 0 END) AS average_sum,
+              SUM(CASE WHEN n.done = 1 OR n.score_best IS NOT NULL THEN COALESCE(n.score_best, n.score) ELSE 0 END) AS best_sum
+       FROM projects p
+       LEFT JOIN nodes n
+         ON n.user_key = p.user_key AND n.module_key = p.module_key AND n.project_id = p.project_id AND n.case_no = p.case_no
+       WHERE p.user_key = ?
+       GROUP BY p.module_key, p.project_id, p.case_no
+       ORDER BY p.module_key, p.project_id, p.case_no`,
+    ).all(userKey) as unknown as Array<Record<string, SQLInputValue>>;
+    return rows.map((row) => ({
+      moduleKey: String(row.module_key) as TrainingModuleKey,
+      projectId: Number(row.project_id),
+      caseNo: Number(row.case_no),
+      contentVersion: Number(row.content_version),
+      firstSum: Number(row.first_sum ?? 0),
+      averageSum: Number(row.average_sum ?? 0),
+      bestSum: Number(row.best_sum ?? 0),
     }));
   }
 

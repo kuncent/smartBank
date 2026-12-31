@@ -189,7 +189,6 @@ interface LevelRowProps {
   /** 在列表里的序号：错峰入场的延迟按它算。 */
   index: number;
   doneNodes: number;
-  score: number;
   domainColor: string;
   frozen: boolean;
   hot: boolean;
@@ -213,13 +212,12 @@ function chapterNumber(chapter: string) {
   return single > 0 ? String(single) : text;
 }
 
-/** 一张实训关卡卡片：项目号 / 名称 / 状态 / 领域 / 节点轨道 / 得分 / 进入按钮。 */
+/** 一张实训关卡卡片：项目号 / 名称 / 状态 / 领域 / 节点轨道 / 成绩三口径 / 进入按钮。 */
 const LevelRow = memo(function LevelRow({
   project,
   caseNo,
   index,
   doneNodes,
-  score,
   domainColor,
   frozen,
   hot,
@@ -234,6 +232,13 @@ const LevelRow = memo(function LevelRow({
     project.caseLocked ? `教师锁定为${caseTabs[caseNo - 1].label}` : "",
     project.operable === false ? "教师禁用" : "",
   ].filter(Boolean);
+  // 三口径统计：首次得分 / 平均分 / 历史最高分（各节点按口径取分之和 ÷ 节点总数，未提交按 0 分）。
+  const progress = project.cases?.find((item) => item.caseNo === caseNo);
+  const fallback = caseNo === (project.caseNo ?? 1) ? project.score : 0;
+  const firstScore = progress?.firstScore ?? progress?.score ?? fallback;
+  const averageScore = progress?.averageScore ?? progress?.score ?? fallback;
+  const bestScore = progress?.bestScore ?? progress?.score ?? fallback;
+  const hasScore = doneNodes > 0 || firstScore > 0 || averageScore > 0 || bestScore > 0;
 
   return (
     <article
@@ -275,9 +280,22 @@ const LevelRow = memo(function LevelRow({
           ))}
         </div>
       </div>
-      <div className="ct-score" title="项目累计分 = 本套次各节点有效得分之和 ÷ 本项目节点总数（未提交节点按 0 分计）；不是已做节点的平均分">
-        <b>{doneNodes > 0 || score > 0 ? score : "—"}</b>
-        <span>项目累计分</span>
+      <div
+        className="ct-stats"
+        title="首次得分 = 各节点第 1 轮提交得分之和 ÷ 项目节点总数；平均分 = 各节点历次得分平均值之和 ÷ 节点总数；历史最高分 = 各节点历次最高得分之和 ÷ 节点总数；未提交节点按 0 分计"
+      >
+        <div className="ct-stat">
+          <b>{hasScore ? firstScore : "—"}</b>
+          <span>首次得分</span>
+        </div>
+        <div className="ct-stat">
+          <b>{hasScore ? averageScore : "—"}</b>
+          <span>平均分</span>
+        </div>
+        <div className="ct-stat">
+          <b>{hasScore ? bestScore : "—"}</b>
+          <span>历史最高分</span>
+        </div>
       </div>
       <div className="ct-act">
         <button
@@ -291,12 +309,12 @@ const LevelRow = memo(function LevelRow({
               : project.operable === false
                 ? "教师已禁止操作该项目，暂时不能办理"
                 : done
-                  ? "本实训全部节点已提交，可回看解析或在实训页顶部「刷分重练」"
+                  ? "本实训全部节点已提交，可回看各节点正确答案与解析"
                   : undefined
           }
           onClick={() => onEnter(project)}
         >
-          {done ? "复盘 / 刷分" : doing ? "继续实训" : "进入实训"}
+          {done ? "查看复盘" : doing ? "继续实训" : "进入实训"}
           <ArrowRight />
         </button>
       </div>
@@ -600,11 +618,6 @@ export function TrainingHubPage() {
   const doneOf = useCallback(
     (project: TrainingProjectSummary, caseNo: number) =>
       progressOf(project, caseNo)?.doneNodes ?? (caseNo === (project.caseNo ?? 1) ? project.doneNodes : 0),
-    [progressOf],
-  );
-  const scoreOf = useCallback(
-    (project: TrainingProjectSummary, caseNo: number) =>
-      progressOf(project, caseNo)?.score ?? (caseNo === (project.caseNo ?? 1) ? project.score : 0),
     [progressOf],
   );
   const entryNodeOf = useCallback(
@@ -1187,12 +1200,12 @@ export function TrainingHubPage() {
               </summary>
               <p>
                 得分口径（名词统一，不再混用）：
-                ① 项目累计分（关卡行右侧）= 该项目在当前套次下的节点有效得分之和 ÷ 本项目节点总数（未提交按 0 分）；
+                ① 项目卡片得分（关卡行）= 首次得分 / 平均分 / 历史最高分：各节点按对应口径取分后求和 ÷ 本项目节点总数（未提交按 0 分）；首次取第 1 轮提交得分，平均取历次提交得分的平均值，历史最高取历次提交的最高得分；
                 ② 单套模块累计分（圆心与套次卡）= 本模块可见项目的节点有效得分之和 ÷ 本模块节点总数（未提交按 0 分，同名节点各算各的、不去重）；
                 ③ 已做均分（圆心下方「均分」与成绩页能力分）= 已提交（含已有历史成绩）节点得分之和 ÷ 已计分节点数，未提交不计入分母；
                 ④ 本模块分：未单独指定项目套次时按开放套次归一化后的权重对三套累计分加权；有项目被指定套次（混合套次）时不加权，直接按各项目实际套次汇总；
                 ⑤ 课程总评：有实训成绩的模块累计分按模块权重加权得教学分，与仿真考核日最高分按设定比例合成，无成绩证据的分量不计权。
-                所有案例提交后统一给出正确答案与解析（考试案例仅作答中不提供提示）；单节点提交后锁定，完成整个实训后可整体刷分重练。
+                所有案例提交后统一给出正确答案与解析（考试案例仅作答中不提供提示）；单节点提交后锁定，全部节点办结后可回看各节点解析与得分。
               </p>
             </details>
 
@@ -1232,7 +1245,6 @@ export function TrainingHubPage() {
                       caseNo={caseNo}
                       index={index}
                       doneNodes={doneOf(project, caseNo)}
-                      score={scoreOf(project, caseNo)}
                       domainColor={domainColorOf(project.domain || "其他")}
                       frozen={frozen}
                       hot={hot.tab !== null && hot.tab !== ALL_DOMAIN && hot.tab === (project.domain || "其他")}

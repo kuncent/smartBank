@@ -12,6 +12,7 @@ import {
   Lightbulb,
   Lock,
   RotateCcw,
+  Scale,
   Send,
   ShieldAlert,
   TrendingUp,
@@ -26,6 +27,7 @@ import type {
   TrainingCaseNo,
   TrainingCustomerQueryResponse,
   TrainingCustomerQueryResult,
+  TrainingEffectiveScoreMode,
   TrainingFieldSpec,
   TrainingHandoff,
   TrainingModuleKey,
@@ -128,7 +130,35 @@ function formatAuthTime(value: string | number | undefined): string {
   )}:${pad(date.getSeconds())}`;
 }
 
-const scoreModeLabels: Record<string, string> = { first: "首次成绩", average: "平均成绩", best: "最高成绩" };
+/** 有效成绩口径的完整解释：刷分弹窗、评分规则弹窗与提交反馈共用同一套说法。 */
+const scoreModeCopy: Record<TrainingEffectiveScoreMode, { label: string; rule: string; effect: string }> = {
+  first: {
+    label: "首次成绩",
+    rule: "取第 1 轮提交得分计入成绩",
+    effect: "刷分会保留每次成绩，但不会改变第 1 轮已计入的成绩，适合巩固练习。",
+  },
+  average: {
+    label: "平均成绩",
+    rule: "同一节点取历次提交得分的平均值计入",
+    effect: "多练一轮会与历次成绩取平均，可能提高也可能拉低平均分，请认真作答。",
+  },
+  best: {
+    label: "最高成绩",
+    rule: "同一节点取历次提交中的最高得分计入",
+    effect: "多练一轮有机会刷新最高分，取历次最高得分计入成绩。",
+  },
+};
+
+const scoreModeCopyOf = (mode: string | undefined) =>
+  scoreModeCopy[(mode as TrainingEffectiveScoreMode) ?? "first"] ?? scoreModeCopy.first;
+
+const handoffModeCopy: Record<string, { label: string; hint: string }> = {
+  switch: { label: "本人换岗确认", hint: "换岗时由学生本人确认接手，单人即可完成全流程" },
+  peer: { label: "同学接力", hint: "跨岗位节点由同班同学确认接手后才能继续" },
+  teacher: { label: "教师审批", hint: "跨岗位节点须由教师确认接手后才能继续" },
+};
+
+const caseNameList = ["教学案例", "练习案例", "考试案例"] as const;
 
 /** 实训页面的地址形态：/training/模块/项目。 */
 const labRoute = /^\/training\/[^/]+\/\d+/;
@@ -584,27 +614,70 @@ const LabAlerts = memo(function LabAlerts({
   );
 });
 
-/** 左栏：业务情境任务（节点步骤列表）。 */
+/** 左栏：业务情境任务（节点步骤列表 + 右上角刷分入口）。 */
 const TaskSteps = memo(function TaskSteps({
   spec,
   nodeIndex,
   navNotice,
   percent,
+  refreshTone,
+  roundsCompleted,
   onOpenNode,
+  onOpenRefresh,
 }: {
   spec: TrainingProjectSpec;
   nodeIndex: number;
   navNotice: string;
   percent: number;
+  /** 刷分状态：idle=未完成全部节点；ready=全部已提交可刷分；doing=新一轮刷分进行中。 */
+  refreshTone: "idle" | "ready" | "doing";
+  roundsCompleted: number;
   onOpenNode: (node: SpecNodeOutline) => void;
+  onOpenRefresh: () => void;
 }) {
+  const mode = spec.scoringRules?.effectiveScoreMode ?? spec.scoreMode ?? "first";
+  const readyHint =
+    mode === "first"
+      ? "可点右上角「刷分」巩固练习，第 1 轮成绩保持不变"
+      : mode === "average"
+        ? "可点右上角「刷分」再练一轮，新成绩与历次取平均"
+        : "可点右上角「刷分」再练一轮，有机会刷新最高分";
   return (
     <div className="cp-col cp-col-left">
       <section className="cp-task v9-card" aria-label="业务情境任务">
-        <div className="v9-hd">
+        <div className="v9-hd cp-task-hd">
           <b>业务情境任务</b>
-          <span className="v9-pill is-brand">{spec.caseName}</span>
+          <div className="cp-task-tools">
+            <span className="v9-pill is-brand">{spec.caseName}</span>
+            {/* 刷分按钮始终可点：点击打开「刷分规则与进度」弹窗；未满足条件时弹窗说明原因，满足后才出现确认重开按钮。 */}
+            <button
+              type="button"
+              className={clsx(
+                "cp-refreshbtn",
+                refreshTone === "ready" && "is-ready",
+                refreshTone === "doing" && "is-doing",
+              )}
+              onClick={onOpenRefresh}
+              title="查看刷分规则、当前进度与解锁条件"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              刷分
+            </button>
+          </div>
         </div>
+        {refreshTone === "doing" ? (
+          <div className="cp-refreshbar is-doing" role="status">
+            <b>第 {roundsCompleted + 1} 轮刷分进行中</b>
+            <span>
+              本轮已提交 {spec.progress.doneNodes} / {spec.nodeCount} 个节点
+            </span>
+          </div>
+        ) : refreshTone === "ready" ? (
+          <div className="cp-refreshbar is-ready" role="status">
+            <b>全部节点已提交</b>
+            <span>{readyHint}</span>
+          </div>
+        ) : null}
         {navNotice ? (
           <div className="v9-alert is-warn cp-inline" role="status">
             {navNotice}
@@ -1199,7 +1272,7 @@ const FieldRow = memo(function FieldRow({
             <button
               className="cp-hintbtn"
               onClick={() => onAskCoach(field)}
-              title="申请字段提示（使用提示不扣分）"
+              title="申请字段提示（AI助教给出该字段的填写要点）"
             >
               <Lightbulb size={11} />
               提示
@@ -1300,6 +1373,8 @@ const QuizSection = memo(function QuizSection({
     const item = spec.quizResult?.find((entry) => entry.index === question.index);
     return Boolean(item && !item.ok);
   });
+  const quizFull = spec.scoringRules?.nodeFullScore ?? 100;
+  const quizDeduct = spec.scoringRules?.deductionPerError ?? 1;
   return (
     <section className="cp-quiz v9-card" ref={quizRef} aria-label="随堂检验">
       <div className="cp-quizhead">
@@ -1308,7 +1383,8 @@ const QuizSection = memo(function QuizSection({
         </span>
         <b>随堂检验</b>
         <span>
-          共 {spec.quiz.length} 题，答错一题计 1 处错误（节点得分 = 100 − 错误处数）
+          共 {spec.quiz.length} 题，答错一题计 1 处错误（节点得分 = {quizFull} − 错误处数
+          {quizDeduct === 1 ? "" : ` × ${quizDeduct}`}）
           {examMode ? "；考试案例为 3 道基础 + 2 道情景应用题" : ""}
           {onlyWrong && submitted ? "（已只看错题）" : ""}
         </span>
@@ -1388,7 +1464,7 @@ const QuizSection = memo(function QuizSection({
         )}
         <small>
           {submitted
-            ? "本节点提交后锁定；完成本实训全部节点后可整体刷分重练。"
+            ? "本节点提交后锁定；全部节点完成后，可在左侧「业务情境任务」右上角点「刷分」再练一轮。"
             : "答错也可以提交；提交后错误处会给出正确答案与解析，并按错误处数扣分。"}
         </small>
       </div>
@@ -1409,6 +1485,7 @@ const CasePanel = memo(function CasePanel({
   storyTask,
   storyReqItems,
   caseGroups,
+  onOpenRules,
 }: {
   spec: TrainingProjectSpec;
   hasStory: boolean;
@@ -1417,7 +1494,19 @@ const CasePanel = memo(function CasePanel({
   storyTask: string;
   storyReqItems: string[];
   caseGroups: Array<{ source: string; items: Array<{ label: string; value: string; changed?: boolean }> }>;
+  onOpenRules: () => void;
 }) {
+  const rules = spec.scoringRules;
+  const modeCopy = scoreModeCopyOf(rules?.effectiveScoreMode ?? spec.scoreMode);
+  const hintText = rules
+    ? rules.hintsAllowed
+      ? rules.hintDeducts
+        ? "使用提示按规则扣分"
+        : "字段提示不扣分"
+      : "考试案例作答中不提供提示"
+    : spec.caseNo === 3
+      ? "考试案例作答中不提供提示"
+      : "字段提示不扣分";
   return (
     <div className="cp-col cp-col-right">
       <section
@@ -1490,9 +1579,23 @@ const CasePanel = memo(function CasePanel({
           </div>
 
           <div className="cp-scorenote">
-            <b>计分规则</b>
-            扣分制：节点满分 100 分，每有一处填错（表单字段填错或检验题答错各计 1 处）扣 1 分，最低 0 分。所有案例提交后统一给出正确答案与解析（
-            {spec.caseNo === 3 ? "考试案例作答中不提供提示" : "字段提示不扣分"}）。完成本实训全部节点后可整体刷分重练。
+            <div className="cp-scorenote-hd">
+              <b>计分规则</b>
+              <button
+                type="button"
+                className="cp-rulesbtn"
+                onClick={onOpenRules}
+                title="查看老师当前生效的完整评分规则设置"
+              >
+                <Scale size={13} aria-hidden="true" />
+                查看老师当前设置
+              </button>
+            </div>
+            <p>
+              扣分制：节点满分 {rules?.nodeFullScore ?? 100} 分，每错一处（表单填错或检验题答错各计 1 处）扣{" "}
+              {rules?.deductionPerError ?? 1} 分，最低 {rules?.minScore ?? 0} 分；所有案例提交后统一给出正确答案与解析（
+              {hintText}）。有效成绩口径：<b>{modeCopy.label}</b>（{modeCopy.rule}）。
+            </p>
           </div>
         </div>
       </section>
@@ -1514,15 +1617,20 @@ const NextNodePrompt = memo(function NextNodePrompt({
 }) {
   const lastNode = spec.node.index >= spec.nodeCount - 1;
   const status = nextNodeStepStatus(check);
+  const lastScore = spec.nodeState.lastScore ?? spec.nodeState.score;
+  const effective = spec.nodeState.score;
+  const showEffective =
+    lastScore !== effective || ((spec.scoreMode ?? "first") !== "first" && (spec.rounds?.completed ?? 0) > 0);
+  const effectiveNote = showEffective ? `按「${scoreModeCopyOf(spec.scoreMode).label}」计入 ${effective} 分` : "";
   return (
     <div className={clsx("cp-nextbar", check.done && "is-done")} role="region" aria-label="下一节点提示">
       <div className="cp-nextbar-text">
         {check.done ? (
           <>
-            <b>✓ 本节点已提交，本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分</b>
+            <b>✓ 本节点已提交，本次得分 {lastScore} 分{effectiveNote ? `（${effectiveNote}）` : ""}</b>
             <span>
               {lastNode
-                ? "本实训全部节点已提交，可回看各节点正确答案与解析，或点击上方「刷分重练」再练一轮。"
+                ? "本实训全部节点已提交，可回看各节点正确答案与解析；想再练一轮，点左侧「业务情境任务」右上角的「刷分」。"
                 : "业务数据已记账，可供后续节点引用；错误处已在对应栏位下方给出正确答案与解析。"}
             </span>
           </>
@@ -1545,6 +1653,344 @@ const NextNodePrompt = memo(function NextNodePrompt({
           下一节点　→
         </button>
       ) : null}
+    </div>
+  );
+});
+
+/**
+ * 刷分规则与进度弹窗：点击左侧「业务情境任务」右上角「刷分」打开。
+ * 先讲清规则（按老师当前有效成绩口径动态生成）与三口径成绩，再让学决定是否开启新一轮；满足条件才能确认重开。
+ */
+const RefreshDialog = memo(function RefreshDialog({
+  spec,
+  roundsCompleted,
+  allNodesDone,
+  canRestart,
+  blockReason,
+  pending,
+  panelRef,
+  onClose,
+  onConfirm,
+}: {
+  spec: TrainingProjectSpec;
+  roundsCompleted: number;
+  allNodesDone: boolean;
+  canRestart: boolean;
+  blockReason: string;
+  pending: boolean;
+  panelRef: ReturnType<typeof useDialogA11y>;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const rules = spec.scoringRules;
+  const mode = (rules?.effectiveScoreMode ?? spec.scoreMode ?? "first") as TrainingEffectiveScoreMode;
+  const modeCopy = scoreModeCopyOf(mode);
+  const stats = spec.projectStats ?? {
+    firstScore: spec.progress.score,
+    averageScore: spec.progress.score,
+    bestScore: spec.progress.score,
+  };
+  const statItems: Array<{ key: TrainingEffectiveScoreMode; label: string; value: number; hint: string }> = [
+    { key: "first", label: "首次得分", value: stats.firstScore, hint: "各节点第 1 轮得分" },
+    { key: "average", label: "平均分", value: stats.averageScore, hint: "各节点历次得分平均" },
+    { key: "best", label: "历史最高分", value: stats.bestScore, hint: "各节点历次最高得分" },
+  ];
+  const inProgress = Boolean(spec.rounds?.inProgress);
+  const nextRound = roundsCompleted + 1;
+  return (
+    <div className="cp-know-layer cp-rules-layer" onClick={onClose}>
+      <div
+        className="cp-rules-modal cp-refresh-modal"
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cp-refresh-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="cp-rules-head">
+          <div>
+            <b id="cp-refresh-title">
+              <RotateCcw size={16} aria-hidden="true" /> 刷分规则与进度
+            </b>
+            <span>完成本实训全部节点后可整体重开再练一轮；单节点提交后仍锁定，不能回改。</span>
+          </div>
+          <button type="button" onClick={onClose} aria-label="关闭刷分规则与进度">
+            关闭 ✕
+          </button>
+        </div>
+        <div className="cp-rules-body">
+          <div className="cp-rf-stats" aria-label="本项目三种统计口径得分">
+            {statItems.map((item) => (
+              <div key={item.key} className={clsx("cp-rf-stat", mode === item.key && "is-active")}>
+                {mode === item.key ? <em className="cp-rf-badge">当前计入成绩</em> : null}
+                <small>{item.label}</small>
+                <b>
+                  {item.value}
+                  <i>分</i>
+                </b>
+                <span>{item.hint}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="cp-rf-mode">
+            <b>
+              老师设定的有效成绩口径：{modeCopy.label}
+            </b>
+            <span>
+              {modeCopy.rule}；{modeCopy.effect}
+            </span>
+          </div>
+
+          <div className="cp-rf-progress">
+            <div>
+              <small>已完成轮次</small>
+              <b>{roundsCompleted} 轮</b>
+            </div>
+            <div>
+              <small>当前进度</small>
+              <b>
+                {spec.progress.doneNodes} / {spec.nodeCount} 个节点
+              </b>
+            </div>
+            <div>
+              <small>本轮状态</small>
+              <b>
+                {inProgress
+                  ? `第 ${nextRound} 轮进行中`
+                  : allNodesDone
+                    ? "全部已提交"
+                    : roundsCompleted > 0
+                      ? "待开始新一轮"
+                      : "首轮办理中"}
+              </b>
+            </div>
+          </div>
+
+          <div className="cp-rf-rules">
+            <b>刷分前请先了解</b>
+            <ol>
+              <li>
+                <em>怎么重开</em>
+                本实训 {spec.nodeCount} 个节点将全部重新开放，从节点 1 起按顺序重新办理；每个节点提交后立即锁定。
+              </li>
+              <li>
+                <em>成绩保留</em>
+                历次提交的成绩都会保留，不会清空或覆盖历史记录。
+              </li>
+              <li>
+                <em>成绩怎么算</em>
+                {modeCopy.effect} 项目与节点得分都按「{modeCopy.label}」取分后求和 ÷ 节点总数计算。
+              </li>
+              <li>
+                <em>判分规则</em>
+                节点满分 {rules?.nodeFullScore ?? 100} 分，每错一处（表单填错或检验题答错各计 1 处）扣{" "}
+                {rules?.deductionPerError ?? 1} 分，最低 {rules?.minScore ?? 0} 分；
+                {rules && !rules.hintsAllowed ? "考试案例作答中不提供提示" : rules?.hintDeducts ? "使用提示按规则扣分" : "字段提示不扣分"}。
+              </li>
+            </ol>
+          </div>
+
+          {!canRestart ? (
+            <div className="cp-rf-why" role="status">
+              <b>现在还不能开启新一轮刷分</b>
+              <span>{blockReason || "请完成全部节点并确认当前可办理后再试。"}</span>
+            </div>
+          ) : null}
+        </div>
+        <div className="cp-rules-foot">
+          <small>
+            {canRestart
+              ? `点击「开始第 ${nextRound} 轮刷分」后立即重开，无需教师确认。`
+              : "条件满足后，右上角「刷分」按钮会变为绿色提示。"}
+          </small>
+          <button type="button" className="v9-btn" disabled={pending} onClick={onClose}>
+            {canRestart ? "再想想" : "知道了"}
+          </button>
+          {canRestart ? (
+            <button
+              type="button"
+              className="v9-btn is-primary"
+              disabled={pending}
+              onClick={onConfirm}
+              title={`整体重开本实训，开始第 ${nextRound} 轮刷分`}
+            >
+              {pending ? "重开中..." : `开始第 ${nextRound} 轮刷分`}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/** 评分规则弹窗：把老师当前生效的评分设置按「怎么得分 / 成绩怎么算 / 办理规则」讲清楚。 */
+const ScoringRulesDialog = memo(function ScoringRulesDialog({
+  spec,
+  panelRef,
+  onClose,
+}: {
+  spec: TrainingProjectSpec;
+  panelRef: ReturnType<typeof useDialogA11y>;
+  onClose: () => void;
+}) {
+  const rules = spec.scoringRules;
+  if (!rules) return null;
+  const modeCopy = scoreModeCopyOf(rules.effectiveScoreMode);
+  const handoff = handoffModeCopy[rules.handoffMode] ?? handoffModeCopy.switch;
+  const caseWeightText = caseNameList
+    .map((name, index) => `${name} ${rules.caseWeights[index] ?? 0}%`)
+    .join(" · ");
+  const moduleWeightText = (Object.keys(moduleNames) as TrainingModuleKey[])
+    .map((key) => `${moduleNames[key]} ${rules.moduleWeights[key] ?? 0}%`)
+    .join(" · ");
+  const openText = rules.openCases.length
+    ? rules.openCases.map((no) => caseNameList[no - 1]).join("、")
+    : "暂未开放任何套次";
+  return (
+    <div className="cp-know-layer cp-rules-layer" onClick={onClose}>
+      <div
+        className="cp-rules-modal"
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cp-rules-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="cp-rules-head">
+          <div>
+            <b id="cp-rules-title">
+              <Scale size={16} aria-hidden="true" /> 评分规则 · 老师当前设置
+            </b>
+            <span>以下为老师在本班实训计划中生效的设置；老师调整并发布后，本页会自动同步。</span>
+          </div>
+          <button type="button" onClick={onClose} aria-label="关闭评分规则">
+            关闭 ✕
+          </button>
+        </div>
+        <div className="cp-rules-body">
+          <div className="cp-rules-hero">
+            <span className="v9-pill is-brand">有效成绩口径</span>
+            <b>{modeCopy.label}</b>
+            <p>
+              {modeCopy.rule}。{modeCopy.effect}
+            </p>
+          </div>
+
+          <section className="cp-rules-sec">
+            <h4>怎么得分</h4>
+            <dl className="cp-rules-list">
+              <div>
+                <dt>节点得分</dt>
+                <dd>
+                  满分 {rules.nodeFullScore} 分；每错一处（表单填错或随堂检验答错各计 1 处）扣{" "}
+                  {rules.deductionPerError} 分，最低 {rules.minScore} 分。
+                  <em>
+                    节点得分 = max(0, {rules.nodeFullScore} − 错误处数 × {rules.deductionPerError})
+                  </em>
+                </dd>
+              </div>
+              <div>
+                <dt>随堂检验</dt>
+                <dd>
+                  {rules.quizRequired
+                    ? "本节点有随堂检验题，须全部作答并与实训表单一起提交，答错也可提交"
+                    : "本节点无随堂检验题"}
+                  ；{rules.quizHasPassLine ? "单独设合格线" : "不单独设合格线，答错按错误处数扣分"}。
+                  <em>提交后统一给出正确答案与解析。</em>
+                </dd>
+              </div>
+              <div>
+                <dt>字段提示</dt>
+                <dd>
+                  {rules.hintsAllowed
+                    ? rules.hintDeducts
+                      ? "可以使用提示，使用后按规则扣分"
+                      : "可以使用提示，不扣分，仅记录使用次数"
+                    : "当前为考试案例，作答中不提供提示"}
+                  。
+                </dd>
+              </div>
+              <div>
+                <dt>案例资料</dt>
+                <dd>{rules.materialCopyAllowed ? "允许复制案例资料，方便对照录入" : "已禁止复制案例资料，请对照资料手动录入"}。</dd>
+              </div>
+              <div>
+                <dt>实验记录</dt>
+                <dd>{rules.exportAllowed ? "允许导出实验记录（CSV）" : "未开放实验记录导出"}。</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="cp-rules-sec">
+            <h4>成绩怎么算</h4>
+            <dl className="cp-rules-list">
+              <div>
+                <dt>有效成绩口径</dt>
+                <dd>
+                  {modeCopy.label}：{modeCopy.rule}。
+                  <em>{modeCopy.effect}</em>
+                </dd>
+              </div>
+              <div>
+                <dt>案例权重</dt>
+                <dd>
+                  {caseWeightText}
+                  <em>未开放套次权重为 0，已按开放套次归一化折算。</em>
+                </dd>
+              </div>
+              <div>
+                <dt>模块权重</dt>
+                <dd>
+                  本模块「{moduleNames[spec.moduleKey]}」占课程总评 {rules.moduleWeight}%。
+                  <em>四模块权重：{moduleWeightText}</em>
+                </dd>
+              </div>
+              <div>
+                <dt>课程总评</dt>
+                <dd>
+                  教学得分占 {rules.scoreWeights.teaching}%，仿真考核占 {rules.scoreWeights.simulation}%。
+                  <em>教学得分按模块累计分与模块权重加权；仿真取考核日最高分。</em>
+                </dd>
+              </div>
+              <div>
+                <dt>及格与等级</dt>
+                <dd>
+                  及格线 {rules.passLine} 分；优秀 ≥ {rules.gradeLines.excellent} 分，良好 ≥ {rules.gradeLines.good} 分，合格 ≥ {rules.gradeLines.pass} 分。
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="cp-rules-sec">
+            <h4>办理规则</h4>
+            <dl className="cp-rules-list">
+              <div>
+                <dt>岗位接力</dt>
+                <dd>
+                  {handoff.label}
+                  <em>{handoff.hint}</em>
+                </dd>
+              </div>
+              <div>
+                <dt>开放套次</dt>
+                <dd>
+                  {openText}
+                  <em>未开放套次不可切换，也不计入案例权重。</em>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <div className="cp-rules-foot">
+          <small>对规则有疑问，可向任课老师确认；老师调整设置后学生端会同步更新。</small>
+          <button type="button" className="v9-btn is-primary" onClick={onClose}>
+            知道了
+          </button>
+        </div>
+      </div>
     </div>
   );
 });
@@ -1672,6 +2118,13 @@ export function TrainingLabPage() {
     setAuthErr("");
   }, []);
   const authPanelRef = useDialogA11y(authOpen, closeAuth);
+  // 刷分规则与进度弹窗（左侧任务卡右上角「刷分」入口）与评分规则弹窗（右栏「查看老师当前设置」入口）。
+  const [refreshOpen, setRefreshOpen] = useState(false);
+  const closeRefresh = useCallback(() => setRefreshOpen(false), []);
+  const refreshPanelRef = useDialogA11y(refreshOpen, closeRefresh);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const closeRules = useCallback(() => setRulesOpen(false), []);
+  const rulesPanelRef = useDialogA11y(rulesOpen, closeRules);
   // 字段容器：驳回明细点击后据此滚动定位到对应字段。
   const fieldRefs = useRef(new Map<string, HTMLDivElement>());
   const [flashField, setFlashField] = useState("");
@@ -1684,10 +2137,9 @@ export function TrainingLabPage() {
   const clampedTo = useRef<number | null>(null);
   // 岗位卡 + 节点卡的折叠：窄矮档位默认收起成一行摘要条，是否显示摘要条由样式按视口决定。
   const [topOpen, setTopOpen] = useState(false);
-  // P1-2：只看错题过滤、错项清单下拉；P1-5：整实训刷分内联确认条。
+  // P1-2：只看错题过滤、错项清单下拉。
   const [onlyWrong, setOnlyWrong] = useState(false);
   const [wrongListOpen, setWrongListOpen] = useState(false);
-  const [confirmRestart, setConfirmRestart] = useState(false);
   // 提交后的印章动效：复核中 → 落章（业务办结 / 待补正），3 秒后回到已办结常驻章。
   const [stamp, setStamp] = useState<StampFx | null>(null);
   const stampTimers = useRef<number[]>([]);
@@ -1851,7 +2303,6 @@ export function TrainingLabPage() {
     setFlashField("");
     setOnlyWrong(false);
     setWrongListOpen(false);
-    setConfirmRestart(false);
     setLocalAuth(null);
     wrongJumpRef.current = 0;
     // 越界回退时节点序号没变，不清回退说明；学生自己换到别的节点才清掉。
@@ -2011,12 +2462,28 @@ export function TrainingLabPage() {
           setStamp((current) => (current && current.seq === seq ? null : current));
         }, 3200),
       );
+      const resultMode = result.scoreMode ?? spec?.scoreMode ?? "first";
+      const resultModeCopy = scoreModeCopyOf(resultMode);
+      const effective = result.effectiveScore ?? result.nodeScore;
+      const doneAfter = spec ? Math.min(spec.nodeCount, spec.progress.doneNodes + 1) : 0;
+      const allDoneAfter = Boolean(spec && spec.nodeCount > 0 && doneAfter >= spec.nodeCount);
+      const quizPart = result.quiz
+        ? `：表单 ${wrongFields} 项、检验 ${wrongQuiz} 题`
+        : wrongFields
+          ? `：表单 ${wrongFields} 项`
+          : "";
+      const fixPart = errors > 0 ? "错误处的正确答案与解析已标在对应栏位下方。" : "";
+      const effectivePart =
+        effective === result.nodeScore
+          ? `按当前「${resultModeCopy.label}」口径，本节点计入成绩 ${effective} 分。`
+          : `本次 ${result.nodeScore} 分；按当前「${resultModeCopy.label}」口径（${resultModeCopy.rule}），本节点计入成绩 ${effective} 分。`;
+      const nextPart = allDoneAfter
+        ? "本实训全部节点已提交；想再练一轮，可点左侧「业务情境任务」右上角的「刷分」。"
+        : `可继续进入下一节点；全部节点提交后，可在左侧「业务情境任务」右上角点「刷分」再练一轮。`;
       setMessage({
         tone: errors === 0 ? "ok" : "warn",
         head: errors === 0 ? "✓ 本节点已提交 · 全部正确" : "⚠ 本节点已提交 · 错误处已给出解析",
-        text: `节点得分 ${result.nodeScore} 分（100 − 错误 ${errors} 处${
-          result.quiz ? `：表单 ${wrongFields} 项、检验 ${wrongQuiz} 题` : wrongFields ? `：表单 ${wrongFields} 项` : ""
-        }）。错误处的正确答案与解析已标在对应栏位下方，可继续进入下一节点；完成本实训全部节点后可整体刷分。`,
+        text: `节点得分 ${result.nodeScore} 分（100 − 错误 ${errors} 处${quizPart}）；${effectivePart}${fixPart}${nextPart}`,
       });
       refresh();
     },
@@ -2056,19 +2523,20 @@ export function TrainingLabPage() {
       setQuizPicks({});
       setOnlyWrong(false);
       setWrongListOpen(false);
-      setConfirmRestart(false);
       setLocalAuth(null);
       clearStamp();
+      setRefreshOpen(false);
+      const restartMode = scoreModeCopyOf(spec?.scoringRules?.effectiveScoreMode ?? spec?.scoreMode);
       setMessage({
         tone: "ok",
         head: `✓ 已开始第 ${result.nextRound} 轮刷分`,
-        text: `本实训已整体重开，计分口径为「${scoreModeLabels[spec?.scoreMode ?? "first"] ?? "首次成绩"}」，历次成绩已保留。请从节点 1 重新按顺序办理。`,
+        text: `本实训 ${spec?.nodeCount ?? ""} 个节点已全部重新开放，请从节点 1 起按顺序重新办理（单节点提交后仍锁定）。历次成绩已保留，当前有效成绩口径「${restartMode.label}」：${restartMode.rule}；${restartMode.effect}`,
       });
       if (nodeIndex !== 0) setQuery({ node: "0", case: String(caseNo) });
       refresh();
     },
     onError: (mutationError) => {
-      setConfirmRestart(false);
+      setRefreshOpen(false);
       setMessage({
         tone: "err",
         head: "刷分重开失败",
@@ -2501,12 +2969,32 @@ export function TrainingLabPage() {
   const nextNodeBlockedReason = nextNodeBlockReason(nextNodeCheck);
   const wrongQuizCount = (spec?.quizResult ?? []).filter((item) => !item.ok).length;
   const totalWrong = failedRecords.length + wrongQuizCount;
-  const scoreMode = spec?.scoreMode ?? "first";
-  const scoreModeLabel = scoreModeLabels[scoreMode] ?? "首次成绩";
+  const scoreMode = spec?.scoringRules?.effectiveScoreMode ?? spec?.scoreMode ?? "first";
+  const scoreModeLabel = scoreModeCopyOf(scoreMode).label;
   const roundsCompleted = spec?.rounds?.completed ?? 0;
   const inRestartRound = Boolean(spec?.rounds?.inProgress);
   const allNodesDone = Boolean(spec && spec.nodeCount > 0 && spec.progress.doneNodes >= spec.nodeCount);
-  const canRestartProject = Boolean(spec?.rounds?.canRestart && !spec.readOnly && !frozen && !restart.isPending);
+  // 不能刷分的原因（按学生看得懂的优先级说明）；为空表示满足重开条件。
+  const restartBlockReason = !spec
+    ? ""
+    : frozen
+      ? "课堂已冻结：请等待教师恢复课堂后再刷分。"
+      : spec.readOnly
+        ? "教师已把本项目设为「仅可见」，当前不能办理或刷分。"
+        : !isCaseOpen(spec.openCases, caseNo)
+          ? `${caseNameList[caseNo - 1]}暂未对本班开放，教师开放后才能刷分。`
+          : !allNodesDone
+            ? `还有 ${Math.max(0, spec.nodeCount - spec.progress.doneNodes)} 个节点未提交，全部节点提交后才能开启新一轮刷分。`
+            : spec.rounds && !spec.rounds.canRestart
+              ? "当前条件暂不允许刷分，请稍后重试或联系任课老师。"
+              : "";
+  const canRestartProject = Boolean(spec?.rounds?.canRestart && !restartBlockReason);
+  // 左侧任务卡状态：新一轮进行中（蓝）/ 全部提交且可刷分（绿）/ 普通（无状态条）。
+  const refreshTone: "idle" | "ready" | "doing" = inRestartRound
+    ? "doing"
+    : allNodesDone && canRestartProject
+      ? "ready"
+      : "idle";
   const wrongTargets = useMemo(() => {
     const list: Array<{ kind: "field" | "quiz"; id: string; label: string; fieldKey?: string; quizIndex?: number }> = [];
     for (const record of failedRecords) {
@@ -2592,6 +3080,8 @@ export function TrainingLabPage() {
   const dismissClassNotice = useCallback(() => setClassNotice(""), []);
   const dismissLiveHint = useCallback(() => setLiveHintClosed(true), []);
   const openKnowledge = useCallback(() => setKnowOpen(true), []);
+  const openRefresh = useCallback(() => setRefreshOpen(true), []);
+  const openRules = useCallback(() => setRulesOpen(true), []);
   const openRolePicker = useCallback(() => setRolePickerOpen(true), []);
   const toggleTop = useCallback(() => setTopOpen((current) => !current), []);
   const pickQuiz = useCallback((questionIndex: number, optionIndex: number) => {
@@ -2685,6 +3175,13 @@ export function TrainingLabPage() {
   }
 
   const nodeStatus = done ? "已办结" : gate === "handoff" ? "待岗位接力" : gate === "locked" ? "待上一节点" : "办理中";
+  // 本次提交得分与按当前有效成绩口径计入的节点得分：口径折算后不同时给出说明。
+  const lastScore = spec.nodeState.lastScore ?? spec.nodeState.score;
+  const effectiveNodeScore = spec.nodeState.score;
+  const effectiveNote =
+    lastScore !== effectiveNodeScore || (scoreMode !== "first" && roundsCompleted > 0)
+      ? `按「${scoreModeLabel}」计入 ${effectiveNodeScore} 分`
+      : "";
   // 禁用（已办结 / 只读项目 / 流程未到 / 课堂冻结）与只读（授权回填）交给样式区分。
   const fieldDisabled = done || spec.readOnly || blocked || frozen;
   const showHintButton = !done && !examMode && !spec.readOnly && !blocked && !frozen;
@@ -2810,8 +3307,17 @@ export function TrainingLabPage() {
       />
 
       <div className="cp-cols">
-        {/* 左栏：业务情境任务 */}
-        <TaskSteps spec={spec} nodeIndex={nodeIndex} navNotice={navNotice} percent={percent} onOpenNode={openNode} />
+        {/* 左栏：业务情境任务（右上角「刷分」入口；解锁条件与规则见刷分弹窗） */}
+        <TaskSteps
+          spec={spec}
+          nodeIndex={nodeIndex}
+          navNotice={navNotice}
+          percent={percent}
+          refreshTone={refreshTone}
+          roundsCompleted={roundsCompleted}
+          onOpenNode={openNode}
+          onOpenRefresh={openRefresh}
+        />
 
         {/* 中栏：岗位带 → 节点卡 → 凭证 → 提交栏 → 随堂检验 */}
         <div className="cp-col cp-col-mid">
@@ -2819,74 +3325,6 @@ export function TrainingLabPage() {
             <div className="v9-alert is-warn" role="status">
               <b>已回退到最后一个节点</b>
               {clampNote}
-            </div>
-          ) : null}
-
-          {/* 整实训刷分横幅：完成一整个实训后可整体重开刷分；刷分中途展示本轮进度与计分口径 */}
-          {inRestartRound ? (
-            <div className="cp-restart-banner is-doing" role="status" aria-label="刷分进度">
-              <div>
-                <b>第 {roundsCompleted + 1} 轮刷分进行中</b>
-                <span>
-                  本轮已提交 {spec.progress.doneNodes} / {spec.nodeCount} 个节点 · 计分口径：{scoreModeLabel}
-                  （历次成绩已保留，未重交节点暂按历史成绩计入）
-                </span>
-              </div>
-            </div>
-          ) : roundsCompleted > 0 || allNodesDone ? (
-            <div className="cp-restart-banner is-ready" role="region" aria-label="整实训刷分">
-              <div>
-                <b>
-                  {allNodesDone
-                    ? `本实训全部节点已提交${roundsCompleted > 1 ? ` · 已完成 ${roundsCompleted} 轮` : ""}`
-                    : `已完成 ${roundsCompleted} 轮刷分`}
-                </b>
-                <span>
-                  单节点提交后锁定；完成整个实训可整体重开刷分。当前计分口径：{scoreModeLabel}
-                  {scoreMode !== "first" ? "（取历次提交成绩折算）" : "（取第 1 次提交成绩）"}。
-                </span>
-              </div>
-              {allNodesDone ? (
-                <button
-                  type="button"
-                  className="v9-btn is-primary is-sm"
-                  disabled={!canRestartProject}
-                  title={
-                    spec.rounds && !spec.rounds.canRestart
-                      ? "当前套次未开放或项目不可操作，暂不能刷分重开"
-                      : `整体重开本实训，开始第 ${roundsCompleted + 1} 轮`
-                  }
-                  onClick={() => setConfirmRestart(true)}
-                >
-                  <RotateCcw size={14} aria-hidden />
-                  刷分重练
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {confirmRestart ? (
-            <div className="cp-restart-banner is-confirm" role="alertdialog" aria-label="确认刷分重练" aria-live="polite">
-              <div>
-                <b>确认开始第 {roundsCompleted + 1} 轮刷分？</b>
-                <span>
-                  本实训 {spec.nodeCount} 个节点将全部重新开放，从节点 1 起按顺序作答、单节点提交后仍锁定。历次成绩保留，按「
-                  {scoreModeLabel}」计入成绩。
-                </span>
-              </div>
-              <div className="cp-restart-actions">
-                <button type="button" className="v9-btn" disabled={restart.isPending} onClick={() => setConfirmRestart(false)}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="v9-btn is-primary"
-                  disabled={restart.isPending || !canRestartProject}
-                  onClick={() => restart.mutate()}
-                >
-                  {restart.isPending ? "重开中..." : "确认重开"}
-                </button>
-              </div>
             </div>
           ) : null}
 
@@ -2957,7 +3395,7 @@ export function TrainingLabPage() {
                   {totalWrong > 0
                     ? `错 ${totalWrong} 处（表单 ${failedRecords.length} · 检验 ${wrongQuizCount}）`
                     : "全部正确"}
-                  {scoreMode !== "first" && roundsCompleted > 0 ? ` · 计入 ${spec.nodeState.score} 分` : ""}
+                  {effectiveNote ? ` · ${effectiveNote}` : ""}
                 </span>
                 {totalWrong > 0 ? (
                   <div className="cp-gradbar-tools">
@@ -3189,7 +3627,8 @@ export function TrainingLabPage() {
             ) : done && totalWrong > 0 ? (
               <div className="cp-feedback is-show is-warn" role="status">
                 <b>本节点已提交 · 错误 {totalWrong} 处</b>
-                本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分（100 − 错误 {totalWrong} 处）；正确答案与解析已标在对应栏位下方。
+                本次得分 {lastScore} 分（100 − 错误 {totalWrong} 处）
+                {effectiveNote ? `，${effectiveNote}` : ""}；正确答案与解析已标在对应栏位下方。
               </div>
             ) : null}
 
@@ -3202,9 +3641,9 @@ export function TrainingLabPage() {
                 </small>
                 {records.length ? (
                   <small>
-                    本次得分 {spec.nodeState.lastScore ?? spec.nodeState.score} 分
+                    本次得分 {lastScore} 分
                     {totalWrong ? ` · 错误 ${totalWrong} 处` : " · 全部正确"}
-                    {scoreMode !== "first" && roundsCompleted > 0 ? `（按${scoreModeLabel}计 ${spec.nodeState.score} 分）` : ""}
+                    {effectiveNote ? `（${effectiveNote}）` : ""}
                   </small>
                 ) : null}
               </div>
@@ -3296,6 +3735,7 @@ export function TrainingLabPage() {
           storyTask={storyTask}
           storyReqItems={storyReqItems}
           caseGroups={caseGroups}
+          onOpenRules={openRules}
         />
       </div>
 
@@ -3316,6 +3756,24 @@ export function TrainingLabPage() {
           navigate(`/training/${moduleKey}`);
         }}
       />
+
+      {refreshOpen ? (
+        <RefreshDialog
+          spec={spec}
+          roundsCompleted={roundsCompleted}
+          allNodesDone={allNodesDone}
+          canRestart={canRestartProject}
+          blockReason={restartBlockReason}
+          pending={restart.isPending}
+          panelRef={refreshPanelRef}
+          onClose={closeRefresh}
+          onConfirm={() => restart.mutate()}
+        />
+      ) : null}
+
+      {rulesOpen && spec.scoringRules ? (
+        <ScoringRulesDialog spec={spec} panelRef={rulesPanelRef} onClose={closeRules} />
+      ) : null}
 
       {knowOpen ? (
         <div className="cp-know-layer" onClick={() => setKnowOpen(false)}>
@@ -3407,7 +3865,7 @@ export function TrainingLabPage() {
                 ) : hintField ? (
                   <>
                     <h4>{hintField.label}</h4>
-                    <p>{hintField.tip || "请对照客户资料逐字核对；使用提示不扣分。"}</p>
+                    <p>{hintField.tip || "请对照右侧案例资料中的对应要素逐字核对后再填写。"}</p>
                   </>
                 ) : (
                   <p>点击字段右侧的「提示」，AI助教会在黑板上给出填写要点。</p>
@@ -3434,7 +3892,9 @@ export function TrainingLabPage() {
                     ? "提示获取失败，未记录使用次数"
                     : requestHint.isPending
                       ? "正在获取提示…"
-                      : "使用提示不扣分，仅记录使用次数"}
+                      : spec.scoringRules?.hintDeducts
+                        ? "按老师当前设置，使用提示会扣分"
+                        : "按老师当前设置，使用提示不扣分，仅记录使用次数"}
                 </small>
               </div>
               <div className="cp-board-tray" aria-hidden>

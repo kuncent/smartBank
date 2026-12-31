@@ -287,7 +287,14 @@ export interface TrainingCaseProgress {
   caseNo: TrainingCaseNo;
   doneNodes: number;
   nodeCount: number;
+  /** 按教师当前有效成绩口径计的项目得分（节点有效得分之和 ÷ 节点总数，未提交按 0 分）。 */
   score: number;
+  /** 首次得分：各节点第 1 轮提交得分之和 ÷ 节点总数（未提交按 0 分）。 */
+  firstScore: number;
+  /** 平均分：各节点历次提交得分平均值之和 ÷ 节点总数（未提交按 0 分）。 */
+  averageScore: number;
+  /** 历史最高分：各节点历次提交最高得分之和 ÷ 节点总数（未提交按 0 分）。 */
+  bestScore: number;
   /** 第一个未办结的节点序号；全部办结时为 null。 */
   nextNodeIndex: number | null;
 }
@@ -371,6 +378,43 @@ export interface TrainingHandoff {
   comment?: string;
 }
 
+/**
+ * 老师当前生效的评分规则设置（随项目规格下发给学生，用于「评分规则」面板如实展示）。
+ * 所有数值来自本班实训计划，不在前端硬编码，老师改设置后学生端立即同步。
+ */
+export interface TrainingScoringRules {
+  /** 节点得分：满分、每处错误扣分与最低分（节点得分 = max(0, 100 − 错误处数 × 1)）。 */
+  nodeFullScore: number;
+  deductionPerError: number;
+  minScore: number;
+  /** 学生有效成绩口径：整实训刷分产生多轮提交时如何取分。 */
+  effectiveScoreMode: TrainingEffectiveScoreMode;
+  /** 本模块三套案例权重（已按开放套次归一化，未开放套次为 0，合计 100）。 */
+  caseWeights: [number, number, number];
+  /** 当前模块的课程权重与四模块权重（合计 100）。 */
+  moduleWeight: number;
+  moduleWeights: Record<TrainingModuleKey, number>;
+  /** 教学得分与仿真得分占比（合计 100）。 */
+  scoreWeights: { teaching: number; simulation: number };
+  /** 课程及格线与等级线。 */
+  passLine: number;
+  gradeLines: { excellent: number; good: number; pass: number };
+  /** 随堂检验是否必须与表单一起提交；是否设单独合格线（false=不设门槛，只按错误处数扣分）。 */
+  quizRequired: boolean;
+  quizHasPassLine: boolean;
+  /** 当前套次是否允许使用字段提示（考试案例始终不提供）；提示是否扣分。 */
+  hintsAllowed: boolean;
+  hintDeducts: boolean;
+  /** 案例资料是否允许复制。 */
+  materialCopyAllowed: boolean;
+  /** 岗位接力模式。 */
+  handoffMode: TrainingHandoffMode;
+  /** 是否允许导出实验记录。 */
+  exportAllowed: boolean;
+  /** 本班开放套次。 */
+  openCases: TrainingCaseNo[];
+}
+
 export interface TrainingProjectSpec {
   moduleKey: TrainingModuleKey;
   id: number;
@@ -392,6 +436,8 @@ export interface TrainingProjectSpec {
   feedback: TrainingDisplayMode;
   /** 学生有效成绩口径（首次 / 平均 / 最高），整实训刷分后按该口径取历次成绩。 */
   scoreMode?: TrainingEffectiveScoreMode;
+  /** 老师当前生效的评分规则设置（判分、口径、权重、提示、接力等）。 */
+  scoringRules?: TrainingScoringRules;
   /** 整实训刷分轮次信息：completed=已完成轮数；inProgress=有新一轮刷分正在进行（未全部提交完）；canRestart=当前是否可重开刷分。 */
   rounds?: { completed: number; inProgress: boolean; canRestart: boolean };
   exportAllowed: boolean;
@@ -414,6 +460,8 @@ export interface TrainingProjectSpec {
   reuse: { available: boolean; projectId?: number; projectName?: string; caseNo?: TrainingCaseNo; score?: number; reason?: string } | null;
   submittedRecords: TrainingFieldResult[];
   progress: { doneNodes: number; score: number; updatedAt?: string };
+  /** 本项目当前套次的三种统计口径得分：首次得分 / 平均分 / 历史最高分。 */
+  projectStats?: { firstScore: number; averageScore: number; bestScore: number };
   /** 三套案例各自的进度与下一个待办节点：切换案例时落到该套次的待办节点。 */
   caseProgress: TrainingCaseProgress[];
   /** 本模块三次案例的计分权重（百分比）。 */
@@ -450,6 +498,12 @@ export interface TrainingSubmitResult {
   records: TrainingFieldResult[];
   /** 本次判错处数（填错字段数 + 答错检验题数），节点得分 = max(0, 100 − 错误处数)。 */
   errors?: number;
+  /** 按老师当前有效成绩口径折算后、本节点计入成绩的得分（首次 / 平均 / 最高）。 */
+  effectiveScore?: number;
+  /** 提交时生效的有效成绩口径。 */
+  scoreMode?: TrainingEffectiveScoreMode;
+  /** 提交后本套次的轮次信息：completed=已完成轮数；inProgress=是否处于新一轮刷分中。 */
+  rounds?: { completed: number; inProgress: boolean };
   /** 与表单一起提交的随堂检验判分（含正确答案与解析）。 */
   quiz?: {
     score: number;

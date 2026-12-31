@@ -26,7 +26,8 @@ describe("不再提供分步提交与重置功能", () => {
   it("提交后错误处展示正确答案与解析", () => {
     expect(source).toContain("错误解析");
     expect(source).toContain("正确答案");
-    expect(source).toContain("节点得分 = 100 − 错误处数");
+    // 扣分公式按老师当前评分规则（满分 / 每错扣分）动态渲染，不再写死 100 与 1。
+    expect(source).toContain("节点得分 = {quizFull} − 错误处数");
     expect(source).toContain("result.records");
     expect(source).toContain("spec.quizResult");
   });

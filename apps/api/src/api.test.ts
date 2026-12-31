@@ -5142,7 +5142,16 @@ describe("整实训刷分与错题强化回归", () => {
       }
       const res = await submitNode(headers, "pay", project.id, index, 1, form);
       expect(res.statusCode, res.body).toBe(200);
-      firstScores.push((res.json() as { nodeScore: number }).nodeScore);
+      const submitted = res.json() as { nodeScore: number; effectiveScore?: number; scoreMode?: string; rounds?: unknown };
+      firstScores.push(submitted.nodeScore);
+      if (index === 0) {
+        // 提交结果直接回传本次得分、按当前口径计入的成绩与轮次，供学生端反馈条说明。
+        expect(submitted).toMatchObject({
+          scoreMode: "first",
+          effectiveScore: submitted.nodeScore,
+          rounds: { completed: 0, inProgress: false },
+        });
+      }
       if (index === 0) {
         // 首轮只提交了部分节点：尚未全部办结，不是重开后的刷分轮，不得提示「第 2 轮刷分进行中」。
         const partialSpec = await app.inject({
@@ -5176,9 +5185,30 @@ describe("整实训刷分与错题强化回归", () => {
       url: `/api/training/projects/${project.id}/spec?module=pay&node=0&case=1`,
       headers,
     });
+    const firstTotal = Math.round(firstScores.reduce((a, b) => a + b, 0) / nodeCount);
     expect(specBefore.json()).toMatchObject({
       rounds: { completed: 1, inProgress: false, canRestart: true },
-      progress: { doneNodes: nodeCount, score: Math.round(firstScores.reduce((a, b) => a + b, 0) / nodeCount) },
+      progress: { doneNodes: nodeCount, score: firstTotal },
+      projectStats: { firstScore: firstTotal, averageScore: firstTotal, bestScore: firstTotal },
+    });
+    const beforeBody = specBefore.json() as TrainingProjectSpec;
+    // 老师当前评分规则随项目规格下发，学生端评分规则面板据此如实展示。
+    expect(beforeBody.scoringRules).toMatchObject({
+      nodeFullScore: 100,
+      deductionPerError: 1,
+      minScore: 0,
+      effectiveScoreMode: "first",
+      quizRequired: expect.any(Boolean),
+      quizHasPassLine: false,
+      hintDeducts: false,
+      handoffMode: expect.any(String),
+    });
+    expect(beforeBody.scoringRules!.caseWeights.reduce((a, b) => a + b, 0)).toBe(100);
+    expect(beforeBody.scoringRules!.openCases.length).toBeGreaterThan(0);
+    expect(beforeBody.caseProgress.find((item) => item.caseNo === 1)).toMatchObject({
+      firstScore: firstTotal,
+      averageScore: firstTotal,
+      bestScore: firstTotal,
     });
 
     const restart = await app.inject({
@@ -5230,6 +5260,13 @@ describe("整实训刷分与错题强化回归", () => {
       expect(res.statusCode, res.body).toBe(200);
       expect((res.json() as { nodeScore: number }).nodeScore).toBe(100);
       if (index === 0) {
+        // 新一轮第 1 个节点：本次 100 分，但「首次成绩」口径下计入成绩仍是第 1 轮得分。
+        expect(res.json()).toMatchObject({
+          nodeScore: 100,
+          effectiveScore: firstScores[0],
+          scoreMode: "first",
+          rounds: { completed: 1, inProgress: true },
+        });
         // 刷分中途：项目与模块分不应跌到只剩本轮已做节点，节点有效分按 first 仍为第 1 轮成绩。
         const overview = await app.inject({ method: "GET", url: "/api/training/overview", headers });
         const scores = (overview.json() as { scores: TrainingProgressView }).scores;
@@ -5243,6 +5280,13 @@ describe("整实训刷分与错题强化回归", () => {
     expect(stored.nodes.every((node) => node.scoreHistory?.length === 2)).toBe(true);
     expect(stored.nodes[0].scoreHistory).toEqual([firstScores[0], 100]);
 
+    const expectedStats = {
+      firstScore: firstTotal,
+      averageScore: Math.round(
+        firstScores.reduce((sum, score) => sum + Math.round((score + 100) / 2), 0) / nodeCount,
+      ),
+      bestScore: 100,
+    };
     for (const [mode, expected] of [
       ["first", firstScores[0]],
       ["best", 100],
@@ -5259,7 +5303,16 @@ describe("整实训刷分与错题强化回归", () => {
       expect(body.rounds).toMatchObject({ completed: 2, inProgress: false, canRestart: true });
       expect(body.nodeState.score).toBe(expected);
       expect(body.nodeState.lastScore).toBe(100);
+      // 三口径统计与有效成绩口径切换无关：首次 / 平均 / 历史最高始终按各自定义统计。
+      expect(body.projectStats).toEqual(expectedStats);
+      expect(body.caseProgress.find((item) => item.caseNo === 1)).toMatchObject(expectedStats);
+      expect(body.scoringRules?.effectiveScoreMode).toBe(mode);
     }
+
+    // 实训中心项目卡片上的三口径统计同样来自目录接口的 cases[]。
+    const catalog = (await app.inject({ method: "GET", url: "/api/training/catalog", headers })).json() as TrainingCatalog;
+    const paySummary = catalog.modules.find((item) => item.key === "pay")?.projects.find((item) => item.id === project.id);
+    expect(paySummary?.cases?.find((item) => item.caseNo === 1)).toMatchObject(expectedStats);
   });
 
   it("只错随堂检验（表单全对）也进错题池为待强化；沙盒重练只重评错 quiz 并可攻克，不影响正式成绩", async () => {

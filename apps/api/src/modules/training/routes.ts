@@ -47,6 +47,7 @@ import type {
   TrainingProjectSetting,
   TrainingProjectSpec,
   TrainingQuizState,
+  TrainingScoringRules,
   TrainingSettings,
   TrainingSubmitResult,
   TrainingTarget,
@@ -58,6 +59,7 @@ import {
   answerKeyOf,
   authAccountsOf,
   caseCardsOf,
+  DEDUCTION_POINTS_PER_ERROR,
   customerQueryOf,
   evaluateNode,
   evaluateQuiz,
@@ -77,7 +79,7 @@ import {
   runCompletion,
   validateTrainingTarget,
 } from "./engine";
-import { TrainingRepository, type NodeAggregate, type ProjectSummary } from "./repository";
+import { TrainingRepository, type NodeAggregate, type ProjectScoreStats, type ProjectSummary } from "./repository";
 import { appendAudit } from "./audit";
 import { actsAsClassStudent, guardTeacherClass, isTeacher, writeClassId } from "./teacher-scope";
 
@@ -849,6 +851,37 @@ function doneNodesOf(record: StoredTrainingProject | undefined) {
   return record ? record.nodes.filter((node) => node?.done).length : 0;
 }
 
+/** 项目当前套次的三种统计口径得分（首次 / 平均 / 最高），与 nodeDisplayScore 同一套取分规则。 */
+function projectStatsOf(record: StoredTrainingProject | undefined, totalNodes: number) {
+  return {
+    firstScore: projectScoreOf(record, totalNodes, "first"),
+    averageScore: projectScoreOf(record, totalNodes, "average"),
+    bestScore: projectScoreOf(record, totalNodes, "best"),
+  };
+}
+
+/** 整实训轮次：scoreHistory 在每次办结提交时追加、重开时原样保留，取各节点历史长度的最小值判断轮次。 */
+function roundsOf(record: StoredTrainingProject | undefined, totalNodes: number) {
+  const allDone = totalNodes > 0 && doneNodesOf(record) >= totalNodes;
+  const lengths = (record?.nodes ?? []).map((item) => item?.scoreHistory?.length ?? 0);
+  const minHistory = lengths.length ? Math.min(...lengths) : 0;
+  return {
+    allDone,
+    completed: allDone ? Math.max(1, minHistory) : minHistory,
+    inProgress: minHistory > 0 && !allDone,
+  };
+}
+
+/** 某学生全部项目（项目 × 套次）的三口径得分汇总；结构版本已变更的旧进度不计入。 */
+function projectScoreStatsMap(repository: TrainingRepository, userKey: string) {
+  const map = new Map<string, ProjectScoreStats>();
+  for (const item of repository.projectScoreStats(userKey)) {
+    if (item.contentVersion !== contentVersionOf(item.moduleKey, item.projectId)) continue;
+    map.set(`${item.moduleKey}:${item.projectId}@${item.caseNo}`, item);
+  }
+  return map;
+}
+
 /** 某学生的项目进度汇总（按项目 × 套次索引）；结构版本已变更的旧进度不计入。 */
 function summaryMap(repository: TrainingRepository, userKey: string, mode: TrainingEffectiveScoreMode = "first") {
   const map = new Map<string, ProjectSummary>();
@@ -872,16 +905,18 @@ function doneIndexMap(repository: TrainingRepository, userKey: string, mode: Tra
   return map;
 }
 
-/** 三套案例各自的进度：已办结数、得分、第一个未办结节点（全部办结为 null）。 */
+/** 三套案例各自的进度：已办结数、得分（有效口径 + 首次 / 平均 / 最高）、第一个未办结节点（全部办结为 null）。 */
 function caseProgressList(
   nodeCount: number,
   summaryOf: (caseNo: 1 | 2 | 3) => ProjectSummary | undefined,
   doneOf: (caseNo: 1 | 2 | 3) => Set<number> | undefined,
+  statsOf?: (caseNo: 1 | 2 | 3) => ProjectScoreStats | undefined,
 ): TrainingCaseProgress[] {
   return ([1, 2, 3] as const).map((caseNo) => {
     const summary = summaryOf(caseNo);
     // 结构版本已变更的旧进度不计入：没有有效汇总就当没做过。
     const done = summary ? doneOf(caseNo) : undefined;
+    const stats = summary ? statsOf?.(caseNo) : undefined;
     let nextNodeIndex: number | null = null;
     for (let index = 0; index < nodeCount; index += 1) {
       if (!done?.has(index)) {
@@ -889,11 +924,15 @@ function caseProgressList(
         break;
       }
     }
+    const score = summary ? Math.round(summary.scoreSum / nodeCount) : 0;
     return {
       caseNo,
       doneNodes: summary?.doneNodes ?? 0,
       nodeCount,
-      score: summary ? Math.round(summary.scoreSum / nodeCount) : 0,
+      score,
+      firstScore: stats ? Math.round(stats.firstSum / nodeCount) : score,
+      averageScore: stats ? Math.round(stats.averageSum / nodeCount) : score,
+      bestScore: stats ? Math.round(stats.bestSum / nodeCount) : score,
       nextNodeIndex,
     };
   });
@@ -979,6 +1018,8 @@ function composeCatalog(
       : preview?.openCases ?? previewScope(repository, identity, user).openCases);
   const summaries = summaryMap(repository, userKey, settings.effectiveScoreMode);
   const doneIndexes = doneIndexMap(repository, userKey, settings.effectiveScoreMode);
+  // 三口径统计（首次 / 平均 / 最高）一次查询取回，供项目卡片与成绩页展示。
+  const scoreStats = projectScoreStatsMap(repository, userKey);
   // 目录节点总数与成绩同口径：模块内所有可见项目的节点都计入，不再按名称 + 单据类型去重。
   const countedNodes = new Map<string, number>();
   const modules: TrainingModuleCatalog[] = MODULES.map((meta) => {
@@ -1009,6 +1050,7 @@ function composeCatalog(
             project.nodes.length,
             (caseNo) => summaries.get(`${meta.key}:${project.id}@${caseNo}`),
             (caseNo) => doneIndexes.get(`${meta.key}:${project.id}@${caseNo}`),
+            (caseNo) => scoreStats.get(`${meta.key}:${project.id}@${caseNo}`),
           ),
           visible: access.project.visible,
           operable: access.project.operable,
@@ -1684,15 +1726,31 @@ export async function trainingRoutes(
       : { blocked: false };
 
     const specScoreMode = normalizeEffectiveScoreMode(access.settings.effectiveScoreMode);
-    const allDone = project.nodes.length > 0 && doneNodesOf(record) >= project.nodes.length;
-    // scoreHistory 在每次办结提交时追加、重开时原样保留：取各节点历史长度的最小值判断轮次。
-    // 不能用「任一节点有历史」判断：首轮只交了一个节点时其余节点历史为 0，并不是重开后的刷分轮。
-    const historyLengths = (record?.nodes ?? []).map((item) => item?.scoreHistory?.length ?? 0);
-    const minHistory = historyLengths.length ? Math.min(...historyLengths) : 0;
-    const inRestartRound = minHistory > 0 && !allDone;
-    // 全部办结时已完成轮数即各节点历史长度的最小值（旧数据无历史但已全办结按 1 轮计）；
-    // 刷分中途保留已完成轮数，尚未重交的节点仍按历史成绩计入。
-    const completedRounds = allDone ? Math.max(1, minHistory) : minHistory;
+    const roundsState = roundsOf(record, project.nodes.length);
+    const { allDone } = roundsState;
+    const projectStats = projectStatsOf(record, project.nodes.length);
+    const activeCaseWeights = effectiveCaseWeights(access.settings.modules[moduleKey].caseWeights, access.openCases);
+    // 老师当前生效的评分规则设置：学生端「评分规则」面板按此如实展示，不在前端写死。
+    const scoringRules: TrainingScoringRules = {
+      nodeFullScore: 100,
+      deductionPerError: DEDUCTION_POINTS_PER_ERROR,
+      minScore: 0,
+      effectiveScoreMode: specScoreMode,
+      caseWeights: activeCaseWeights,
+      moduleWeight: access.settings.moduleWeights[moduleKey] ?? 0,
+      moduleWeights: access.settings.moduleWeights,
+      scoreWeights: access.settings.scoreWeights,
+      passLine: DEFAULT_PASS_LINE,
+      gradeLines: { excellent: 85, good: 75, pass: DEFAULT_PASS_LINE },
+      quizRequired: quizQuestions.length > 0,
+      quizHasPassLine: false,
+      hintsAllowed: caseNo !== 3,
+      hintDeducts: false,
+      materialCopyAllowed: access.settings.allowMaterialCopy,
+      handoffMode: access.settings.handoffMode,
+      exportAllowed: access.project.exportAllowed ?? true,
+      openCases: openCasesOf(access),
+    };
     const payload: TrainingProjectSpec = {
       moduleKey,
       id,
@@ -1707,9 +1765,10 @@ export async function trainingRoutes(
       readOnly: access.gated && !access.project.operable,
       feedback,
       scoreMode: specScoreMode,
+      scoringRules,
       rounds: {
-        completed: completedRounds,
-        inProgress: inRestartRound,
+        completed: roundsState.completed,
+        inProgress: roundsState.inProgress,
         canRestart: allDone && !(access.gated && !access.project.operable) && isCaseOpen(access.openCases, caseNo),
       },
       exportAllowed: access.project.exportAllowed ?? true,
@@ -1766,9 +1825,10 @@ export async function trainingRoutes(
         score: projectScoreOf(record, project.nodes.length, specScoreMode),
         updatedAt: record?.updatedAt,
       },
-      // 三套案例各自的进度：切换案例时落到该套次的待办节点，而不是照搬当前节点序号。
+      // 三套案例各自的进度（含首次 / 平均 / 最高三口径得分）：切换案例时落到该套次的待办节点。
       caseProgress: ([1, 2, 3] as const).map((no) => {
         const item = readProject(repository, userKey, moduleKey, id, no);
+        const stats = projectStatsOf(item, project.nodes.length);
         let nextNodeIndex: number | null = null;
         for (let index = 0; index < project.nodes.length; index += 1) {
           if (!item?.nodes[index]?.done) {
@@ -1781,10 +1841,12 @@ export async function trainingRoutes(
           doneNodes: doneNodesOf(item),
           nodeCount: project.nodes.length,
           score: projectScoreOf(item, project.nodes.length, specScoreMode),
+          ...stats,
           nextNodeIndex,
         };
       }),
-      caseWeights: effectiveCaseWeights(access.settings.modules[moduleKey].caseWeights, access.openCases),
+      projectStats,
+      caseWeights: activeCaseWeights,
       handoffMode: access.settings.handoffMode,
       materialCopyAllowed: access.settings.allowMaterialCopy,
       currentRole: currentRoleOf(repository, userKey),
@@ -1999,6 +2061,7 @@ export async function trainingRoutes(
     if (!record || !node || !processed) {
       return reply.code(409).send({ message: "该节点已办结，不可重复提交" });
     }
+    const submitRounds = roundsOf(record, project.nodes.length);
     const payload: TrainingSubmitResult = {
       ok: true,
       done: node.done,
@@ -2006,6 +2069,10 @@ export async function trainingRoutes(
       projectScore: projectScoreOf(record, project.nodes.length, submitScoreMode),
       attempts: node.tries,
       errors,
+      // 按老师当前有效成绩口径折算后的本节点计入分：学生提交后能直接看懂「本次得分」与「计入成绩」的关系。
+      effectiveScore: nodeDisplayScore(node, submitScoreMode),
+      scoreMode: submitScoreMode,
+      rounds: { completed: submitRounds.completed, inProgress: submitRounds.inProgress },
       records: maskRecords(Object.values(node.records)),
       ...(quizHolder.value
         ? {
